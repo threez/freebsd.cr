@@ -123,6 +123,15 @@ owner.try &.close         # removes "svc"
 - Creating owning descriptors needs root. A plain descriptor for an
   existing jail does not.
 
+## Entering a jail from a sandboxed program
+
+`Jail.enter(name) { … }` creates a jail from the DSL with an owning
+descriptor and moves the current process into it. The jail is removed when
+the process exits. `Jail.enter(name)` joins an existing jail. The `jail`
+directive of [`FreeBSD::Sandbox.define`](../sandbox/README.md) uses it to give
+every privilege-separated process its own jail before the privilege drop and
+`cap_enter`.
+
 ## Running code inside a jail
 
 Three ways in, all built on `Capsicum.pdfork`, so the jailed process is

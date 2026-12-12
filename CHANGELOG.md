@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   / owning: true)`, `Jail::Descriptor`. Handles with a descriptor route every
   operation through it. `Jail.with` scopes an ephemeral jail to a block via an
   owning descriptor.
+- `jail` directive for `FreeBSD::Sandbox.define` (main and privsep `process`
+  blocks): a process enters its own ephemeral jail (or joins an existing one)
+  after its resources are open and before hardening, privilege drop and
+  `cap_enter`. Backed by `Jail.enter`.
 
 ## [15.1.12] - 2026-10-11
 

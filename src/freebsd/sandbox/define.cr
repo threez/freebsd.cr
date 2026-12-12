@@ -110,8 +110,10 @@ module FreeBSD::Sandbox
   #    b. Casper services: `net`, `pwd`, `grp`, `sysctl`, `syslog`, `fileargs`.
   #    c. `open(name, Type) { handle }` — run the block as root, store the handle.
   #       `directory(name, path_or_paths)` — pre-open directory fd(s) for openat.
-  #    d. `user(...)` — privilege drop (groups → chroot → setgid → setuid → scrub).
-  #    e. `FreeBSD::Capsicum.sandbox!` — enter capability mode.
+  #    d. `jail(name) { … }` — create (or, without a block, join) a jail and
+  #       move the process into it; resources opened above stay usable.
+  #    e. `user(...)` — privilege drop (groups → chroot → setgid → setuid → scrub).
+  #    f. `FreeBSD::Capsicum.sandbox!` — enter capability mode.
   #
   # Each `open`/`bind` directive generates a **typed accessor** named after it:
   # `open("db", File) { File.open(...) }` makes `FreeBSD::Sandbox.db : File` available
@@ -180,6 +182,12 @@ module FreeBSD::Sandbox
   #   once installed.
   # - `harden` / `harden false` — `Privsep.harden!` (no ptrace attach, no
   #   core dumps) before the privilege drop. Default: on in every `process`.
+  # - `jail name do … end` — create jail `name` with the `FreeBSD::Jail` DSL
+  #   (owning descriptor: it is removed when the process exits) and move the
+  #   process into it after its resources are open, before harden / privdrop /
+  #   `cap_enter`. `jail name` without a block joins an existing jail. The
+  #   `user` lookup and `chroot:` then happen inside the jail. Requires
+  #   `require "freebsd/jail"`.
   #
   # Privilege-separated process graphs (see `FreeBSD::Privsep`):
   #
@@ -483,10 +491,16 @@ module FreeBSD::Sandbox
         {% ordered_directives = bind_directives + other_directives %}
         {% privdrop = nil %}
         {% harden = is_child %}
+        {% jail_dir = nil %}
         {% for expr in ordered_directives %}
           {% if expr.is_a?(Call) %}
             {% if expr.name == "user" %}
               {% privdrop = expr %}
+            {% elsif expr.name == "jail" %}
+              {% expr.raise "#{sname.id}: only one `jail` directive per process" if jail_dir %}
+              {% expr.raise "jail: expected `jail \"name\"` or `jail \"name\" do … end`" if expr.args.size != 1 || expr.named_args %}
+              {% expr.raise "jail: add `require \"freebsd/jail\"` to use the jail directive" unless parse_type("FreeBSD::Jail").resolve? %}
+              {% jail_dir = expr %}
             {% elsif expr.name == "harden" %}
               {% harden = expr.args.empty? || expr.args[0] %}
             {% elsif expr.name == "net" %}
@@ -554,6 +568,13 @@ module FreeBSD::Sandbox
           {% else %}
             {{ expr.raise "FreeBSD::Sandbox.define block may only contain directive calls" }}
           {% end %}
+        {% end %}
+
+        # Enter the jail after every resource is open (fds survive
+        # jail_attach), before hardening, the privilege drop and cap_enter. The
+        # `user` lookup and any `chroot:` then happen inside the jail.
+        {% if jail_dir %}
+          ::FreeBSD::Jail.enter({{ jail_dir.args[0] }}) {% if jail_dir.block %}{{ jail_dir.block }}{% end %}
         {% end %}
 
         # Anti-debug before the drop (default on in every privsep child).
