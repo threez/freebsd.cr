@@ -12,10 +12,10 @@ require "../spec_helper"
 private def truss_attaches?(pid : String, as_user : String? = nil) : Bool
   stderr = IO::Memory.new
   truss = if as_user
-            Process.new("su", ["-m", as_user, "-c", "exec truss -p #{pid}"],
+            Process.new("/usr/bin/su", ["-m", as_user, "-c", "exec /usr/bin/truss -p #{pid}"],
               output: Process::Redirect::Close, error: stderr)
           else
-            Process.new("truss", ["-p", pid], output: Process::Redirect::Close, error: stderr)
+            Process.new("/usr/bin/truss", ["-p", pid], output: Process::Redirect::Close, error: stderr)
           end
   sleep 500.milliseconds
   if truss.terminated?
@@ -90,7 +90,7 @@ describe "privsep process graph (root)" do
     pending!("requires root") unless LibC.getuid == 0
     # The probe relies on unprivileged debugging being allowed at all (the
     # FreeBSD default); otherwise nothing is attachable and the test is moot.
-    unless `sysctl -n security.bsd.unprivileged_proc_debug`.strip == "1"
+    unless `/sbin/sysctl -n security.bsd.unprivileged_proc_debug`.strip == "1"
       pending!("security.bsd.unprivileged_proc_debug=0: nothing is attachable")
     end
 
@@ -103,7 +103,7 @@ describe "privsep process graph (root)" do
       File.write(key, "\x01\x02\x03\x04")
       File.chmod(key, 0o644)
 
-      process = Process.new("su", ["-m", "nobody", "-c", "exec #{bin} wait"],
+      process = Process.new("/usr/bin/su", ["-m", "nobody", "-c", "exec #{bin} wait"],
         input: Process::Redirect::Pipe, output: Process::Redirect::Pipe,
         error: Process::Redirect::Inherit, env: {"FIXTURE_KEY" => key})
       lines = read_until_ready(process)
