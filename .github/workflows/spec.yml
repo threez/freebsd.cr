@@ -40,8 +40,14 @@ jobs:
           # safely resume Crystal execution (the stdlib's post-fork reinit hooks
           # are only defined in single-threaded mode). The Capsicum/casper specs
           # pdfork directly, so the spec binary needs the single-threaded runtime.
+          #
+          # `unprivileged_proc_debug=1` (the stock FreeBSD default; this VM image
+          # ships it off): spec/privsep/graph_root_spec.cr checks that `harden`
+          # stops a same-uid process from ptracing privsep children, which is
+          # only observable when unprivileged debugging is otherwise allowed.
           run: |
             set -e
+            sysctl security.bsd.unprivileged_proc_debug=1
             shards install
             mkdir -p bin
             crystal build lib/ameba/src/cli.cr -o bin/ameba
