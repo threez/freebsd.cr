@@ -8,25 +8,22 @@ require "../spec_helper"
 # hardened process. Root is deliberately not stopped: the kernel lets
 # PRIV_DEBUG_DENIED override P2_NOTRACE (kern_prot.c, p_candebug).
 
-# Try `truss -p pid`, optionally as another user. True if it attached.
+# Try `truss -p pid` (optionally as another user) for one second. True if it
+# attached. `timeout` ends truss itself (SIGTERM makes truss detach cleanly,
+# -k KILLs it otherwise, and the kernel detaches the tracees of a dead
+# tracer), so no tracer can outlive the probe and leave the target stopped.
 private def truss_attaches?(pid : String, as_user : String? = nil) : Bool
+  probe = "/usr/bin/timeout -k 2 1 /usr/bin/truss -o /dev/null -p #{pid}"
   stderr = IO::Memory.new
-  truss = if as_user
-            Process.new("/usr/bin/su", ["-m", as_user, "-c", "exec /usr/bin/truss -p #{pid}"],
-              output: Process::Redirect::Close, error: stderr)
-          else
-            Process.new("/usr/bin/truss", ["-p", pid], output: Process::Redirect::Close, error: stderr)
-          end
-  sleep 500.milliseconds
-  if truss.terminated?
-    truss.wait
-    raise "truss failed unexpectedly: #{stderr}" unless stderr.to_s.includes?("Cannot attach")
-    false
-  else
-    truss.terminate
-    truss.wait
-    true
-  end
+  status = if as_user
+             Process.run("/usr/bin/su", ["-m", as_user, "-c", probe], error: stderr)
+           else
+             Process.run("/bin/sh", ["-c", probe], error: stderr)
+           end
+  return false if stderr.to_s.includes?("Cannot attach")
+  # timeout's exit status when it had to stop a still-attached truss
+  return true if status.exit_code == 124
+  raise "truss probe of #{pid} ended unexpectedly (#{status}): #{stderr}"
 end
 
 private def build_fixture(name : String) : String
