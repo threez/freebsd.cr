@@ -47,4 +47,4 @@ jobs:
             crystal build lib/ameba/src/cli.cr -o bin/ameba
             crystal tool format --check
             ./bin/ameba
-            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
+            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr

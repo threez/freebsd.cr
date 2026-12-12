@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Jail` (`require "freebsd/jail"`): jail management on libjail(3).
+  `Jail.create` / `.find` / `.all` / `.set`, `Jail::Handle` (`#get`, `#[]`,
+  `#to_h`, `#update`, `#remove` and typed helpers), and the kernel parameter
+  catalogue (`Jail.params`, `Jail.describe`). Unknown names and bad values
+  are rejected before any syscall. Kernel errors carry the kernel's message.
+
 ## [15.1.12] - 2026-10-11
 
 ### Changed
