@@ -6,8 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.15] - 2026-12-13
+
 ### Added
 
+- `FreeBSD::Privsep` (#8): privilege-separated process graphs with typed RPC,
+  declared with `process` / `serves` / `talks_to` in `FreeBSD::Sandbox.define`.
 - `FreeBSD::Jail` (`require "freebsd/jail"`): jail management on libjail(3).
   `Jail.create` / `.find` / `.all` / `.set`, `Jail::Handle` (`#get`, `#[]`,
   `#to_h`, `#update`, `#remove` and typed helpers), and the kernel parameter
