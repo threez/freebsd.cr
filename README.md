@@ -14,6 +14,7 @@ require "freebsd/sandbox"   # Sandbox.define — one-shot sandboxed process decl
 require "freebsd/privsep"   # privilege-separated process graphs with typed RPC
 require "freebsd/nvlist"    # libnv — named-value lists
 require "freebsd/privdrop"  # setuid/setgid/chroot helpers
+require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -55,6 +56,10 @@ Mix and match only what your application needs.
   privilege-drop helpers with correct-ordering documentation and environment
   scrubbing. Use before entering capability mode to relinquish root cleanly.
 
+- **`freebsd/jail`** — [libjail] jail management. Create, look up, inspect,
+  update and remove jails using jail(8) parameter names, with kernel type
+  checking of every parameter and the kernel's own error messages.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -69,6 +74,7 @@ Mix and match only what your application needs.
 [libbsm]: https://man.freebsd.org/cgi/man.cgi?query=libbsm
 [OpenBSM]: https://github.com/openbsm/openbsm
 [OCSF]: https://schema.ocsf.io
+[libjail]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -105,6 +111,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/privsep`](src/freebsd/privsep/README.md)
 - [`freebsd/nvlist`](src/freebsd/nvlist/README.md)
 - [`freebsd/privdrop`](src/freebsd/privdrop/README.md)
+- [`freebsd/jail`](src/freebsd/jail/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

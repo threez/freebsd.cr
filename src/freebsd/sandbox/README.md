@@ -61,6 +61,7 @@ Phase order the macro emits:
 | pre-runtime | `audit_helper` / `helper` pdfork helpers (before the Crystal runtime) |
 | post-runtime | privileged `bind`, Casper services (`net`/`pwd`/`grp`/`sysctl`/`syslog`/`fileargs`), `tz_data`/`tls_context` priming, `open`/`directory`/`sqlite` blocks (as root) |
 | rights | `cap_rights_limit` on `open`/`bind`/`directory`/`sqlite` fds declaring `rights:` (a `bind` with no `rights:` gets a known-good default listener set) |
+| jail | `jail` directive: create (or join) a jail and move the process into it |
 | harden | `Privsep.harden!` (`harden` directive; default in every `process`) |
 | privdrop | `user` → groups → chroot → setgid → setuid → scrub |
 | sandbox | `cap_enter` |
@@ -159,6 +160,7 @@ description:
   client `FreeBSD::Sandbox.<peer>`.
 - `harden` / `harden false` — disable ptrace attach and core dumps
   (`Privsep.harden!`). Default: on in every `process`, off in main.
+- `jail name do … end` — give the process its own jail (see below).
 
 ```crystal
 FreeBSD::Sandbox.define do
@@ -179,6 +181,47 @@ With a graph, the macro adds a phase before everything else: a pre-runtime
 `pdfork`s every child (after any `audit_helper`/`helper`, which children
 cannot reach). Each process then runs the phases below for its own
 directives, and finally wires its edges after `cap_enter`.
+
+## Jailing a process — `jail`
+
+The `jail` directive (needs `require "freebsd/jail"`) moves a process into a
+jail. It works in main and in every `process`, which gives each
+privilege-separated process its own jail on top of its own uid and
+capability sandbox:
+
+```crystal
+require "freebsd/sandbox"
+require "freebsd/jail"
+
+FreeBSD::Sandbox.define do
+  talks_to :worker
+
+  process :worker do
+    serves WorkerApi, with: Worker
+    open("spool", File) { File.open("/var/spool/app/in", "r") } # opened on the host
+    jail "app-worker" do # the FreeBSD::Jail DSL
+      path "/jails/worker"
+      hostname "worker.local"
+      ip4 :disable
+      ip6 :disable
+    end
+    user "_worker" # resolved in the jail's /etc/passwd
+  end
+end
+```
+
+- `jail name do … end` creates the jail with an *owning* descriptor that the
+  process keeps open. When the process exits, or the graph stops, the jail
+  and anything left in it are removed. Naming an existing jail fails with
+  `FreeBSD::Jail::ExistsError`.
+- `jail name` without a block joins an existing jail and leaves it running.
+- The process enters the jail after its `bind`/`open`/`directory`/`sqlite`
+  resources and Casper services are set up on the host. File descriptors
+  stay usable, and Casper helpers stay outside the jail. Hardening, the
+  `user` drop (looked up inside the jail, `chroot:` relative to the jail
+  root) and `cap_enter` follow.
+- One `jail` per process. The process must be root, or in a jail with
+  `children.max` > 0, to create a jail.
 
 ## Priming pre-sandbox state — `tz_data` / `tls_context`
 
