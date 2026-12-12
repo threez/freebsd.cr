@@ -72,18 +72,24 @@ describe FreeBSD::Jail do
     pending!("requires root") unless JAIL_ROOT
     with_test_jail("ip", {"ip4.addr" => ["192.0.2.10", "192.0.2.11"]} of String => FreeBSD::Jail::Value) do |jail|
       jail.ip4.should eq(["192.0.2.10", "192.0.2.11"])
-      jail["ip4"].should eq("new")
       jail.update("ip4.addr": [Socket::IPAddress.new("192.0.2.12", 0)])
       jail.ip4.should eq(["192.0.2.12"])
     end
   end
 
-  it "creates non-persistent jails on request" do
+  it "reads and updates jailsys parameters" do
     pending!("requires root") unless JAIL_ROOT
-    # A non-persistent jail without processes goes away as soon as it is
-    # created, so jail_set must still succeed and return a jid.
-    jid = FreeBSD::Jail.set({"name" => test_jail_name("nopersist"), "path" => "/", "persist" => false}, :create)
-    jid.should be > 0
-    FreeBSD::Jail.find(jid).should be_nil
+    with_test_jail("sys", {"sysvshm" => FreeBSD::Jail::Sys::New} of String => FreeBSD::Jail::Value) do |jail|
+      jail["sysvshm"].should eq("new")
+      jail.update(sysvshm: :disable)
+      jail["sysvshm"].should eq("disable")
+    end
+  end
+
+  it "refuses a non-persistent jail without processes" do
+    pending!("requires root") unless JAIL_ROOT
+    expect_raises(FreeBSD::Jail::InvalidParamError, /must persist or attach/) do
+      FreeBSD::Jail.set({"name" => test_jail_name("nopersist"), "path" => "/", "persist" => false}, :create)
+    end
   end
 end
