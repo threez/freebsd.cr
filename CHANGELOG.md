@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::ZFS` (`require "freebsd/zfs"`): ZFS management on libzfs.
+  `ZFS.open` / `.list` / `.roots` / `.create` / `.create_volume` /
+  `.snapshot` / `.receive`; `Filesystem`, `Volume` and `Snapshot` with
+  property access (`#[]`, `#property` with source, `#properties`, user
+  properties), `#update` / `#inherit`, `#rename`, `#destroy` (recursive,
+  deferred), `#mount` / `#unmount`, `#rollback`, `#clone`, `#promote`, holds,
+  `Snapshot#send` and `Filesystem#jail`. A property DSL (`Properties`) for
+  create/update/clone. `ZFS::Pool` for status, properties, the vdev tree and
+  scrubs, and `Pool.create` (layout DSL `PoolSpec`) / `#export` /
+  `Pool.import` / `#destroy`. The property catalogue (`ZFS.describe`,
+  `ZFS.catalogue`), `ZFS.valid_name?`, `ZFS.parse_size` / `.format_size`.
+  Raises instead of letting libzfs_core terminate the process when the zfs
+  module is not visible (e.g. inside a jail).
+
 ## [15.1.15] - 2026-12-13
 
 ### Added

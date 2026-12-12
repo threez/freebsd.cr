@@ -213,3 +213,16 @@ describe "FreeBSD::ZFS without kernel access" do
     expect_raises(FreeBSD::ZFS::Error) { FreeBSD::ZFS::Pool.all }
   end
 end
+
+describe "FreeBSD::ZFS::Pool.features" do
+  it_on_capsicum "lists the feature flags libzfs knows" do
+    features = FreeBSD::ZFS::Pool.features
+    names = features.map(&.name)
+    names.should contain("async_destroy")
+    names.should contain("lz4_compress")
+    names.uniq.size.should eq(names.size)
+    lz4 = features.find! { |feature| feature.name == "lz4_compress" }
+    lz4.guid.should eq("org.illumos:lz4_compress")
+    lz4.description.should_not be_empty
+  end
+end

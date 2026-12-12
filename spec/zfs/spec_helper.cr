@@ -32,9 +32,13 @@ def zfs_vdev_file(name : String, size : String = "128m") : String
   path
 end
 
+ZFS_SPEC_PID = Process.pid
+
 if ZFS_ROOT
   zcmd("zpool", "create", "-f", "-m", "#{ZFS_TEST_DIR}/mnt", ZFS_TEST_POOL, zfs_vdev_file("main.img", "256m"))
   at_exit do
+    # Forked spec children (sandbox, privsep, jail specs) run at_exit too.
+    next unless Process.pid == ZFS_SPEC_PID
     Process.run("zpool", ["destroy", "-f", ZFS_TEST_POOL])
     FileUtils.rm_rf(ZFS_TEST_DIR)
   end

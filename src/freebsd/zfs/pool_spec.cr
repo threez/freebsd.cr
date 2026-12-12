@@ -96,6 +96,9 @@ module FreeBSD::ZFS
     # --- pool properties --------------------------------------------------
 
     # Any pool property by name (`"feature@zstd_compress"`, `"autotrim"`).
+    # Every feature the kernel supports is enabled unless `version` is set
+    # (or `compatibility` limits the set); `prop "feature@x", "disabled"`
+    # leaves one out.
     def prop(name : String, value : Value) : self
       set(name, ZFS.value_string(value))
     end
@@ -243,7 +246,8 @@ module FreeBSD::ZFS
     def self.create(name : String, spec : PoolSpec, *, mount : Bool = true) : Pool
       {% if flag?(:freebsd) %}
         nvroot = spec.nvroot
-        props = spec.properties.empty? ? nil : NvList.strings(spec.properties)
+        pool_props = Pool.with_default_features(spec.properties)
+        props = pool_props.empty? ? nil : NvList.strings(pool_props)
         fsprops_list = spec.filesystem_properties.to_a
         fsprops = fsprops_list.empty? ? nil : NvList.strings(fsprops_list)
         begin

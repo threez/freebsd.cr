@@ -206,6 +206,7 @@
     # property catalogue (no handle needed after *_prop_init)
     fun zfs_prop_init : Void
     fun zpool_prop_init : Void
+    fun zpool_feature_init : Void
     fun zfs_name_to_prop(name : LibC::Char*) : Int32
     fun zpool_name_to_prop(name : LibC::Char*) : Int32
     fun zfs_prop_to_name(prop : Int32) : LibC::Char*
@@ -265,6 +266,24 @@
     fun zfs_send_one(zhp : ZfsHandle, from : LibC::Char*, fd : Int32, flags : Sendflags*, redactbook : LibC::Char*) : Int32
     fun zfs_receive(hdl : LibzfsHandle, tosnap : LibC::Char*, props : LibNvpair::Nvlist,
                     flags : Recvflags*, infd : Int32, stream_avl : Void*) : Int32
+
+    # feature flags (filled by zpool_feature_init, i.e. libzfs_init)
+    struct ZfeatureInfo
+      fi_feature : Int32
+      fi_uname : LibC::Char*
+      fi_guid : LibC::Char*
+      fi_desc : LibC::Char*
+      fi_flags : Int32
+      fi_zfs_mod_supported : Int32
+      fi_type : Int32
+      fi_depends : Int32*
+    end
+
+    ZFEATURE_FLAG_NO_UPGRADE = 1 << 4
+
+    $spa_feature_table : ZfeatureInfo[1]
+    fun zfeature_lookup_name(name : LibC::Char*, res : Int32*) : Int32
+    fun zpool_load_compat(compat : LibC::Char*, features : Int32*, report : LibC::Char*, rlen : LibC::SizeT) : Int32
 
     # pools
     fun zpool_open_canfail(hdl : LibzfsHandle, name : LibC::Char*) : ZpoolHandle

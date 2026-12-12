@@ -48,6 +48,7 @@ module FreeBSD::ZFS
         unless @@catalogue
           LibZFS.zfs_prop_init
           LibZFS.zpool_prop_init
+          LibZFS.zpool_feature_init
           @@catalogue = true
         end
         yield
