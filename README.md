@@ -11,6 +11,7 @@ require "freebsd/pkg"       # libpkg — package management
 require "freebsd/capsicum"  # Capsicum — capability mode sandboxing
 require "freebsd/casper"    # libcasper — privilege-separated services
 require "freebsd/sandbox"   # Sandbox.define — one-shot sandboxed process declaration
+require "freebsd/privsep"   # privilege-separated process graphs with typed RPC
 require "freebsd/nvlist"    # libnv — named-value lists
 require "freebsd/privdrop"  # setuid/setgid/chroot helpers
 require "freebsd/audit"     # libbsm — BSM audit event writer
@@ -39,6 +40,13 @@ Mix and match only what your application needs.
   ports, and pre-opened files/directories, run in the one mandatory order.
   Also covers pre-sandbox priming (`tz_data`, `tls_context`) for stdlib/OpenSSL
   state that must be loaded from disk before `cap_enter`.
+
+- **`freebsd/privsep`** — OpenBSD-style privilege separation (think `imsg`, on
+  `nvlist`). Declare APIs with `Privsep.service` (typed rpcs, events, errors,
+  fd passing) and a graph of sandboxed processes inside `Sandbox.define`
+  (`process` / `serves` / `talks_to`). Secrets such as a KMS key live in their
+  own hardened process; the wire is guarded (protocol violations, rate limits,
+  error budgets) and fails closed.
 
 - **`freebsd/nvlist`** — [libnv] encoder/decoder. Named-value lists used
   internally by libcasper and the FreeBSD kernel for structured data exchange.
@@ -94,6 +102,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/capsicum`](src/freebsd/capsicum/README.md)
 - [`freebsd/casper`](src/freebsd/casper/README.md)
 - [`freebsd/sandbox`](src/freebsd/sandbox/README.md)
+- [`freebsd/privsep`](src/freebsd/privsep/README.md)
 - [`freebsd/nvlist`](src/freebsd/nvlist/README.md)
 - [`freebsd/privdrop`](src/freebsd/privdrop/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)

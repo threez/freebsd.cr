@@ -178,6 +178,25 @@ module FreeBSD::Sandbox
   #   (phase 2a, see above) no matter where `bind` appears in the block — a
   #   `net`/`connect_dns` policy is never permissive enough to allow this bind
   #   once installed.
+  # - `harden` / `harden false` — `Privsep.harden!` (no ptrace attach, no
+  #   core dumps) before the privilege drop. Default: on in every `process`.
+  #
+  # Privilege-separated process graphs (see `FreeBSD::Privsep`):
+  #
+  # - `process :name do … end` — a `pdfork`ed child process with its own
+  #   directives (any of the above except `audit_helper`/`helper`, plus the
+  #   three below). Its resource accessors live in
+  #   `FreeBSD::Sandbox::Processes::<Name>`.
+  # - `serves Api, with: Handler` — the `Privsep.service` API the process
+  #   (or main) serves; `Handler.new` runs after `cap_enter`.
+  # - `talks_to :peer, …, limits: {…}` — an edge to `peer`, generating the typed
+  #   client `FreeBSD::Sandbox.<peer>`. Limits: `Privsep::Limits`.
+  #
+  # With a graph, a phase 0 precedes everything: a pre-runtime
+  # `main_user_code` frame creates one `SOCK_SEQPACKET` socketpair per edge
+  # (plus main↔child supervision channels) and `pdfork`s each child. Every
+  # process then runs phase 2 for its own directives and, after `cap_enter`,
+  # wraps its socket ends in `Privsep::Edge`s; children serve forever.
   #
   # `rights:` elements may be `Symbol`s (`:accept`, `:read`, `:fstat`, …) or
   # `Capsicum::Capability::Right` constants, freely mixed in one array.
@@ -196,14 +215,134 @@ module FreeBSD::Sandbox
   # ```
   macro define(&block)
     {% directives = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
+    {% directives = directives.reject(&.is_a?(Nop)) %}
+    {% graph_kw = ["process", "talks_to", "serves"] %}
+
+    # ---- Process graph (privsep), collected at compile time -------------
+    # scopes: {name, accessor namespace, setup directives, is_child}
+    {% scopes = [{"main", "::FreeBSD::Sandbox", directives.reject { |e| e.is_a?(Call) && graph_kw.includes?(e.name.stringify) }, false}] %}
+    {% serves = {} of Nil => Nil %}
+    {% calls = [] of Nil %}
+    {% names = ["main"] %}
+    {% for e in directives %}
+      {% if e.is_a?(Call) && e.name == "process" %}
+        {% pname = e.args[0].id.stringify %}
+        {% e.raise "process: expected `process :name do … end`" unless e.args.size == 1 && e.block %}
+        {% e.raise "process name #{pname} is reserved" if pname == "main" %}
+        {% e.raise "duplicate process #{pname}" if names.includes?(pname) %}
+        {% names << pname %}
+      {% end %}
+    {% end %}
+    {% for e in directives %}
+      {% if e.is_a?(Call) && graph_kw.includes?(e.name.stringify) %}
+        {% owner = "main" %}
+        {% list = [e] %}
+        {% if e.name == "process" %}
+          {% owner = e.args[0].id.stringify %}
+          {% body = e.block.body.is_a?(Expressions) ? e.block.body.expressions : [e.block.body] %}
+          {% body = body.reject(&.is_a?(Nop)) %}
+          {% for d in body %}
+            {% d.raise "process #{owner}: only directive calls are allowed" unless d.is_a?(Call) %}
+            {% if ["audit_helper", "helper", "process"].includes?(d.name.stringify) %}
+              {% d.raise "process #{owner}: `#{d.name}` is only allowed at the top level of Sandbox.define" %}
+            {% end %}
+          {% end %}
+          {% scopes << {owner, "::FreeBSD::Sandbox::Processes::#{owner.camelcase.id}", body.reject { |dir| graph_kw.includes?(dir.name.stringify) }, true} %}
+          {% list = body.select { |dir| graph_kw.includes?(dir.name.stringify) } %}
+        {% end %}
+        {% for d in list %}
+          {% if d.name == "serves" %}
+            {% d.raise "#{owner}: only one `serves` per process" if serves[owner] %}
+            {% handler = nil %}
+            {% if d.named_args %}{% for na in d.named_args %}{% if na.name == "with" %}{% handler = na.value %}{% end %}{% end %}{% end %}
+            {% d.raise "serves: expected `serves Api, with: HandlerClass`" unless d.args.size == 1 && handler %}
+            {% serves[owner] = {d.args[0], handler} %}
+          {% elsif d.name == "talks_to" %}
+            {% lim = nil %}
+            {% if d.named_args %}
+              {% for na in d.named_args %}
+                {% if na.name == "limits" %}{% lim = na.value %}{% else %}{% na.raise "talks_to: unknown option #{na.name}" %}{% end %}
+              {% end %}
+            {% end %}
+            {% d.raise "talks_to: expected `talks_to :peer, …`" if d.args.empty? %}
+            {% for peer in d.args %}
+              {% pname = peer.id.stringify %}
+              {% peer.raise "talks_to #{pname}: no such process" unless names.includes?(pname) %}
+              {% peer.raise "#{owner} cannot talk to itself" if pname == owner %}
+              {% calls << {owner, pname, lim} %}
+            {% end %}
+          {% end %}
+        {% end %}
+      {% end %}
+    {% end %}
+    {% for c in calls %}
+      {% unless serves[c[1]] %}
+        {% raise "talks_to :#{c[1].id} (from #{c[0].id}): process #{c[1].id} serves nothing (add `serves Api, with: Handler`)" %}
+      {% end %}
+    {% end %}
+    {% graph = names.size > 1 || !calls.empty? || serves.size > 0 %}
+    # pairs: one socketpair per unordered pair of talking processes, plus
+    # main <-> every child (the supervision channel). {a, b, limits}
+    {% pairs = [] of Nil %}
+    {% for c in calls %}
+      {% found = false %}
+      {% for p in pairs %}{% if (p[0] == c[0] && p[1] == c[1]) || (p[0] == c[1] && p[1] == c[0]) %}{% found = true %}{% end %}{% end %}
+      {% unless found %}
+        {% lim = c[2] %}
+        {% for c2 in calls %}{% if lim == nil && ((c2[0] == c[0] && c2[1] == c[1]) || (c2[0] == c[1] && c2[1] == c[0])) %}{% lim = c2[2] %}{% end %}{% end %}
+        {% pairs << {c[0], c[1], lim} %}
+      {% end %}
+    {% end %}
+    {% for n in names %}
+      {% if n != "main" %}
+        {% found = false %}
+        {% for p in pairs %}{% if (p[0] == "main" && p[1] == n) || (p[1] == "main" && p[0] == n) %}{% found = true %}{% end %}{% end %}
+        {% pairs << {"main", n, nil} unless found %}
+      {% end %}
+    {% end %}
+    {% callees = [] of Nil %}
+    {% for c in calls %}{% callees << c[1] unless callees.includes?(c[1]) %}{% end %}
+
+    {% if graph %}
+      # Namespaces for accessors of resources declared inside `process`.
+      {% for scope in scopes %}
+        {% if scope[3] %}
+          module {{ scope[1].id }}
+          end
+        {% end %}
+      {% end %}
+
+      # Typed peer clients: `FreeBSD::Sandbox.<peer>` in every process with a
+      # `talks_to` edge to that peer.
+      module ::FreeBSD::Sandbox
+        {% for callee in callees %}
+          {% api = serves[callee][0] %}
+          @@__privsep_peer_{{ callee.id }} : {{ api }}::Client? = nil
+
+          # :nodoc:
+          def self.__set_peer_{{ callee.id }}(client : {{ api }}::Client) : Nil
+            @@__privsep_peer_{{ callee.id }} = client
+          end
+
+          # Client for process `{{ callee.id }}` (serves `{{ api }}`). Raises
+          # `Privsep::NoEdgeError` in a process without a `talks_to` edge to it.
+          def self.{{ callee.id }} : {{ api }}::Client
+            @@__privsep_peer_{{ callee.id }} ||
+              raise ::FreeBSD::Privsep::NoEdgeError.new("process #{::FreeBSD::Privsep.process_name} has no talks_to edge to {{ callee.id }}")
+          end
+        {% end %}
+      end
+    {% end %}
 
     # Generate a typed accessor + setter for every open/bind resource, inside
-    # the FreeBSD::Sandbox module (define is called at the program's top level,
-    # so we reopen the module explicitly). The class var is inferred to the
-    # handle's concrete type from the setter's parameter; the getter exposes it
-    # non-nil. The setter is invoked in sequence during phase 2 below.
-    module ::FreeBSD::Sandbox
-      {% for expr in directives %}
+    # the scope's namespace (`FreeBSD::Sandbox` for main,
+    # `FreeBSD::Sandbox::Processes::<Name>` for a `process`). The class var is
+    # inferred to the handle's concrete type from the setter's parameter; the
+    # getter exposes it non-nil. The setter is invoked in sequence during
+    # phase 2 below.
+    {% for scope in scopes %}
+    module {{ scope[1].id }}
+      {% for expr in scope[2] %}
         {% if expr.is_a?(Call) && expr.name == "open" %}
           {% rtype = expr.args[1] %}
           # Concrete handle type stated by the `open` directive, so the class
@@ -275,8 +414,34 @@ module FreeBSD::Sandbox
         {% end %}
       {% end %}
     end
+    {% end %}
 
     {% if flag?(:freebsd) || flag?(:dragonfly) %}
+      {% if names.size > 1 %}
+        # --- Phase 0: privsep process graph (pre-runtime) --------------------
+        # Defined *before* the phase-1 helper overrides, so it is the inner
+        # frame of the `main_user_code` chain: helpers fork first (and never
+        # inherit privsep sockets), then this frame creates one socketpair
+        # per edge and pdforks every child. Each child drops every fd that is
+        # not its own (including inherited helper clients) and boots the
+        # runtime; `previous_def` never returns in a child (it serves forever
+        # and `_exit`s).
+        def Crystal.main_user_code(argc : Int32, argv : UInt8**)
+          if ::FreeBSD::Privsep.child? || ::FreeBSD::Casper::Helper.is_helper || ::FreeBSD::Casper::Helper.detached?
+            previous_def
+            return
+          end
+          ::FreeBSD::Privsep::Graph.create_pairs({{ pairs.size }})
+          {% for n in names %}
+            {% if n != "main" %}
+              ::FreeBSD::Privsep::Graph.fork_child({{ n }}, {{ pairs.map { |pair| {pair[0], pair[1]} } }}) { previous_def }
+            {% end %}
+          {% end %}
+          ::FreeBSD::Privsep::Graph.keep_only("main", {{ pairs.map { |pair| {pair[0], pair[1]} } }})
+          previous_def
+        end
+      {% end %}
+
       # --- Phase 1: pre-runtime helpers ------------------------------------
       # These macros inject their own Crystal.main_user_code override, forking
       # before the runtime. Emit them first so the override is in place.
@@ -293,6 +458,11 @@ module FreeBSD::Sandbox
       # One guard for the whole block: a pdfork helper child must not run any
       # of this (it owns no Casper channel; cap_init there deadlocks).
       unless FreeBSD::Casper::Helper.is_helper
+        {% for scope in scopes %}
+        {% sname = scope[0]; ns = scope[1].id; is_child = scope[3] %}
+        {% if graph %}
+        if ::FreeBSD::Privsep.process_name == {{ sname }}
+        {% end %}
         # `bind` directives always run before any Casper net-policy directive
         # (`net`/`connect_dns`), regardless of the order the caller wrote them
         # in the block. `casper/integrate/net`'s `Socket#bind` override routes
@@ -308,14 +478,17 @@ module FreeBSD::Sandbox
         # "write bind first") makes every caller safe regardless of block
         # order, matching `__bind_listener`'s own doc comment that it "must
         # not depend on any installed Casper policy".
-        {% bind_directives = directives.select { |e| e.is_a?(Call) && e.name == "bind" } %}
-        {% other_directives = directives.reject { |e| e.is_a?(Call) && e.name == "bind" } %}
+        {% bind_directives = scope[2].select { |e| e.is_a?(Call) && e.name == "bind" } %}
+        {% other_directives = scope[2].reject { |e| e.is_a?(Call) && e.name == "bind" } %}
         {% ordered_directives = bind_directives + other_directives %}
         {% privdrop = nil %}
+        {% harden = is_child %}
         {% for expr in ordered_directives %}
           {% if expr.is_a?(Call) %}
             {% if expr.name == "user" %}
               {% privdrop = expr %}
+            {% elsif expr.name == "harden" %}
+              {% harden = expr.args.empty? || expr.args[0] %}
             {% elsif expr.name == "net" %}
               FreeBSD::Casper.register_net({{ expr.args[0] }}) {{ expr.block }}
             {% elsif expr.name == "connect_dns" %}
@@ -335,7 +508,7 @@ module FreeBSD::Sandbox
             {% elsif expr.name == "tls_context" %}
               ::FreeBSD::Sandbox.prime_tls_context!
             {% elsif expr.name == "open" %}
-              ::FreeBSD::Sandbox.__set_{{ expr.args[0].id }}({{ expr.block.body }})
+              {{ ns }}.__set_{{ expr.args[0].id }}({{ expr.block.body }})
               {% rights = nil %}
               {% if expr.named_args %}{% for na in expr.named_args %}{% if na.name == "rights" %}{% rights = na.value %}{% end %}{% end %}{% end %}
               {% if rights != nil && rights != false %}
@@ -343,7 +516,7 @@ module FreeBSD::Sandbox
                 {% unless rtype.resolve <= IO::FileDescriptor || rtype.resolve <= Socket %}
                   {{ expr.raise "rights: requires an fd-bearing handle (IO::FileDescriptor or Socket), got #{rtype}" }}
                 {% end %}
-                ::FreeBSD::Sandbox.__apply_rights(::FreeBSD::Sandbox.{{ expr.args[0].id }}.fd, {{ rights }})
+                ::FreeBSD::Sandbox.__apply_rights({{ ns }}.{{ expr.args[0].id }}.fd, {{ rights }})
               {% end %}
             {% elsif expr.name == "directory" %}
               {% rights = nil %}
@@ -351,18 +524,18 @@ module FreeBSD::Sandbox
               {% if expr.named_args %}{% for na in expr.named_args %}{% if na.name == "rights" %}{% rights = na.value %}{% elsif na.name == "exact_rights" %}{% exact = na.value %}{% end %}{% end %}{% end %}
               {% if rights == nil %}{% rights = "[:lookup, :read, :fstat]".id %}{% end %}
               {% if expr.args[1].is_a?(ArrayLiteral) %}
-                ::FreeBSD::Sandbox.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_directories({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
+                {{ ns }}.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_directories({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
               {% else %}
-                ::FreeBSD::Sandbox.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_directory({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
+                {{ ns }}.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_directory({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
               {% end %}
             {% elsif expr.name == "sqlite" %}
               {% rights = nil %}
               {% exact = false %}
               {% if expr.named_args %}{% for na in expr.named_args %}{% if na.name == "rights" %}{% rights = na.value %}{% elsif na.name == "exact_rights" %}{% exact = na.value %}{% end %}{% end %}{% end %}
               {% if rights == nil %}{% rights = "::FreeBSD::Capsicum::SQLITE_WAL_RIGHTS".id %}{% end %}
-              ::FreeBSD::Sandbox.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_sqlite_dir({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
+              {{ ns }}.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__open_sqlite_dir({{ expr.args[1] }}, {{ rights }}, {{ exact }}))
             {% elsif expr.name == "bind" %}
-              ::FreeBSD::Sandbox.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__bind_listener({{ expr.args[1] }}, {{ expr.args[2] }}))
+              {{ ns }}.__set_{{ expr.args[0].id }}(::FreeBSD::Sandbox.__bind_listener({{ expr.args[1] }}, {{ expr.args[2] }}))
               {% rights = nil %}
               {% rights_given = false %}
               {% if expr.named_args %}{% for na in expr.named_args %}{% if na.name == "rights" %}{% rights = na.value %}{% rights_given = true %}{% end %}{% end %}{% end %}
@@ -370,7 +543,7 @@ module FreeBSD::Sandbox
                 # rights: false — keep the listener fd unrestricted.
               {% else %}
                 ::FreeBSD::Sandbox.__apply_rights(
-                  ::FreeBSD::Sandbox.{{ expr.args[0].id }}.fd,
+                  {{ ns }}.{{ expr.args[0].id }}.fd,
                   {% if rights_given %}{{ rights }}{% else %}::FreeBSD::Sandbox::DEFAULT_LISTENER_RIGHTS{% end %})
               {% end %}
             {% elsif expr.name == "audit_helper" || expr.name == "helper" %}
@@ -383,6 +556,11 @@ module FreeBSD::Sandbox
           {% end %}
         {% end %}
 
+        # Anti-debug before the drop (default on in every privsep child).
+        {% if harden %}
+          ::FreeBSD::Privsep.harden!
+        {% end %}
+
         # Privilege drop last (after every resource is open), then cap_enter.
         {% if privdrop %}
           ::FreeBSD::Sandbox.__privdrop_config(
@@ -391,6 +569,57 @@ module FreeBSD::Sandbox
           ).drop!
         {% end %}
         FreeBSD::Capsicum.sandbox!
+
+        {% if graph %}
+          # --- Phase 3: privsep edges (sandboxed) ----------------------------
+          {% if serves[sname] %}
+            __privsep_handler = {{ serves[sname][1] }}.new
+          {% end %}
+          __privsep_edges = [] of ::FreeBSD::Privsep::Edge
+          __privsep_control = [] of ::FreeBSD::Privsep::Edge
+          {% for pair, i in pairs %}
+            {% if pair[0] == sname || pair[1] == sname %}
+              {% side = pair[0] == sname ? 0 : 1 %}
+              {% other = pair[0] == sname ? pair[1] : pair[0] %}
+              {% s_calls = calls.any? { |call| call[0] == sname && call[1] == other } %}
+              {% o_calls = calls.any? { |call| call[0] == other && call[1] == sname } %}
+              __privsep_edge = ::FreeBSD::Privsep::Edge.new(
+                ::FreeBSD::Privsep::Graph.socket({{ i }}, {{ side }}),
+                peer: {{ other }}, local: {{ sname }},
+                limits: ::FreeBSD::Privsep::Limits.new({% if pair[2] %}**{{ pair[2] }}{% end %}))
+              {% if o_calls %}
+                __privsep_edge.serve(__privsep_handler)
+              {% end %}
+              {% if s_calls %}
+                ::FreeBSD::Sandbox.__set_peer_{{ other.id }}({{ serves[other][0] }}::Client.new(__privsep_edge))
+              {% end %}
+              __privsep_edges << __privsep_edge
+              {% if sname == "main" || other == "main" %}
+                __privsep_control << __privsep_edge
+              {% end %}
+            {% end %}
+          {% end %}
+          {% if sname == "main" %}
+            {% if directives.any? { |e| e.is_a?(Call) && e.name == "audit_helper" } %}
+              ::FreeBSD::Privsep::Graph.on_audit do |__event|
+                ::FreeBSD::Casper::AuditHelper::Event.write(::FreeBSD::Audit::AUE::DetectionFinding) do |__r|
+                  __r.subject
+                  __r.text "privsep #{__event.kind.to_s.downcase} process=#{__event.process} peer=#{__event.peer}: #{__event.reason}"
+                  __r.return_failure
+                end
+              end
+            {% end %}
+            ::FreeBSD::Privsep::Graph.supervise_main(__privsep_control)
+          {% else %}
+            ::FreeBSD::Privsep::Graph.supervise_child(__privsep_control.first)
+          {% end %}
+          __privsep_edges.each(&.start)
+          {% if is_child %}
+            ::FreeBSD::Privsep::Graph.serve_forever
+          {% end %}
+        end
+        {% end %}
+        {% end %}
       end
     {% end %}
   end

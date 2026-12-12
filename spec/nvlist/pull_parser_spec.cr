@@ -26,3 +26,27 @@ describe FreeBSD::NVList::PullParser do
     expect_raises(KeyError) { pull.read_nvlist("missing") }
   end
 end
+
+describe "FreeBSD::NVList::PullParser type safety" do
+  it_on_capsicum "raises WrongTypeError instead of aborting on a type mismatch" do
+    builder = FreeBSD::NVList::Builder.new
+    builder.number("n", 1_u64)
+    pull = FreeBSD::NVList::PullParser.new(builder.to_unsafe)
+    expect_raises(FreeBSD::NVList::WrongTypeError, /not a string/) { pull.read_string("n") }
+    expect_raises(FreeBSD::NVList::WrongTypeError) { pull.read_bool("n") }
+    expect_raises(FreeBSD::NVList::WrongTypeError) { pull.read_binary("n") }
+    expect_raises(FreeBSD::NVList::WrongTypeError) { pull.read_nvlist("n") }
+    expect_raises(FreeBSD::NVList::WrongTypeError) { pull.read_string?("n") }
+    pull.read_number("n").should eq(1_u64)
+  end
+
+  it_on_capsicum "treats an nvlist null as nil in the optional readers" do
+    builder = FreeBSD::NVList::Builder.new
+    builder.null("s")
+    pull = FreeBSD::NVList::PullParser.new(builder.to_unsafe)
+    pull.null?("s").should be_true
+    pull.read_string?("s").should be_nil
+    pull.read_number?("s").should be_nil
+    expect_raises(FreeBSD::NVList::WrongTypeError) { pull.read_string("s") }
+  end
+end
