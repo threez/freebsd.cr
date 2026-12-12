@@ -61,6 +61,13 @@ inner = pull.read_nvlist("inner")   # => PullParser for the nested list
 inner.read_string("nested")         # => "value"
 ```
 
+Every reader checks the value's type first: an absent key raises `KeyError`,
+a key of another type raises `NVList::WrongTypeError` (a `KeyError`
+subclass). libnv itself `abort()`s the process on a type mismatch, so this
+check is what makes it safe to decode nvlists from an untrusted peer. The
+optional readers (`read_string?`, …) return `nil` for an absent key or an
+nvlist null (how `Builder#field` encodes `nil`); `null?(key)` tests for null.
+
 ## Round-trip example
 
 ```crystal
