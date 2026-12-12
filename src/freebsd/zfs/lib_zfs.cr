@@ -27,10 +27,10 @@
     DATA_TYPE_BOOLEAN       =  1
     DATA_TYPE_UINT64        =  8
     DATA_TYPE_STRING        =  9
-    DATA_TYPE_NVLIST        = 20
-    DATA_TYPE_NVLIST_ARRAY  = 21
-    DATA_TYPE_UINT64_ARRAY  = 17
-    DATA_TYPE_BOOLEAN_VALUE = 22
+    DATA_TYPE_NVLIST        = 19
+    DATA_TYPE_NVLIST_ARRAY  = 20
+    DATA_TYPE_UINT64_ARRAY  = 16
+    DATA_TYPE_BOOLEAN_VALUE = 21
 
     fun nvlist_alloc(nvl : Nvlist*, flag : UInt32, kmflag : Int32) : Int32
     fun nvlist_free(nvl : Nvlist) : Void

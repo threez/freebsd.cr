@@ -97,7 +97,13 @@ module FreeBSD::ZFS
         ensure
           owner.close
         end
-        reload
+        # A release can let a deferred destroy complete.
+        begin
+          reload
+        rescue NotFoundError
+          close
+          self
+        end
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}

@@ -50,7 +50,8 @@ describe "FreeBSD::ZFS snapshots (root)" do
       second.rollback
       File.read(File.join(dir, "file")).should eq("v2")
 
-      expect_raises(FreeBSD::ZFS::Error) { fs.rollback(first) } # not the latest
+      expect_raises(FreeBSD::ZFS::BusyError, /more recent/) { fs.rollback(first) }
+      fs.snapshots.size.should eq(2)
       fs.rollback("v1", destroy_newer: true)
       File.read(File.join(dir, "file")).should eq("v1")
       fs.snapshots.map(&.snapshot_name).should eq(["v1"])
@@ -139,7 +140,8 @@ describe "FreeBSD::ZFS snapshots (root)" do
       File.read(File.join(restored_dir, "a")).should eq("first")
       File.exists?(File.join(restored_dir, "b")).should be_false
 
-      File.open(incr) { |file| FreeBSD::ZFS.receive(target, file) }
+      # reading the files touched atime, so roll the target back (-F)
+      File.open(incr) { |file| FreeBSD::ZFS.receive(target, file, force: true) }
       FreeBSD::ZFS.exists?("#{target}@two").should be_true
       File.read(File.join(restored_dir, "b")).should eq("second")
 

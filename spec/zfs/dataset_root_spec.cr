@@ -81,10 +81,10 @@ describe "FreeBSD::ZFS datasets (root)" do
       zget("com.example:tier", fs.name).should eq("gold")
       fs.update do
         quota "1G"
-        readonly
+        exec false
       end
       fs["quota"].should eq("1G")
-      fs["readonly"].should eq("on")
+      fs["exec"].should eq("off")
 
       child = FreeBSD::ZFS.create("#{fs.name}/child")
       child.property("compression").try(&.inherited_from).should eq(fs.name)

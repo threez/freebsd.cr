@@ -477,7 +477,8 @@ module FreeBSD::ZFS
     end
 
     # Rolls the dataset back to *snapshot* (`zfs rollback`). The kernel only
-    # rolls back to the most recent snapshot; `destroy_newer: true`
+    # rolls back to the most recent snapshot (`BusyError` otherwise);
+    # `destroy_newer: true`
     # destroys later snapshots first (`zfs rollback -r`).
     def rollback(snapshot : Snapshot | String, *, destroy_newer : Bool = false, force : Bool = false) : self
       {% if flag?(:freebsd) %}
@@ -485,9 +486,14 @@ module FreeBSD::ZFS
         unless snap.dataset_name == name
           raise InvalidError.new("zfs_rollback", "#{snap.name} is not a snapshot of #{name}")
         end
-        if destroy_newer
+        # libzfs's zfs_rollback destroys newer snapshots and bookmarks
+        # itself (zfs rollback -r); refuse unless asked to, like zfs(8).
+        unless destroy_newer
           txg = snap.createtxg
-          snapshots.select { |other| other.createtxg > txg }.reverse_each(&.destroy)
+          newer = snapshots.select { |other| other.createtxg > txg }.map(&.name)
+          unless newer.empty?
+            raise BusyError.new("zfs_rollback", "cannot rollback to '#{snap.name}': more recent snapshots exist (#{newer.join(", ")}); use destroy_newer: true")
+          end
         end
         ZFS.with_handle do |hdl|
           ZFS.check("zfs_rollback", hdl, LibZFS.zfs_rollback(handle, snap.handle, force ? 1 : 0))
