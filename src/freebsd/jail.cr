@@ -4,6 +4,8 @@
 # - `FreeBSD::Jail.create` / `.find` / `.all` — create and look up jails
 # - `FreeBSD::Jail::Handle` — read (`#get`, `#[]`, `#to_h`), `#update` and
 #   `#remove` a jail
+# - `Handle#spawn` / `#run` / `#fork` / `#attach!` — run commands or Crystal
+#   code inside a jail
 # - `FreeBSD::Jail.params` / `.describe` — the kernel's parameter catalogue
 #   with types
 #
@@ -37,3 +39,4 @@ require "./jail/param_info"
 require "./jail/param_list"
 require "./jail/handle"
 require "./jail/api"
+require "./jail/process"

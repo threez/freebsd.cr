@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `#to_h`, `#update`, `#remove` and typed helpers), and the kernel parameter
   catalogue (`Jail.params`, `Jail.describe`). Unknown names and bad values
   are rejected before any syscall. Kernel errors carry the kernel's message.
+- `Jail::Handle#spawn` / `#run` / `#fork` / `#attach!` (and `Jail.attach!`): run
+  commands or Crystal blocks inside a jail via `Capsicum.pdfork`, with
+  `Process.run`-style args, env, chdir and stdio redirection. Failures while
+  entering the jail or executing the command are raised in the parent
+  (`ExecError`, `NotFoundError`, …).
 
 ## [15.1.12] - 2026-10-11
 

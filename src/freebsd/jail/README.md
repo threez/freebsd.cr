@@ -46,6 +46,52 @@ FreeBSD::Jail.all.map(&.name)       # => ["web", ...]
 web.remove                          # kills the jail's processes
 ```
 
+## Running code inside a jail
+
+Three ways in, all built on `Capsicum.pdfork`, so the jailed process is
+controlled through a process descriptor. They need the single-threaded
+runtime (`-D without_mt`).
+
+```crystal
+web = FreeBSD::Jail.find!("web")
+
+# Run a command and wait, like Process.run. The command is resolved *inside*
+# the jail, and output can go to any IO.
+buffer = IO::Memory.new
+status = web.run("hostname", output: buffer)
+buffer.to_s # => "web.example.org\n"
+
+# Start a command and keep going, like Process.new.
+nginx = web.spawn("/usr/local/sbin/nginx", ["-g", "daemon off;"],
+  env: {"TZ" => "UTC"}, chdir: "/usr/local/www", error: :pipe)
+nginx.error.try &.gets
+nginx.kill
+nginx.wait # => Process::Status
+
+# Fork a Crystal block into the jail.
+pd = web.fork { System.hostname == "web.example.org" ? 0 : 1 }
+pd.wait # => Process::Status (exit 0)
+
+# Or move the current process in for good.
+web.attach!
+```
+
+- `spawn` and `run` take `args`, `env` (merged into the current environment
+  unless `clear_env: true`), `chdir` (relative to the jail root, which is also
+  the default), and `input`, `output` and `error`. Each stream can be
+  `Process::Redirect::Close` (the default), `Inherit` or `Pipe`, or any
+  `IO`; an IO that is not a file descriptor is copied in a fiber.
+- Failures while entering the jail or starting the command are raised in
+  the parent, not hidden in an exit status: `NotFoundError` (the jail is
+  gone), `PermissionError`, `ExecError` (command missing or not
+  executable), or `Error` for a bad `chdir`.
+- `Jail::Process#close`, or garbage collection, SIGKILLs a command that is
+  still running, unless it was spawned with `daemon: true`.
+- `fork` returns the `Capsicum::ProcessDescriptor`. The block's `Int32`
+  return value is the exit code.
+- `attach!` is irreversible: the process now has the jail's root,
+  hostname, network and restrictions.
+
 ## Values
 
 Values are converted to jail(8) syntax with `Jail.param_value`:
@@ -101,6 +147,7 @@ kernel's message):
 | `ExistsError` | a jail with that name or jid already exists |
 | `PermissionError` | not root, or not allowed from inside this jail |
 | `ResourceError` | out of jail ids, or `children.max` reached |
+| `ExecError` | `spawn` could not execute the command inside the jail |
 | `SystemError` | any other errno |
 
 ## Notes

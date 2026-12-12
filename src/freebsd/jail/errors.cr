@@ -64,6 +64,10 @@ module FreeBSD::Jail
   # Any other errno.
   class SystemError < Error; end
 
+  # The command given to `Handle#spawn` could not be executed inside the
+  # jail (not found, not executable, …).
+  class ExecError < Error; end
+
   # Raised when `freebsd/jail` is used on a platform without libjail.
   class UnsupportedPlatformError < Error
     def initialize
