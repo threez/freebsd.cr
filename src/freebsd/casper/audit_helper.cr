@@ -465,7 +465,7 @@ module FreeBSD::Casper
     # This must happen here (not in a Crystal.main_user_code override) because
     # Helper.register's main_user_code closes _clients after previous_def returns.
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
-      unless FreeBSD::Casper::Helper.is_helper
+      unless FreeBSD::Casper::Helper.is_helper || FreeBSD::Casper::Helper.detached?
         FreeBSD::Casper.install_audit_helper(
           FreeBSD::Casper::Helper.client({{ name }})
         )

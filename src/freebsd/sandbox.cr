@@ -36,11 +36,18 @@ module FreeBSD::Sandbox
   # True when running on a platform that supports the sandbox primitives
   # (FreeBSD or DragonFlyBSD).
   SUPPORTED = {{ flag?(:freebsd) || flag?(:dragonfly) }}
+
+  # Namespaces of the typed resource accessors declared inside `process`
+  # blocks: `open("db", File) { … }` in `process :kms` is
+  # `FreeBSD::Sandbox::Processes::Kms.db`.
+  module Processes
+  end
 end
 
 require "./privdrop"
 require "./capsicum"
 require "./casper"
+require "./privsep"
 
 require "./sandbox/builder"
 require "./sandbox/define"

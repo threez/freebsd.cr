@@ -109,6 +109,7 @@ module FreeBSD::Casper
       # is safe whenever first touched — pre- or post-runtime. `active_helper`
       # is a plain `String?` (compile-time nil) and needs no laziness.
       @@active_helper : String? = nil
+      @@detached = false
       @@helper_fds : Hash(String, Int32)? = nil
       @@client_fds : Hash(String, Int32)? = nil
       @@pds : Array(FreeBSD::Capsicum::ProcessDescriptor)? = nil
@@ -132,6 +133,28 @@ module FreeBSD::Casper
       # cap_init in a child that owns no Casper channel.
       def self.is_helper : Bool
         !@@active_helper.nil?
+      end
+
+      # :nodoc:
+      # True in a process that must not take part in helper registrations —
+      # a `Privsep` graph child. Its `register` overrides neither fork nor
+      # connect a client. See `.detach!`.
+      def self.detached? : Bool
+        @@detached
+      end
+
+      # :nodoc:
+      # Called pre-runtime in a privsep graph child, which is forked *after*
+      # any registered helpers and so inherits their client sockets and
+      # process descriptors. Closes all of them (a compromised child must not
+      # reach, e.g., the audit helper) and marks the process detached, so
+      # later `register` frames skip forking and client setup.
+      def self.detach! : Nil
+        @@detached = true
+        @@client_fds.try &.each_value { |fd| LibC.close(fd) }
+        @@client_fds.try &.clear
+        @@pds.try &.each(&.close)
+        @@pds.try &.clear
       end
 
       # :nodoc:
@@ -208,7 +231,7 @@ module FreeBSD::Casper
           # previous_def and lets the chain unwind, so each registration produces
           # exactly one child. Without this guard the first child would re-run the
           # whole chain and fork a child per remaining registration.
-          if FreeBSD::Casper::Helper.active_helper
+          if FreeBSD::Casper::Helper.active_helper || FreeBSD::Casper::Helper.detached?
             previous_def
             return
           end
@@ -256,7 +279,7 @@ module FreeBSD::Casper
           {{ block.body }}
           _helper_sock.close
           exit(0)
-        elsif FreeBSD::Casper::Helper.active_helper.nil?
+        elsif FreeBSD::Casper::Helper.active_helper.nil? && !FreeBSD::Casper::Helper.detached?
           # Parent process: connect a client to this registration's helper.
           FreeBSD::Casper::Helper._register_client(
             {{ name }},

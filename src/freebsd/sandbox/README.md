@@ -61,8 +61,10 @@ Phase order the macro emits:
 | pre-runtime | `audit_helper` / `helper` pdfork helpers (before the Crystal runtime) |
 | post-runtime | privileged `bind`, Casper services (`net`/`pwd`/`grp`/`sysctl`/`syslog`/`fileargs`), `tz_data`/`tls_context` priming, `open`/`directory`/`sqlite` blocks (as root) |
 | rights | `cap_rights_limit` on `open`/`bind`/`directory`/`sqlite` fds declaring `rights:` (a `bind` with no `rights:` gets a known-good default listener set) |
+| harden | `Privsep.harden!` (`harden` directive; default in every `process`) |
 | privdrop | `user` → groups → chroot → setgid → setuid → scrub |
 | sandbox | `cap_enter` |
+| edges | privsep graph only: wrap socket ends, start serving / supervising |
 
 The whole post-runtime → sandbox sequence is wrapped in a single
 `unless FreeBSD::Casper::Helper.is_helper` guard, so a `pdfork` helper child
@@ -135,6 +137,48 @@ it ran after policy installation.
 
 `rights:` elements may be `Symbol`s (`:accept`, `:read`, `:fstat`, …) or
 `Capsicum::Capability::Right` constants, freely mixed in one array.
+
+> Sockets returned by `accept(2)` inherit the listener's rights. A `bind`
+> listener that should *serve* connections inside the sandbox (read and write
+> them) needs `rights:` that include `:read`, `:write` (and typically
+> `:getpeername`, `:setsockopt`, `:shutdown`, `:fstat`), not just the default
+> accept set.
+
+### Process graph directives (privilege separation)
+
+Split the program into several sandboxed processes that talk over typed,
+guarded edges — see [`freebsd/privsep`](../privsep/README.md) for the full
+description:
+
+- `process :name do … end` — a child process with its own directives
+  (`user`, `open`, `bind`, `connect_dns`, …, plus `serves`/`talks_to`/`harden`),
+  applied only to that process. Its resources are
+  `FreeBSD::Sandbox::Processes::<Name>.<resource>`.
+- `serves Api, with: Handler` — the `Privsep.service` API this process serves.
+- `talks_to :peer, …, limits: {…}` — an edge to `peer`; generates the typed
+  client `FreeBSD::Sandbox.<peer>`.
+- `harden` / `harden false` — disable ptrace attach and core dumps
+  (`Privsep.harden!`). Default: on in every `process`, off in main.
+
+```crystal
+FreeBSD::Sandbox.define do
+  talks_to :kms
+
+  process :kms do
+    serves KMS, with: MyKMS
+    user "_kms", chroot: "/var/empty"
+    open("keyfile", File, rights: [:read, :fstat]) { File.open("/etc/kms.key") }
+  end
+end
+
+FreeBSD::Sandbox.kms.sign("k1", data) # => Bytes
+```
+
+With a graph, the macro adds a phase before everything else: a pre-runtime
+`Crystal.main_user_code` frame that creates one socketpair per edge and
+`pdfork`s every child (after any `audit_helper`/`helper`, which children
+cannot reach). Each process then runs the phases below for its own
+directives, and finally wires its edges after `cap_enter`.
 
 ## Priming pre-sandbox state — `tz_data` / `tls_context`
 
