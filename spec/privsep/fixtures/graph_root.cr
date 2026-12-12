@@ -22,7 +22,7 @@ class RootKMSHandler < RootKMS::Handler
   end
 
   def info : String
-    "uid=#{LibC.getuid} gid=#{LibC.getgid} locked=#{@key.locked?} " \
+    "uid=#{LibC.getuid} locked=#{@key.locked?} " \
     "traced_off=#{FreeBSD::Privsep.trace_disabled?} key=#{@key.use(&.hexstring)}"
   end
 
