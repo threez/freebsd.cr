@@ -54,7 +54,7 @@ end
 
 describe "privsep process graph (root)" do
   it_on_capsicum "drops privileges per process after opening root-only resources" do
-    next unless LibC.getuid == 0
+    pending!("requires root") unless LibC.getuid == 0
 
     bin = build_fixture("graph_root")
     key = File.tempname("privsep_root_key", "")
@@ -87,10 +87,12 @@ describe "privsep process graph (root)" do
   end
 
   it_on_capsicum "stops a same-uid process from ptracing hardened children" do
-    next unless LibC.getuid == 0
+    pending!("requires root") unless LibC.getuid == 0
     # The probe relies on unprivileged debugging being allowed at all (the
     # FreeBSD default); otherwise nothing is attachable and the test is moot.
-    next unless `sysctl -n security.bsd.unprivileged_proc_debug`.strip == "1"
+    unless `sysctl -n security.bsd.unprivileged_proc_debug`.strip == "1"
+      pending!("security.bsd.unprivileged_proc_debug=0: nothing is attachable")
+    end
 
     # The whole graph runs as nobody *without* setuid (su execs the binary,
     # which clears P_SUGID), so harden is the only barrier between processes
