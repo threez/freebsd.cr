@@ -1,15 +1,22 @@
 require "../spec_helper"
 
-# Root-only end-to-end checks for a privsep graph (they self-skip otherwise;
-# CI runs the specs as root in a FreeBSD VM):
+# Root-only end-to-end checks for privsep graphs (they self-skip otherwise;
+# CI runs the specs as root in a FreeBSD VM).
 #
-# * a `process` drops to its own user after opening a root-only resource;
-# * `harden` (default in children) makes the child un-ptrace-able, while the
-#   unhardened main stays attachable (control);
-# * `Privsep::Secret` is mlock'd (root may always lock).
-private def truss_attaches?(pid : String) : Bool
+# Threat model of `harden`: a compromised process running as the *same
+# unprivileged uid* must not be able to ptrace (and so read the memory of) a
+# hardened process. Root is deliberately not stopped: the kernel lets
+# PRIV_DEBUG_DENIED override P2_NOTRACE (kern_prot.c, p_candebug).
+
+# Try `truss -p pid`, optionally as another user. True if it attached.
+private def truss_attaches?(pid : String, as_user : String? = nil) : Bool
   stderr = IO::Memory.new
-  truss = Process.new("truss", ["-p", pid], output: Process::Redirect::Close, error: stderr)
+  truss = if as_user
+            Process.new("su", ["-m", as_user, "-c", "exec truss -p #{pid}"],
+              output: Process::Redirect::Close, error: stderr)
+          else
+            Process.new("truss", ["-p", pid], output: Process::Redirect::Close, error: stderr)
+          end
   sleep 500.milliseconds
   if truss.terminated?
     truss.wait
@@ -22,42 +29,86 @@ private def truss_attaches?(pid : String) : Bool
   end
 end
 
+private def build_fixture(name : String) : String
+  bin = File.tempname("privsep_#{name}", "")
+  build = Process.run(CRYSTAL_BIN, ["build", File.join(__DIR__, "fixtures", "#{name}.cr"), "-o", bin] + CRYSTAL_BUILD_FLAGS,
+    output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+  raise "fixture #{name} build failed" unless build.success?
+  File.chmod(bin, 0o755)
+  bin
+end
+
+# Read the fixture's stdout up to its "ready" line.
+private def read_until_ready(process : Process) : Array(String)
+  lines = [] of String
+  while line = process.output.gets
+    lines << line
+    break if line == "ready"
+  end
+  lines
+end
+
+private def pid_of(lines : Array(String), name : String) : String
+  lines.find!(&.starts_with?("pids ")).split(' ').find!(&.starts_with?("#{name}=")).lchop("#{name}=")
+end
+
 describe "privsep process graph (root)" do
-  it_on_capsicum "drops privileges per process and blocks ptrace on hardened children" do
+  it_on_capsicum "drops privileges per process after opening root-only resources" do
     next unless LibC.getuid == 0
 
-    fixture = File.join(__DIR__, "fixtures", "graph_root.cr")
-    bin = File.tempname("privsep_graph_root", "")
+    bin = build_fixture("graph_root")
     key = File.tempname("privsep_root_key", "")
     begin
-      build = Process.run(CRYSTAL_BIN, ["build", fixture, "-o", bin] + CRYSTAL_BUILD_FLAGS,
-        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
-      build.success?.should be_true
       File.write(key, "\x01\x02\x03\x04")
       File.chmod(key, 0o600) # root-only: kms must open it before the drop
 
       process = Process.new(bin, input: Process::Redirect::Pipe, output: Process::Redirect::Pipe,
         error: Process::Redirect::Inherit, env: {"FIXTURE_KEY" => key})
-      lines = [] of String
-      while line = process.output.gets
-        lines << line
-        break if line == "ready"
-      end
+      lines = read_until_ready(process)
       output = lines.join('\n')
       nobody = `id -u nobody`.strip
 
       output.should contain("kms-info uid=#{nobody} ")
-      output.should contain("locked=true")
+      output.should contain("locked=true") # root may always mlock
       output.should contain("traced_off=true")
       output.should contain("key=01020304")
       output.should contain("main-uid 0")
 
-      pids = lines.find!(&.starts_with?("pids ")).split(' ')
-      main_pid = pids[1].lchop("main=")
-      kms_pid = pids[2].lchop("kms=")
+      # harden does not (and cannot) stop root: PRIV_DEBUG_DENIED overrides it.
+      truss_attaches?(pid_of(lines, "kms")).should be_true
 
-      truss_attaches?(kms_pid).should be_false # hardened child
-      truss_attaches?(main_pid).should be_true # control: main is not hardened
+      process.input.close
+      process.output.gets_to_end.should contain("done")
+      process.wait.success?.should be_true
+    ensure
+      File.delete(bin) if File.exists?(bin)
+      File.delete(key) if File.exists?(key)
+    end
+  end
+
+  it_on_capsicum "stops a same-uid process from ptracing hardened children" do
+    next unless LibC.getuid == 0
+    # The probe relies on unprivileged debugging being allowed at all (the
+    # FreeBSD default); otherwise nothing is attachable and the test is moot.
+    next unless `sysctl -n security.bsd.unprivileged_proc_debug`.strip == "1"
+
+    # The whole graph runs as nobody *without* setuid (su execs the binary,
+    # which clears P_SUGID), so harden is the only barrier between processes
+    # of the same uid — the threat model.
+    bin = build_fixture("graph")
+    key = File.tempname("privsep_probe_key", "")
+    begin
+      File.write(key, "\x01\x02\x03\x04")
+      File.chmod(key, 0o644)
+
+      process = Process.new("su", ["-m", "nobody", "-c", "exec #{bin} wait"],
+        input: Process::Redirect::Pipe, output: Process::Redirect::Pipe,
+        error: Process::Redirect::Inherit, env: {"FIXTURE_KEY" => key})
+      lines = read_until_ready(process)
+
+      truss_attaches?(pid_of(lines, "main"), as_user: "nobody").should be_true    # control: not hardened
+      truss_attaches?(pid_of(lines, "engine"), as_user: "nobody").should be_false # hardened child
+      truss_attaches?(pid_of(lines, "kms"), as_user: "nobody").should be_false    # hardened child
 
       process.input.close
       process.output.gets_to_end.should contain("done")

@@ -10,7 +10,8 @@ module FreeBSD::Privsep
   #   attach (debuggers, `truss`), `/proc`-style memory access, and core
   #   dumps, even from another process running as the same uid. A process
   #   that holds a secret (e.g. a KMS key) is otherwise readable by any code
-  #   that compromises a sibling running under the same user.
+  #   that compromises a sibling running under the same user. Root is not
+  #   stopped: `PRIV_DEBUG_DENIED` overrides it by design.
   # * `setrlimit(RLIMIT_CORE, 0)` — belt and braces: no core file even if
   #   tracing gets re-enabled (only possible from inside this process).
   #

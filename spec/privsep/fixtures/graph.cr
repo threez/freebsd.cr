@@ -6,13 +6,15 @@
 # kms holds a "key" (read through an `open` directive before cap_enter and
 # kept in a Privsep::Secret) and uses a Casper service (pwd) of its own.
 # Modes (ARGV[0]): "ok" (default), "crash" (engine dies), "evil" (engine
-# sends kms garbage, as if compromised).
+# sends kms garbage, as if compromised), "wait" (print pids, block on stdin;
+# used by graph_root_spec to probe ptrace).
 require "../../../src/freebsd/sandbox"
 require "../../../src/freebsd/casper/pwd"
 
 FreeBSD::Privsep.service FixtureKMS do
   rpc sign(key_id : String, data : Bytes), returns: Bytes
   rpc status, returns: String
+  rpc pid, returns: Int64
   error KeyNotFound, key_id : String
 end
 
@@ -20,6 +22,7 @@ FreeBSD::Privsep.service FixtureEngine do
   rpc render(name : String), returns: String
   rpc crash
   rpc evil
+  rpc pids, returns: String
 end
 
 class FixtureKMSHandler < FixtureKMS::Handler
@@ -32,6 +35,10 @@ class FixtureKMSHandler < FixtureKMS::Handler
   def sign(key_id : String, data : Bytes) : Bytes
     raise FixtureKMS::KeyNotFound.new(key_id: key_id) unless key_id == "k1"
     @key.use { |k| Bytes.new(data.size) { |i| data[i] ^ k[i % k.size] } }
+  end
+
+  def pid : Int64
+    Process.pid.to_i64
   end
 
   def status : String
@@ -49,6 +56,10 @@ class FixtureEngineHandler < FixtureEngine::Handler
 
   def crash : Nil
     LibC._exit(3)
+  end
+
+  def pids : String
+    "engine=#{Process.pid} kms=#{FreeBSD::Sandbox.kms.pid}"
   end
 
   def evil : Nil
@@ -86,6 +97,12 @@ end
 STDOUT.flush
 
 case ARGV[0]?
+when "wait"
+  puts "pids main=#{Process.pid} #{FreeBSD::Sandbox.engine.pids}"
+  puts "ready"
+  STDOUT.flush
+  STDIN.gets # the spec closes stdin when it is done probing
+  puts "done"
 when "crash"
   begin
     FreeBSD::Sandbox.engine.crash

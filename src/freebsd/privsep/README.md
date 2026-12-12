@@ -185,7 +185,10 @@ can crash the receiver — at worst it trips a trap.
 
 - **`Privsep.harden!`** (the `harden` directive): `procctl(PROC_TRACE_CTL_DISABLE)`
   — no `ptrace` attach, no core dumps, even from another process running as the
-  same uid — and `RLIMIT_CORE = 0`. On by default in every child.
+  same uid — and `RLIMIT_CORE = 0`. On by default in every child. This is
+  aimed at a compromised sibling running as the same unprivileged user; root
+  can still trace (the kernel lets `PRIV_DEBUG_DENIED` override it). Children
+  that drop privileges with `user` are additionally protected by `P_SUGID`.
   `Privsep.trace_disabled?` reports the state.
 - **`Privsep::Secret`** — memory for key material: its own `mmap`
   region outside the GC heap, `mlock`ed when permitted (`#locked?`),
