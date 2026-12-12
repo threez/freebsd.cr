@@ -36,8 +36,9 @@ ZFS_SPEC_PID = Process.pid
 
 if ZFS_ROOT
   zcmd("zpool", "create", "-f", "-m", "#{ZFS_TEST_DIR}/mnt", ZFS_TEST_POOL, zfs_vdev_file("main.img", "256m"))
-  at_exit do
-    # Forked spec children (sandbox, privsep, jail specs) run at_exit too.
+  # Not at_exit: the spec runner itself runs from an at_exit handler, and
+  # handlers registered later run first.
+  Spec.after_suite do
     next unless Process.pid == ZFS_SPEC_PID
     Process.run("zpool", ["destroy", "-f", ZFS_TEST_POOL])
     FileUtils.rm_rf(ZFS_TEST_DIR)

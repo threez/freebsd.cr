@@ -425,7 +425,7 @@ module FreeBSD::ZFS
         name = if type == "root"
                  pool_name
                else
-                 ptr = LibZFS.zpool_vdev_name(hdl, zhp, nv.ptr, 0)
+                 ptr = LibZFS.zpool_vdev_name(hdl, zhp, nv.ptr, LibZFS::VDEV_NAME_TYPE_ID)
                  ptr.null? ? (nv.string?("path") || type) : String.new(ptr).tap { LibC.free(ptr.as(Void*)) }
                end
         stats = nv.uint64_array?("vdev_stats")

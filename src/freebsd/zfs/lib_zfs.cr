@@ -81,6 +81,9 @@
     PROP_TYPE_STRING = 1
     PROP_TYPE_INDEX  = 2
 
+    # zpool_vdev_name flags
+    VDEV_NAME_TYPE_ID = 1 << 3
+
     ZFS_MAXPROPLEN           = 8192
     ZFS_MAX_DATASET_NAME_LEN =  256
 
