@@ -128,6 +128,13 @@ module FreeBSD::Jail
         end
       end
 
+      # The raw int value of an int parameter (e.g. a returned `desc`).
+      def int_value(index : Int32) : Int32
+        value = entry(index).value.jp_value
+        raise Error.new("jailparam", "parameter #{name(index)} has no value") if value.null?
+        value.as(Int32*).value
+      end
+
       # `jailparam_set`: returns the jid.
       def set(flags : Flags) : Int32
         jid = LibJail.jailparam_set(@params.to_unsafe, @params.size.to_u32, flags.value)

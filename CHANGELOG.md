@@ -18,6 +18,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Process.run`-style args, env, chdir and stdio redirection. Failures while
   entering the jail or executing the command are raised in the parent
   (`ExecError`, `NotFoundError`, …).
+- DSL for declaring jails (`Jail.create "name" do … end`, `Jail.spec`,
+  `Jail.update`, `Handle#update { … }`) with typed directives (`path`,
+  `hostname`, `ip4`, `allow`, `deny`, `children max:`, …) and a `param`
+  escape hatch.
+- Jail descriptors (FreeBSD 15): `Jail.open`, `Jail.create(..., descriptor: true
+  / owning: true)`, `Jail::Descriptor`. Handles with a descriptor route every
+  operation through it. `Jail.with` scopes an ephemeral jail to a block via an
+  owning descriptor.
 
 ## [15.1.12] - 2026-10-11
 

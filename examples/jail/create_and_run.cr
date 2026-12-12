@@ -4,11 +4,10 @@
 #   crystal run -D without_mt examples/jail/create_and_run.cr
 require "../../src/freebsd/jail"
 
-jail = FreeBSD::Jail.create(
-  name: "example_#{Process.pid}",
-  path: "/",
-  "host.hostname": "example.jail",
-)
+jail = FreeBSD::Jail.create("example_#{Process.pid}") do
+  path "/"
+  hostname "example.jail"
+end
 
 begin
   puts "created #{jail.name} (jid #{jail.jid})"

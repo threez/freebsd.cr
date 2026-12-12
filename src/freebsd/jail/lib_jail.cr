@@ -66,5 +66,7 @@
     # Syscalls (libc). jail_set/jail_get are reached through libjail.
     fun jail_attach(jid : Int32) : Int32
     fun jail_remove(jid : Int32) : Int32
+    fun jail_attach_jd(fd : Int32) : Int32
+    fun jail_remove_jd(fd : Int32) : Int32
   end
 {% end %}

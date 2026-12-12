@@ -22,29 +22,106 @@ Kernel failures carry the kernel's own message from `jail_set(2)`'s `errmsg`.
 ```crystal
 require "freebsd/jail"
 
-web = FreeBSD::Jail.create(
-  name: "web",
-  path: "/jails/web",
-  "host.hostname": "web.example.org",
-  "ip4.addr": ["192.0.2.10"],
-  "allow.raw_sockets": false,
-)                                   # persistent unless persist: false
+web = FreeBSD::Jail.create "web" do
+  path "/jails/web"
+  hostname "web.example.org"
+  ip4 "192.0.2.10"
+  securelevel 2
+  deny :raw_sockets
+end                                  # persistent unless `persist false`
 
-web.jid                             # => 7
-web.hostname                        # => "web.example.org"
-web.ip4                             # => ["192.0.2.10"]
-web["securelevel"]                  # => "-1"
+web.jid                              # => 7
+web.hostname                         # => "web.example.org"
+web.ip4                              # => ["192.0.2.10"]
+web["securelevel"]                   # => "2"
 web.get("persist", "enforce_statfs") # => {"jid" => "7", "persist" => "true", ...}
-web.to_h                            # every parameter, like `jls -n`
+web.to_h                             # every parameter, like `jls -n`
 
-web.update("host.hostname": "www.example.org", securelevel: 2)
+web.update { hostname "www.example.org" }
 
-FreeBSD::Jail.find("web")           # => FreeBSD::Jail::Handle?
+FreeBSD::Jail.find("web")            # => FreeBSD::Jail::Handle?
 FreeBSD::Jail.find(7)
-FreeBSD::Jail.all.map(&.name)       # => ["web", ...]
+FreeBSD::Jail.all.map(&.name)        # => ["web", ...]
 
-web.remove                          # kills the jail's processes
+web.run("hostname", output: STDOUT)  # runs inside the jail
+
+web.remove                           # kills the jail's processes
 ```
+
+## Declaring jails
+
+The block of `Jail.create`, `Jail.spec`, `Jail.update` and `Handle#update`
+is evaluated against a `Jail::Spec`. Each directive records one jail(8)
+parameter, so a misspelled directive is a compile error. Locals and methods
+of the surrounding code stay reachable inside the block.
+
+| Directive | Parameter(s) |
+| --- | --- |
+| `path "/jails/web"` | `path` (create-only) |
+| `hostname`, `domainname`, `hostuuid`, `hostid` | `host.*` |
+| `host :new` / `:inherit` | `host` |
+| `ip4 "192.0.2.1", addr2, …` / `ip6 …` | `ip4.addr` / `ip6.addr` |
+| `ip4 :inherit` / `:new` / `:disable` (also `ip6`) | `ip4` / `ip6` |
+| `vnet` / `vnet :inherit` | `vnet` (create-only) |
+| `securelevel 3`, `enforce_statfs 2`, `devfs_ruleset 4` | the same names |
+| `children max: 0` | `children.max` |
+| `allow :raw_sockets, :mount, :mount_devfs, "mount.zfs"` | `allow.raw_sockets`, `allow.mount`, `allow.mount.devfs`, `allow.mount.zfs` |
+| `deny :set_hostname` | `allow.noset_hostname` |
+| `sysvshm` / `sysvsem` / `sysvmsg` (`:new`, `:inherit`, `:disable`) | the same names |
+| `persist` / `persist false` | `persist` / `nopersist` |
+| `meta "key", "value"` / `env "key", "value"` (`nil` removes) | `meta.key` / `env.key` (FreeBSD 15) |
+| `jid 42`, `osrelease "14.3-RELEASE"`, `osreldate 1403000` | the same names (create-only) |
+| `param "any.name", value` | anything else, checked against the kernel |
+
+```crystal
+spec = FreeBSD::Jail.spec("db") do  # build without creating
+  path "/jails/db"
+  ip4 :inherit
+end
+spec.params   # => [{"name", "db"}, {"path", "/jails/db"}, {"ip4", "inherit"}]
+db = spec.create
+
+FreeBSD::Jail.update("db") { securelevel 3 }
+```
+
+jail(8)'s `exec.*`, `mount.*` and `interface` settings are features of the
+jail(8) tool, not kernel parameters. Mount and configure the network before
+creating the jail, and start services with `Handle#run` or `Handle#spawn`.
+
+The hash and named-argument forms take raw jail(8) names:
+`Jail.create({"name" => "web", "path" => "/jails/web"})` or
+`Jail.create(name: "web", "host.hostname": "web.example.org")`.
+
+## Jail descriptors and ephemeral jails
+
+On FreeBSD 15 a jail can be held through a *jail descriptor*. Unlike a jid,
+it can never end up pointing at another jail that later reuses the id. An
+*owning* descriptor also removes its jail when it is closed.
+
+```crystal
+# Ephemeral: created with an owning descriptor, removed when the block ends
+# (also when it raises), together with every process inside.
+spec = FreeBSD::Jail.spec("build") { path "/jails/build"; ip4 :disable }
+FreeBSD::Jail.with(spec) do |jail|
+  jail.run("make", ["-C", "/src"], output: STDOUT, error: STDERR)
+end
+
+# A handle that operates through a descriptor.
+jail = FreeBSD::Jail.create("svc", descriptor: true) { path "/jails/svc" }
+jail.descriptor           # => #<FreeBSD::Jail::Descriptor fd=5>
+jail.close                # jail keeps running
+
+owner = FreeBSD::Jail.open("svc", owning: true)
+owner.try &.close         # removes "svc"
+```
+
+- A `Handle` with a descriptor sends `get`, `update`, `remove`, `spawn`,
+  `fork` and `attach!` through it (`JAIL_USE_DESC`, `jail_attach_jd`,
+  `jail_remove_jd`).
+- Descriptors are close-on-exec, so commands started in the jail never
+  inherit them.
+- Creating owning descriptors needs root. A plain descriptor for an
+  existing jail does not.
 
 ## Running code inside a jail
 

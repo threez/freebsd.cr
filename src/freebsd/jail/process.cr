@@ -82,7 +82,7 @@ module FreeBSD::Jail
       # Forks via pdfork; the child enters jail `jid`, applies `setup`
       # (stdio, chdir) and runs `block`. Returns the descriptor once the
       # child either signalled success (EOF) or raises the reported error.
-      def self.launch(jid : Int32, daemon : Bool, chdir : String?,
+      def self.launch(jid : Int32, desc_fd : Int32?, daemon : Bool, chdir : String?,
                       stdio : Array({Int32, Int32}), close_fds : Array(Int32),
                       exec : Bool, & : Int32 -> Int32) : Capsicum::ProcessDescriptor
         reader, writer = IO.pipe(read_blocking: false, write_blocking: true)
@@ -92,7 +92,8 @@ module FreeBSD::Jail
             report = writer.fd
             fail = ->(op : Int32) { report_failure(report, op) }
 
-            fail.call(OP_ATTACH) if LibJail.jail_attach(jid) != 0
+            attached = desc_fd ? LibJail.jail_attach_jd(desc_fd) : LibJail.jail_attach(jid)
+            fail.call(OP_ATTACH) if attached != 0
             if dir = chdir
               fail.call(OP_CHDIR) if LibC.chdir(dir) != 0
             end
@@ -139,7 +140,7 @@ module FreeBSD::Jail
       private def self.error_for(jid : Int32, op : Int32, errno : Errno) : Error
         case op
         when OP_ATTACH
-          if errno.einval?
+          if errno.einval? || errno.enoent?
             NotFoundError.new("jail_attach", "jail_attach: jail #{jid} not found", errno)
           else
             Error.from_errno("jail_attach", errno)
@@ -214,7 +215,7 @@ module FreeBSD::Jail
         end
 
         begin
-          pd = Launcher.launch(@jid, daemon, chdir.try(&.to_s), stdio, close_fds, exec: true) do |report|
+          pd = Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), stdio, close_fds, exec: true) do |report|
             Launcher.exec(candidates, argv, envp)
             Launcher.report_failure(report, Launcher::OP_EXEC)
           end
@@ -267,7 +268,7 @@ module FreeBSD::Jail
     # ```
     def fork(chdir : Path | String? = nil, daemon : Bool = false, & : -> _) : Capsicum::ProcessDescriptor
       {% if flag?(:freebsd) %}
-        Launcher.launch(@jid, daemon, chdir.try(&.to_s), [] of {Int32, Int32}, [] of Int32, exec: false) do |_report|
+        Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), [] of {Int32, Int32}, [] of Int32, exec: false) do |_report|
           result = yield
           result.is_a?(Int32) ? result : 0
         end
@@ -282,7 +283,27 @@ module FreeBSD::Jail
     # file descriptors stay usable. Prefer `#spawn` / `#fork` in programs
     # that must keep running on the host.
     def attach! : Nil
-      Jail.attach!(@jid)
+      if desc = @descriptor
+        desc.check_open!
+        {% if flag?(:freebsd) %}
+          if LibJail.jail_attach_jd(desc.fd) != 0
+            errno = Errno.value
+            raise NotFoundError.new("jail_attach_jd", "jail_attach_jd: jail #{@jid} not found", errno) if errno.enoent? || errno.einval?
+            raise Error.from_errno("jail_attach_jd", errno)
+          end
+        {% else %}
+          raise UnsupportedPlatformError.new
+        {% end %}
+      else
+        Jail.attach!(@jid)
+      end
+    end
+
+    private def attach_fd : Int32?
+      if desc = @descriptor
+        desc.check_open!
+        desc.fd
+      end
     end
 
     {% if flag?(:freebsd) %}

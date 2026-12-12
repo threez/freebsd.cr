@@ -75,6 +75,11 @@ module FreeBSD::Jail
   # Creates a jail and returns its handle. The jail is persistent (it stays
   # around without processes) unless `persist`/`nopersist` is given.
   #
+  # With `descriptor: true` the handle holds a jail descriptor (FreeBSD 15)
+  # and all its operations go through it; with `owning: true` the descriptor
+  # is owning, so closing the handle removes the jail. See also the DSL form
+  # `Jail.create(name) { ... }` and `Jail.with`.
+  #
   # ```
   # web = FreeBSD::Jail.create({
   #   "name"          => "web",
@@ -83,20 +88,47 @@ module FreeBSD::Jail
   #   "ip4.addr"      => ["192.0.2.10"],
   # })
   # ```
-  def self.create(params : Hash | NamedTuple) : Handle
-    pairs = normalize(params)
+  def self.create(params : Hash | NamedTuple, *, descriptor : Bool = false, owning : Bool = false) : Handle
+    create_pairs(normalize(params), descriptor || owning ? owning : nil)
+  end
+
+  # :ditto:
+  def self.create(*, descriptor : Bool = false, owning : Bool = false, **params) : Handle
+    create(params, descriptor: descriptor, owning: owning)
+  end
+
+  # Creates a jail from normalized parameters. `owning` nil: no descriptor,
+  # false: a plain descriptor, true: an owning descriptor.
+  # :nodoc:
+  def self.create_pairs(pairs : Array({String, String?}), owning : Bool?) : Handle
     unless pairs.any? { |name, _| name.in?("persist", "nopersist") }
       pairs << {"persist", "true"}
     end
     ParamList.open do |list|
       pairs.each { |name, value| list.add(name, value) }
-      Handle.new(list.set(Flags::Create))
+      flags = Flags::Create
+      desc_index = nil
+      unless owning.nil?
+        desc_index = list.add("desc", "0")
+        flags |= owning ? Flags::OwnDesc : Flags::GetDesc
+      end
+      jid = list.set(flags)
+      descriptor = desc_index.try { |index| Descriptor.new(list.int_value(index), owning == true) }
+      Handle.new(jid, descriptor)
     end
   end
 
-  # :ditto:
-  def self.create(**params) : Handle
-    create(params)
+  # Opens a jail descriptor for an existing jail (FreeBSD 15) and returns a
+  # handle that operates through it, or nil if there is no such jail. With
+  # `owning: true`, closing the handle removes the jail.
+  def self.open(key : String | Int, *, owning : Bool = false) : Handle?
+    ParamList.open do |list|
+      list.add(key.is_a?(String) ? "name" : "jid", key.to_s)
+      desc_index = list.add("desc", "0")
+      jid = list.get(owning ? Flags::OwnDesc : Flags::GetDesc)
+      return unless jid
+      Handle.new(jid, Descriptor.new(list.int_value(desc_index), owning))
+    end
   end
 
   # Removes the jail `jid`, killing all of its processes (`jail_remove(2)`).
@@ -115,14 +147,15 @@ module FreeBSD::Jail
 
   # Reads `names` of the jail selected by `key` = `value`; nil if no such
   # jail. Values are strings in `jail(8)` syntax (lists comma-separated).
+  # The `desc` key is not included in the result.
   # :nodoc:
   def self.query(key : String, value : String, names : Enumerable(String),
-                 dying : Bool = false) : Hash(String, String)?
+                 flags : Flags = Flags::None) : Hash(String, String)?
     ParamList.open do |list|
       list.add(key, value)
-      indexes = names.to_a.uniq.reject(key).map { |name| list.add(name) }
-      return unless list.get(dying ? Flags::Dying : Flags::None)
-      result = {key => value}
+      indexes = names.to_a.uniq.reject(key).reject("desc").map { |name| list.add(name) }
+      return unless list.get(flags)
+      result = key == "desc" ? {} of String => String : {key => value}
       indexes.each do |index|
         if exported = list.export(index)
           result[list.name(index)] = exported
