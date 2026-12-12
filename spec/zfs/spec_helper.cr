@@ -11,10 +11,13 @@ ZFS_TEST_POOL = "crzfs#{Process.pid}"
 
 # Runs a zfs(8)/zpool(8) command and returns its stdout (raises on failure),
 # used to cross-check the bindings against the reference tools.
+# Absolute paths: other specs (privdrop) scrub PATH in this process.
+ZCMD_PATHS = {"zfs" => "/sbin/zfs", "zpool" => "/sbin/zpool", "truncate" => "/usr/bin/truncate", "sh" => "/bin/sh"}
+
 def zcmd(*args : String) : String
   output = IO::Memory.new
   error = IO::Memory.new
-  status = Process.run(args[0], args[1..].to_a, output: output, error: error)
+  status = Process.run(ZCMD_PATHS.fetch(args[0], args[0]), args[1..].to_a, output: output, error: error)
   raise "#{args.join(' ')} failed: #{error}" unless status.success?
   output.to_s
 end
@@ -40,7 +43,7 @@ if ZFS_ROOT
   # handlers registered later run first.
   Spec.after_suite do
     next unless Process.pid == ZFS_SPEC_PID
-    Process.run("zpool", ["destroy", "-f", ZFS_TEST_POOL])
+    Process.run("/sbin/zpool", ["destroy", "-f", ZFS_TEST_POOL])
     FileUtils.rm_rf(ZFS_TEST_DIR)
   end
 end

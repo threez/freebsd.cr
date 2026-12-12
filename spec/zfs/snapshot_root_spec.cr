@@ -146,7 +146,7 @@ describe "FreeBSD::ZFS snapshots (root)" do
       File.read(File.join(restored_dir, "b")).should eq("second")
 
       # The stream is a real zfs send stream: zfs receive accepts it.
-      zcmd("sh", "-c", "zfs receive -u #{fs.name}/viacli < #{full}")
+      zcmd("sh", "-c", "/sbin/zfs receive -u #{fs.name}/viacli < #{full}")
       FreeBSD::ZFS.exists?("#{fs.name}/viacli@one").should be_true
 
       # Receiving an incremental onto a dataset without its base fails.
@@ -164,7 +164,7 @@ describe "FreeBSD::ZFS snapshots (root)" do
       # zfs(8) reads the pipe in a child while the send writes it.
       File.open(path, "w") do |sink|
         reader, writer = IO.pipe
-        process = Process.new("cat", input: reader, output: sink)
+        process = Process.new("/bin/cat", input: reader, output: sink)
         reader.close
         snap.send(writer)
         writer.close
