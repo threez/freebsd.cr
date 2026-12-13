@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Net` (`require "freebsd/net"`): network interfaces over
+  rtnetlink and a few ioctls. `Net.create(kind) { … }` creates bridges,
+  taps, vlans, loopbacks and other cloned interfaces, `Net.epair` epairs,
+  with an ifconfig-like DSL (name, mtu, mac, description, addresses, bridge
+  members, up/down); `Net.interfaces` / `.interface` / `.addresses` read
+  them; `Interface` changes state, MTU, MAC, description and addresses,
+  renames, destroys, manages bridge members, and moves to a vnet jail
+  (`#move_to`, `Net.reclaim`).
+- `FreeBSD::Netlink` (`require "freebsd/netlink"`): the netlink(4) client
+  behind `freebsd/net` and `freebsd/pf` (dumps, acknowledgements with the
+  kernel's error text, generic netlink families).
+
 ## [15.1.19] - 2026-12-13
 
 ### Added

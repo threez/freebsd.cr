@@ -18,6 +18,8 @@ require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/pf"        # pf — firewall rules, tables and states
 require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
+require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans
+require "freebsd/netlink"   # netlink(4) client used by net and pf
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -79,6 +81,12 @@ Mix and match only what your application needs.
   9p shares, pass-through) and run it with bhyve(8); inspect, power off,
   reset and destroy the kernel's VMs through libvmmapi.
 
+- **`freebsd/net`** — network interfaces without a C library (libifconfig
+  is not installed): create and destroy bridges, taps, epairs, vlans and
+  other cloned interfaces with an ifconfig-like DSL; up/down, MTU, MAC,
+  description, IPv4/IPv6 addresses, bridge members, renames, and moving
+  interfaces into vnet jails. Uses rtnetlink plus a few ioctls.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -137,6 +145,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/zfs`](src/freebsd/zfs/README.md)
 - [`freebsd/pf`](src/freebsd/pf/README.md)
 - [`freebsd/bhyve`](src/freebsd/bhyve/README.md)
+- [`freebsd/net`](src/freebsd/net/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

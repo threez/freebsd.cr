@@ -85,8 +85,8 @@ module FreeBSD::Net
   # Runs an ioctl on a datagram socket, as ifconfig(8) does.
   def self.ioctl(op : String, request : UInt64, arg : Pointer, subject : String? = nil) : Nil
     {% if flag?(:freebsd) %}
-      fd = LibNet.socket(LibC::AF_INET, LibC::SOCK_DGRAM, 0)
-      fd = LibNet.socket(LibC::AF_LOCAL, LibC::SOCK_DGRAM, 0) if fd < 0
+      fd = LibNet.socket(AF_INET, 2, 0)     # SOCK_DGRAM
+      fd = LibNet.socket(1, 2, 0) if fd < 0 # AF_LOCAL
       raise Error.from_errno("socket") if fd < 0
       begin
         loop do
