@@ -19,11 +19,30 @@ module FreeBSD::Jail
   # end
   # ```
   #
+  # `limit` and `limits` add rctl(8) resource limits for the jail (see
+  # `FreeBSD::Rctl`). They are added before the jail is created, so they
+  # apply from its first process on; an ephemeral jail (`Jail.with`) removes
+  # them again when it ends:
+  #
+  # ```
+  # FreeBSD::Jail.create "build" do
+  #   path "/jails/build"
+  #   limit :memoryuse, "2g"
+  #   limits do
+  #     maxproc 200
+  #     pcpu 100
+  #     writebps "50m", action: :throttle
+  #   end
+  # end
+  # ```
+  #
   # Every directive records a jail(8) parameter. Misspelled directives are
   # compile errors. Names given to `param` are checked against the kernel
   # when the jail is created or updated, before any jail is touched.
   class Spec
     getter name : String?
+    # The rctl limits declared with `limit` / `limits`.
+    getter limits = [] of Rctl::Limit
 
     def initialize(@name : String? = nil)
       @params = [] of {String, String?}
@@ -49,7 +68,13 @@ module FreeBSD::Jail
 
     # Creates the jail (see `Jail.create`).
     def create(*, descriptor : Bool = false, owning : Bool = false) : Handle
-      Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
+      rules = add_limits
+      begin
+        Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
+      rescue ex
+        rules.each { |rule| Rctl.remove(rule) rescue nil }
+        raise ex
+      end
     end
 
     # Creates the jail with an owning descriptor, yields its handle and
@@ -60,6 +85,7 @@ module FreeBSD::Jail
         yield handle
       ensure
         handle.close
+        remove_limits
       end
     end
 
@@ -213,6 +239,44 @@ module FreeBSD::Jail
     # from inside the jail too (FreeBSD 15).
     def env(key : String, value : String?) : self
       set("env.#{key}", value)
+    end
+
+    # --- rctl resource limits ------------------------------------------------
+
+    # Adds an rctl(8) limit for this jail (see `FreeBSD::Rctl::Limits`):
+    # `limit :memoryuse, "512m"`, `limit :readbps, "10m", action: :throttle`.
+    def limit(resource : Rctl::Resource, amount : Int | String | Time::Span,
+              action : Rctl::Action | Symbol | Signal = Rctl::Action::DENY,
+              per : Rctl::Subject::Kind? = nil) : self
+      @limits << Rctl::Limit.new(resource, Rctl.amount(amount), Rctl::Action.from(action), per)
+      self
+    end
+
+    # Adds the rctl(8) limits declared in the block (see
+    # `FreeBSD::Rctl::Limits`).
+    def limits(&) : self
+      limits = Rctl::Limits.new
+      with limits yield limits
+      @limits.concat(limits.entries)
+      self
+    end
+
+    # The rctl rules of this spec for jail `name`.
+    def rules_for(name : String) : Array(Rctl::Rule)
+      subject = Rctl.jail(name)
+      @limits.map(&.for(subject))
+    end
+
+    private def add_limits : Array(Rctl::Rule)
+      return [] of Rctl::Rule if @limits.empty?
+      name = self["name"] || raise ArgumentError.new("a jail with rctl limits needs a name")
+      Rctl.add(rules_for(name))
+    end
+
+    private def remove_limits : Nil
+      return if @limits.empty?
+      return unless name = self["name"]
+      rules_for(name).each { |rule| Rctl.remove(rule) rescue nil }
     end
 
     private def set(name : String, value : String?) : self

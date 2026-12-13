@@ -39,8 +39,15 @@ jobs:
           # the FreeBSD `crystal` package provides a compatible version.
           # `sqlite3` provides libsqlite3, which the capsicum sqlite VFS
           # integration (and its spec) link via `@[Link("sqlite3")]`.
+          #
+          # rctl needs resource accounting, a boot-time tunable
+          # (kern.racct.enable). `cache-after-prepare` shuts the VM down after
+          # `prepare` and boots it again before `run`, so the tunable is live
+          # for the specs; the prepared image is cached for later runs.
+          cache-after-prepare: true
           prepare: |
             pkg install -y crystal shards sqlite3 bhyve-firmware
+            echo 'kern.racct.enable="1"' >> /boot/loader.conf
           # vmactions runs these as root, so the privdrop specs that assert
           # "without root" behavior self-skip (they guard with getuid == 0).
           # ameba 1.7.0 dropped its own postinstall build script, so bin/ameba
@@ -61,9 +68,11 @@ jobs:
             shards install
             mkdir -p bin
             crystal build lib/ameba/src/cli.cr -o bin/ameba
+            # prepare set kern.racct.enable=1; without it the rctl specs would only be pending
+            [ "$(sysctl -n kern.racct.enable)" = 1 ] || { echo "kern.racct.enable is not 1 after the reboot"; exit 1; }
             crystal tool format --check
             ./bin/ameba
-            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
+            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/sandbox spec/spec_helper_spec.cr
             # bhyve boots real guests (nested virtualization): run it on its own,
             # verbosely and with a time limit, so a stuck guest shows by name.
             # Not every runner exposes hardware virtualization to this VM; say

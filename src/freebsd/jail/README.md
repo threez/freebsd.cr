@@ -72,6 +72,7 @@ of the surrounding code stay reachable inside the block.
 | `meta "key", "value"` / `env "key", "value"` (`nil` removes) | `meta.key` / `env.key` (FreeBSD 15) |
 | `jid 42`, `osrelease "14.3-RELEASE"`, `osreldate 1403000` | the same names (create-only) |
 | `param "any.name", value` | anything else, checked against the kernel |
+| `limit :memoryuse, "512m"` / `limits { maxproc 50 }` | not a parameter: rctl(8) rules for the jail, see [`freebsd/rctl`](../rctl/README.md) |
 
 ```crystal
 spec = FreeBSD::Jail.spec("db") do  # build without creating

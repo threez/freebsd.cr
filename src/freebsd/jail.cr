@@ -33,6 +33,7 @@ module FreeBSD::Jail
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./rctl"
 require "./jail/errors"
 require "./jail/lib_jail"
 require "./jail/flags"
