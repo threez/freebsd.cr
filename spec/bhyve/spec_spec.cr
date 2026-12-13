@@ -38,6 +38,19 @@ describe FreeBSD::Bhyve::Spec do
     spec.to_args.first(2).should eq(["-o", "name=web"])
   end
 
+  it "records rctl limits for the bhyve process, outside the config" do
+    spec = FreeBSD::Bhyve.spec("lim") do
+      memory "512M"
+      limit :pcpu, 200
+      limits { writebps "50m", action: :throttle }
+    end
+    spec.to_config.keys.none?(&.includes?("pcpu")).should be_true
+    spec.limits.map(&.for(FreeBSD::Rctl.process(7)).to_s).should eq([
+      "process:7:pcpu:deny=200",
+      "process:7:writebps:throttle=52428800",
+    ])
+  end
+
   it "assigns slots in order and honours slot:" do
     spec = FreeBSD::Bhyve.spec("slots") do
       disk "/a.img", slot: 5

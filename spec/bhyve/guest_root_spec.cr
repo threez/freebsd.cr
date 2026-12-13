@@ -56,7 +56,10 @@ describe "FreeBSD::Bhyve::Guest (root)" do
     pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     pending!("no UEFI firmware (pkg install bhyve-firmware)") unless firmware?
     name = test_vm("uefi")
-    guest, console = start_capturing(uefi_spec(name) { })
+    guest, console = start_capturing(uefi_spec(name) do |spec|
+      # an rctl rule for the bhyve process (up to 4 host cores, log beyond)
+      spec.limit :pcpu, 400, action: :log if FreeBSD::Rctl.enabled?
+    end)
     begin
       guest.running?.should be_true
       guest.name.should eq(name)
@@ -70,6 +73,10 @@ describe "FreeBSD::Bhyve::Guest (root)" do
       # the firmware brings the second vCPU up after the first
       eventually { vm.active_cpus == [0, 1] }.should be_true
       vm.stats(0).values.sum.should be > 0
+      if FreeBSD::Rctl.enabled?
+        guest.rctl.rules.map(&.to_s).should eq(["process:#{guest.pid}:pcpu:log=400"])
+        guest.rctl.usage[FreeBSD::Rctl::Resource::Memoryuse].should be > 0
+      end
 
       guest.poweroff
       finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)

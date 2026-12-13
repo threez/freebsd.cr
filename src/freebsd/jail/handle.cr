@@ -125,9 +125,19 @@ module FreeBSD::Jail
       update(spec)
     end
 
-    # Applies the parameters of `spec` (its name, if any, is ignored).
+    # Applies the parameters of `spec` (its name, if any, is ignored) and
+    # adds its rctl limits.
     def update(spec : Spec) : Nil
-      apply_update(spec.params.reject { |name, _| name == "name" })
+      params = spec.params.reject { |name, _| name == "name" }
+      apply_update(params) if !params.empty? || spec.limits.empty?
+      Rctl.add(spec.rules_for(name)) unless spec.limits.empty?
+    end
+
+    # This jail as an rctl subject: its resource usage (`rctl.usage`), its
+    # rules (`rctl.rules`) and limits (`rctl.limit { ... }`, `rctl.unlimit`).
+    # See `FreeBSD::Rctl`.
+    def rctl : Rctl::Subject
+      Rctl.jail(name)
     end
 
     # :ditto:

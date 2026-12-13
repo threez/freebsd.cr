@@ -30,6 +30,7 @@ module FreeBSD::Bhyve
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./rctl"
 require "./bhyve/errors"
 require "./bhyve/lib_vmmapi"
 require "./bhyve/vm"

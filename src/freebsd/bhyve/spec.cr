@@ -23,6 +23,8 @@ module FreeBSD::Bhyve
     # bhyveload(8) settings, when the guest is a FreeBSD kernel loaded
     # without firmware.
     getter loader : Bhyveload? = nil
+    # rctl(8) limits for the bhyve process (`limit` / `limits`).
+    getter limits = [] of Rctl::Limit
 
     @globals = {} of String => String
     @devices = {} of Int32 => Hash(String, String)
@@ -57,6 +59,24 @@ module FreeBSD::Bhyve
       text = size.to_s
       invalid("bad memory size #{size.inspect}") unless text =~ /\A\d+[kKmMgGtT]?[bB]?\z/
       @globals["memory.size"] = text
+    end
+
+    # Adds an rctl(8) limit for the bhyve process, applied as soon as it
+    # runs and gone when it exits (see `FreeBSD::Rctl`): `limit :pcpu, 200`
+    # caps the guest at two host cores, `limit :writebps, "50m", action:
+    # :throttle` its disk writes.
+    def limit(resource : Rctl::Resource, amount : Int | String | Time::Span,
+              action : Rctl::Action | Symbol | Signal = Rctl::Action::DENY,
+              per : Rctl::Subject::Kind? = nil) : Nil
+      @limits << Rctl::Limit.new(resource, Rctl.amount(amount), Rctl::Action.from(action), per)
+    end
+
+    # Adds the rctl(8) limits declared in the block (see
+    # `FreeBSD::Rctl::Limits`).
+    def limits(&) : Nil
+      limits = Rctl::Limits.new
+      with limits yield limits
+      @limits.concat(limits.entries)
     end
 
     # Wires guest memory (it cannot be swapped out, `-S`).

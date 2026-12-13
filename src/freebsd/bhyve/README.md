@@ -127,6 +127,12 @@ A FreeBSD guest without UEFI firmware is booted with bhyveload(8): add
 `bhyveload` to the spec. It then runs again for every start, as with
 vm-bhyve.
 
+What a guest may cost the host is limited with rctl(8) rules on the bhyve
+process: `limit :pcpu, 200` (two host cores), `limits { writebps "100m",
+action: :throttle }`. They are added right after bhyve starts and go away
+when it exits; `guest.rctl.usage` reads the current cost. This needs
+`kern.racct.enable=1`; see [`freebsd/rctl`](../rctl/README.md).
+
 ## VMs in the kernel
 
 ```crystal

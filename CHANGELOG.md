@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Rctl`: rctl(8) resource limits and RACCT usage through the
+  rctl(2) syscalls. Subjects (`Rctl.process`, `.user`, `.loginclass`,
+  `.jail`) with `#usage`, `#rules`, `#limits`, `#unlimit` and a limit DSL
+  (one directive per resource, amounts with units or `Time::Span`, actions
+  as symbols or signals, `per:`); `Rule` parsing and formatting; adding
+  several rules is all or nothing. Errors say when `kern.racct.enable` is
+  off.
+- `FreeBSD::Jail`: `limit` / `limits` in jail specs (added before the jail
+  is created, removed again by `Jail.with`), `Jail.update(name) { limit … }`,
+  `Handle#rctl`.
+- `FreeBSD::Bhyve`: `limit` / `limits` in VM specs for the bhyve process,
+  `Guest#rctl` for what a guest costs the host.
+- CI: the FreeBSD VM boots with `kern.racct.enable=1` (prepare, then reboot
+  via `cache-after-prepare`, which also caches the prepared image).
+
 ### Fixed
 
 - CI: the bhyve guest specs are pending (with a warning) instead of failing

@@ -59,6 +59,7 @@ module FreeBSD::Bhyve
       run_bhyveload(spec) if spec.loader
       process = Process.new(BHYVE, spec.to_args, input: input, output: output, error: Process::Redirect::Pipe)
       guest = new(spec, process)
+      guest.apply_limits
       guest.wait_until_started(timeout)
       guest
     end
@@ -95,6 +96,23 @@ module FreeBSD::Bhyve
       unless status.success?
         raise GuestError.new("bhyveload", "bhyveload #{spec.name} failed: #{errors.to_s.strip}", status)
       end
+    end
+
+    # Adds the spec's rctl limits for the bhyve process; kills it if the
+    # kernel refuses one.
+    protected def apply_limits : Nil
+      return if @spec.limits.empty?
+      Rctl.add(@spec.limits.map(&.for(rctl)))
+    rescue ex
+      destroy rescue nil
+      raise ex
+    end
+
+    # The bhyve process as an rctl subject: what the guest uses on the host
+    # (`rctl.usage[:memoryuse]`, `[:pcpu]`) and its limits. See
+    # `FreeBSD::Rctl`.
+    def rctl : Rctl::Subject
+      Rctl.process(pid)
     end
 
     protected def wait_until_started(timeout : Time::Span) : Nil
