@@ -24,7 +24,7 @@ jobs:
           # `sqlite3` provides libsqlite3, which the capsicum sqlite VFS
           # integration (and its spec) link via `@[Link("sqlite3")]`.
           prepare: |
-            pkg install -y crystal shards sqlite3
+            pkg install -y crystal shards sqlite3 bhyve-firmware
           # vmactions runs these as root, so the privdrop specs that assert
           # "without root" behavior self-skip (they guard with getuid == 0).
           # ameba 1.7.0 dropped its own postinstall build script, so bin/ameba
@@ -47,4 +47,4 @@ jobs:
             crystal build lib/ameba/src/cli.cr -o bin/ameba
             crystal tool format --check
             ./bin/ameba
-            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
+            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/bhyve spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
