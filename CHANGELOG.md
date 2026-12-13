@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.20] - 2026-12-13
+
+### Fixed
+
+- `FreeBSD::PF` netlink errors: FreeBSD reports a positive errno in netlink
+  acknowledgements (Linux a negative one); errors from pf's netlink calls
+  now carry the right errno and the kernel's message.
+
 ### Added
 
 - `FreeBSD::Net` (`require "freebsd/net"`): network interfaces over
@@ -15,7 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   members, up/down); `Net.interfaces` / `.interface` / `.addresses` read
   them; `Interface` changes state, MTU, MAC, description and addresses,
   renames, destroys, manages bridge members, and moves to a vnet jail
-  (`#move_to`, `Net.reclaim`).
+  (`#move_to`, `Net.reclaim`). A vlan's tag and parent are read with
+  `SIOCGETVLAN`, because the FreeBSD 15.1 netlink dump drops them.
 - `FreeBSD::Netlink` (`require "freebsd/netlink"`): the netlink(4) client
   behind `freebsd/net` and `freebsd/pf` (dumps, acknowledgements with the
   kernel's error text, generic netlink families).
