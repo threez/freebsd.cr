@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.24] - 2026-12-13
+
 ### Added
 
 - `FreeBSD::Rctl`: rctl(8) resource limits and RACCT usage through the
