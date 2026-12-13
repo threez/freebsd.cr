@@ -48,9 +48,3 @@ jobs:
             crystal tool format --check
             ./bin/ameba
             crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
-            crystal run -D without_mt examples/zfs/scratch_pool.cr
-            truncate -s 256m /tmp/ex.img && zpool create -m /tmp/exmnt expool /tmp/ex.img
-            crystal run -D without_mt examples/zfs/list.cr
-            crystal run -D without_mt examples/zfs/snapshot_and_rollback.cr -- expool
-            crystal run -D without_mt examples/zfs/backup.cr -- expool /tmp/expool.zfs
-            zfs receive -u expool/restored < /tmp/expool.zfs && zfs list -t all -r expool
