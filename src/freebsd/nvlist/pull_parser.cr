@@ -27,12 +27,15 @@ module FreeBSD::NVList
   # ```
   class PullParser
     # nvlist value types, from <sys/nv.h>.
-    private NV_TYPE_NULL   = 1
-    private NV_TYPE_BOOL   = 2
-    private NV_TYPE_NUMBER = 3
-    private NV_TYPE_STRING = 4
-    private NV_TYPE_NVLIST = 5
-    private NV_TYPE_BINARY = 7
+    private NV_TYPE_NULL         =  1
+    private NV_TYPE_BOOL         =  2
+    private NV_TYPE_NUMBER       =  3
+    private NV_TYPE_STRING       =  4
+    private NV_TYPE_NVLIST       =  5
+    private NV_TYPE_BINARY       =  7
+    private NV_TYPE_NUMBER_ARRAY =  9
+    private NV_TYPE_STRING_ARRAY = 10
+    private NV_TYPE_NVLIST_ARRAY = 11
 
     def initialize(@nvl : LibNv::Nvlist)
     end
@@ -110,6 +113,104 @@ module FreeBSD::NVList
       {% else %}
         raise FreeBSD::NVList::UnsupportedPlatformError.new
       {% end %}
+    end
+
+    # Read an array of numbers. Raises `KeyError` if absent,
+    # `WrongTypeError` if the key holds another type.
+    def read_number_array(key : String) : Array(UInt64)
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        check_type!(key, NV_TYPE_NUMBER_ARRAY, "number array")
+        count = LibC::SizeT.new(0)
+        ptr = LibNv.nvlist_get_number_array(@nvl, key, pointerof(count))
+        Array(UInt64).new(count) { |i| ptr[i] }
+      {% else %}
+        raise FreeBSD::NVList::UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    # Read an array of strings. Raises `KeyError` if absent,
+    # `WrongTypeError` if the key holds another type.
+    def read_string_array(key : String) : Array(String)
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        check_type!(key, NV_TYPE_STRING_ARRAY, "string array")
+        count = LibC::SizeT.new(0)
+        ptr = LibNv.nvlist_get_string_array(@nvl, key, pointerof(count))
+        Array(String).new(count) { |i| String.new(ptr[i]) }
+      {% else %}
+        raise FreeBSD::NVList::UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    # Read an array of nested nvlists as (non-owning) `PullParser`s.
+    def read_nvlist_array(key : String) : Array(PullParser)
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        check_type!(key, NV_TYPE_NVLIST_ARRAY, "nvlist array")
+        count = LibC::SizeT.new(0)
+        ptr = LibNv.nvlist_get_nvlist_array(@nvl, key, pointerof(count))
+        Array(PullParser).new(count) { |i| PullParser.new(ptr[i]) }
+      {% else %}
+        raise FreeBSD::NVList::UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    def read_number_array?(key : String) : Array(UInt64)?
+      absent_or_null?(key) ? nil : read_number_array(key)
+    end
+
+    def read_string_array?(key : String) : Array(String)?
+      absent_or_null?(key) ? nil : read_string_array(key)
+    end
+
+    def read_nvlist_array?(key : String) : Array(PullParser)?
+      absent_or_null?(key) ? nil : read_nvlist_array(key)
+    end
+
+    # Yields each key with its libnv type number (`NV_TYPE_*` from
+    # `<sys/nv.h>`), in insertion order.
+    def each_key(& : String, Int32 ->) : Nil
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        cookie = Pointer(Void).null
+        type = 0
+        loop do
+          name = LibNv.nvlist_next(@nvl, pointerof(type), pointerof(cookie))
+          break if name.null?
+          yield String.new(name), type
+        end
+      {% else %}
+        raise FreeBSD::NVList::UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    # All keys, in insertion order.
+    def keys : Array(String)
+      list = [] of String
+      each_key { |name, _| list << name }
+      list
+    end
+
+    # A value of a generic nvlist, as returned by `#to_h`.
+    alias Value = (Bool | UInt64 | String | Bytes | Array(UInt64) |
+                   Array(String) | Hash(String, Value) |
+                   Array(Hash(String, Value)))?
+
+    # Decodes the whole nvlist into plain Crystal values (nested nvlists
+    # become hashes). Descriptors and bool arrays are omitted.
+    def to_h : Hash(String, Value)
+      hash = {} of String => Value
+      each_key do |name, type|
+        case type
+        when NV_TYPE_NULL         then hash[name] = nil
+        when NV_TYPE_BOOL         then hash[name] = read_bool(name)
+        when NV_TYPE_NUMBER       then hash[name] = read_number(name)
+        when NV_TYPE_STRING       then hash[name] = read_string(name)
+        when NV_TYPE_NVLIST       then hash[name] = read_nvlist(name).to_h
+        when NV_TYPE_BINARY       then hash[name] = read_binary(name)
+        when NV_TYPE_NUMBER_ARRAY then hash[name] = read_number_array(name)
+        when NV_TYPE_STRING_ARRAY then hash[name] = read_string_array(name)
+        when NV_TYPE_NVLIST_ARRAY then hash[name] = read_nvlist_array(name).map(&.to_h)
+        end
+      end
+      hash
     end
 
     # Optional readers — return nil if the key is absent or holds a null

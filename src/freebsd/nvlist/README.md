@@ -68,6 +68,20 @@ check is what makes it safe to decode nvlists from an untrusted peer. The
 optional readers (`read_string?`, …) return `nil` for an absent key or an
 nvlist null (how `Builder#field` encodes `nil`); `null?(key)` tests for null.
 
+## Arrays and iteration
+
+```crystal
+builder.number_array("ports", [22, 80])     # libnv has no empty arrays: [] raises ArgumentError
+builder.string_array("names", ["a", "b"])
+
+pull.read_number_array("ports")   # => [22_u64, 80_u64]
+pull.read_string_array("names")   # => ["a", "b"]
+pull.read_nvlist_array("items")   # => [PullParser, …]
+pull.keys                         # => ["ports", "names"] (insertion order)
+pull.each_key { |name, type| }    # type is the NV_TYPE_* number
+pull.to_h                         # every value decoded, nested nvlists as hashes
+```
+
 ## Round-trip example
 
 ```crystal

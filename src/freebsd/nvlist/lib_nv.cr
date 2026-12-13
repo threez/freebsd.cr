@@ -34,6 +34,13 @@
     fun nvlist_take_string = FreeBSD_nvlist_take_string(nvl : Nvlist, name : LibC::Char*) : LibC::Char*
     fun nvlist_take_nvlist = FreeBSD_nvlist_take_nvlist(nvl : Nvlist, name : LibC::Char*) : Nvlist
 
+    fun nvlist_add_number_array = FreeBSD_nvlist_add_number_array(nvl : Nvlist, name : LibC::Char*, value : UInt64*, nitems : LibC::SizeT) : Void
+    fun nvlist_add_string_array = FreeBSD_nvlist_add_string_array(nvl : Nvlist, name : LibC::Char*, value : LibC::Char**, nitems : LibC::SizeT) : Void
+    fun nvlist_get_number_array = FreeBSD_nvlist_get_number_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : UInt64*
+    fun nvlist_get_string_array = FreeBSD_nvlist_get_string_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : LibC::Char**
+    fun nvlist_get_nvlist_array = FreeBSD_nvlist_get_nvlist_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : Nvlist*
+    fun nvlist_next = FreeBSD_nvlist_next(nvl : Nvlist, typep : Int32*, cookiep : Void**) : LibC::Char*
+
     fun nvlist_pack = FreeBSD_nvlist_pack(nvl : Nvlist, sizep : LibC::SizeT*) : Void*
     fun nvlist_unpack = FreeBSD_nvlist_unpack(buf : Void*, size : LibC::SizeT, flags : Int32) : Nvlist
   end

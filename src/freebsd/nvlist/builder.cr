@@ -62,6 +62,26 @@ module FreeBSD::NVList
       {% end %}
     end
 
+    # Add an array of unsigned 64-bit integers. libnv has no empty arrays,
+    # so an empty `values` raises `ArgumentError`.
+    def number_array(key : String, values : Enumerable) : Nil
+      array = values.map(&.to_u64).to_a
+      raise ArgumentError.new("nvlist arrays cannot be empty: #{key}") if array.empty?
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        LibNv.nvlist_add_number_array(@nvl, key, array.to_unsafe, array.size)
+      {% end %}
+    end
+
+    # Add an array of strings. An empty `values` raises `ArgumentError`.
+    def string_array(key : String, values : Enumerable(String)) : Nil
+      array = values.to_a
+      raise ArgumentError.new("nvlist arrays cannot be empty: #{key}") if array.empty?
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        pointers = array.map(&.to_unsafe)
+        LibNv.nvlist_add_string_array(@nvl, key, pointers.to_unsafe, pointers.size)
+      {% end %}
+    end
+
     # Add a nested nvlist built by the given block. The child builder is
     # owned by `self` after this call — do not call `#close` on it.
     def nvlist(key : String, & : Builder ->) : Nil
