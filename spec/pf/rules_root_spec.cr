@@ -88,6 +88,15 @@ private ORACLE_CASES = [
   oracle("anchor \"sub/*\" in on lo0 all") do |d|
     d.anchor "sub/*", :in, on: "lo0"
   end,
+  oracle("pass out route-to (lo0 127.0.0.1) from 10.0.0.1 to any") do |d|
+    d.pass :out, route_to: "(lo0 127.0.0.1)", from: "10.0.0.1"
+  end,
+  oracle("pass in reply-to (lo0 127.0.0.2) proto tcp to port 22") do |d|
+    d.pass :in, reply_to: "(lo0 127.0.0.2)", proto: :tcp, port: 22
+  end,
+  oracle("pass out dup-to (lo0 ::1) all") do |d|
+    d.pass :out, dup_to: "(lo0 ::1)"
+  end,
   oracle("nat on lo0 from 10.0.0.0/8 to any -> (lo0)") do |d|
     d.nat on: "lo0", from: "10.0.0.0/8", nat_to: "(lo0)"
   end,

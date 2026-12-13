@@ -517,6 +517,10 @@ module FreeBSD::PF
         unless @routes.empty?
           problem("routing needs a direction (in or out)") unless @direction_set
           problem("a block rule does not route") if kind.block?
+          # The ioctl interface cannot set the options of the route pool, so
+          # several targets could not be spread the way pfctl spreads them.
+          problem("route_to, reply_to and dup_to take one target") if @routes.size > 1
+          problem("pool options are for nat, rdr and binat targets") if !@rule.pool.type.none? || @rule.pool.sticky_address?
         end
       end
       if @rule.sloppy? && (@rule.state.modulate? || @rule.state.synproxy?)
@@ -545,6 +549,8 @@ module FreeBSD::PF
       end
       routes = @routes.select { |target| target.address.family.unspec? || family.unspec? || target.address.family == family }
       return if !@routes.empty? && routes.empty?
+      # pfctl: a rule without a family takes the one of its route target
+      routes.each { |target| family = target.address.family if family.unspec? && !target.address.family.unspec? }
       if !targets.empty? && targets.all? { |target| !target.address.family.unspec? && !family.unspec? && target.address.family != family }
         return
       end

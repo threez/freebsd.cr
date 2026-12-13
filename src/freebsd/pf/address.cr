@@ -369,6 +369,28 @@ module FreeBSD::PF
     end
 
     # :nodoc:
+    # Reads a `pf_addr_wrap` from pf's netlink attributes (PF_AT_*).
+    def self.from_nl(attrs : Array(Netlink::Attr), family : Family) : Address # ameba:disable Metrics/CyclomaticComplexity
+      get = ->(type : Int32) { attrs.find { |attr| attr.type == type } }
+      type = get.call(Netlink::PF_AT_TYPE).try(&.u8) || 0_u8
+      flags = InterfaceFlags.new(get.call(Netlink::PF_AT_IFLAGS).try(&.u8) || 0_u8)
+      bytes = get.call(Netlink::PF_AT_ADDR).try(&.data) || ZERO
+      mask = get.call(Netlink::PF_AT_MASK).try(&.data) || ZERO
+      case type
+      when K::PF_ADDR_DYNIFTL
+        new(Kind::Interface, name: get.call(Netlink::PF_AT_IFNAME).try(&.string) || "", interface_flags: flags)
+      when K::PF_ADDR_TABLE
+        new(Kind::Table, name: get.call(Netlink::PF_AT_TABLENAME).try(&.string) || "")
+      when K::PF_ADDR_NOROUTE    then new(Kind::NoRoute)
+      when K::PF_ADDR_URPFFAILED then new(Kind::UrpfFailed)
+      when K::PF_ADDR_RANGE      then new(Kind::Range, family, bytes, mask)
+      else
+        zero = bytes.all?(&.zero?) && mask.all?(&.zero?)
+        new(Kind::Network, zero ? Family::Unspec : family, bytes, mask)
+      end
+    end
+
+    # :nodoc:
     def to_c_wrap(family : Family) : LibPF::PfAddrWrap
       wrap = LibPF::PfAddrWrap.new
       v = union_bytes(family)

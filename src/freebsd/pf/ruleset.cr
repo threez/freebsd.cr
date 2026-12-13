@@ -121,26 +121,41 @@ module FreeBSD::PF
     end
   end
 
-  # Reads the addresses of a rule's pool. Through the ioctl interface the
-  # kernel only reports the redirection pool, which holds the targets of
-  # nat, rdr and binat rules (route-to targets are not reported).
+  # Reads the addresses of a rule's pools through pf's netlink family,
+  # which (unlike the ioctls) can select the pool: the redirection pool
+  # holds the targets of nat, rdr and binat rules, the route pool those of
+  # route-to, reply-to and dup-to.
   private def self.read_pool(rule : Rule, anchor : String, ticket : UInt32, nr : UInt32) : Nil
-    request = LibPF::PfiocPooladdr.new
-    copy_name(request.anchor.to_unsafe, LibPF::MAXPATHLEN, anchor, "anchor")
-    request.ticket = ticket
-    request.r_action = rule.action.value
-    request.r_num = nr
-    return if ioctl("DIOCGETADDRS", IOC::DIOCGETADDRS, pointerof(request), {Errno::EBUSY})
+    which = rule.route.none? ? K::PF_RDR : K::PF_RT
+    family_id = Netlink.family_id("pfctl")
+    request = ->(index : UInt32?) do
+      body = IO::Memory.new
+      Netlink.attr_string(body, Netlink::PF_AA_ANCHOR, anchor)
+      Netlink.attr_u32(body, Netlink::PF_AA_TICKET, ticket)
+      Netlink.attr_u8(body, Netlink::PF_AA_R_ACTION, rule.action.value)
+      Netlink.attr_u32(body, Netlink::PF_AA_R_NUM, nr)
+      Netlink.attr_u32(body, Netlink::PF_AA_WHICH, which.to_u32)
+      Netlink.attr_u32(body, Netlink::PF_AA_NR, index) if index
+      body.to_slice
+    end
+    count = 0_u32
+    Netlink.request(family_id, Netlink::PFNL_CMD_GET_ADDRS, 0, request.call(nil)) do |attrs|
+      attrs.each { |attr| count = attr.u32 if attr.type == Netlink::PF_AA_NR }
+    end
     addresses = [] of PoolAddress
-    request.nr.times do |index|
-      item = request
-      item.nr = index.to_u32
-      ioctl("DIOCGETADDR", IOC::DIOCGETADDR, pointerof(item))
-      family = Family.from_value?(item.af) || Family::Unspec
-      family = rule.family if family.unspec? && !item.addr.addr.type.in?(K::PF_ADDR_DYNIFTL, K::PF_ADDR_TABLE)
-      address = Address.from_c_wrap(item.addr.addr, family)
-      ifname = read_name(item.addr.ifname.to_unsafe, LibPF::IFNAMSIZ)
-      addresses << PoolAddress.new(address, ifname.empty? ? nil : ifname)
+    count.times do |index|
+      Netlink.request(family_id, Netlink::PFNL_CMD_GET_ADDR, 0, request.call(index.to_u32)) do |attrs|
+        af = attrs.find { |attr| attr.type == Netlink::PF_AA_AF }.try(&.u8) || 0_u8
+        pooladdr = attrs.find { |attr| attr.type == Netlink::PF_AA_ADDR }
+        next unless pooladdr
+        fields = pooladdr.nested
+        wrap = fields.find { |attr| attr.type == Netlink::PF_PA_ADDR }
+        ifname = fields.find { |attr| attr.type == Netlink::PF_PA_IFNAME }.try(&.string) || ""
+        family = Family.from_value?(af) || Family::Unspec
+        family = rule.family if family.unspec?
+        address = wrap ? Address.from_nl(wrap.nested, family) : Address.any
+        addresses << PoolAddress.new(address, ifname.empty? ? nil : ifname)
+      end
     end
     rule.pool.addresses = addresses
   end

@@ -90,6 +90,18 @@ describe "FreeBSD::PF rule DSL" do
     ])
   end
 
+  it "builds route-to, reply-to and dup-to rules" do
+    rules do |d|
+      d.pass :out, route_to: "(em1 192.0.2.1)", from: "10.0.0.0/8"
+      d.pass :in, reply_to: "(em1 192.0.2.1)", proto: :tcp, port: 22
+      d.pass :out, dup_to: "(em2 2001:db8::1)"
+    end.should eq([
+      "pass out route-to (em1 192.0.2.1) inet from 10.0.0.0/8 to any flags S/SA keep state",
+      "pass in reply-to (em1 192.0.2.1) inet proto tcp from any to any port = ssh flags S/SA keep state",
+      "pass out dup-to (em2 2001:db8::1) inet6 all flags S/SA keep state",
+    ])
+  end
+
   it "builds anchors, tables and filter options" do
     definition = FreeBSD::PF.ruleset do
       table "abusers", ["192.0.2.0/24", "!192.0.2.1"], persist: true
@@ -138,6 +150,7 @@ describe "FreeBSD::PF rule DSL" do
       d.pass route_to: "em1"
       d.pass :in, to: "em0"
       d.pass :in, prio: 9
+      d.pass :out, route_to: ["(em1 192.0.2.1)", "(em2 192.0.2.2)"]
       d.pass :in, proto: :tcp, state: :modulate, sloppy: true
     end
     message.should contain("pass: a port needs proto tcp, udp or sctp")
@@ -148,6 +161,7 @@ describe "FreeBSD::PF rule DSL" do
     message.should contain("pass: routing needs a direction (in or out)")
     message.should contain("write interface addresses as \"(em0)\"")
     message.should contain("pass: prio must be 0..7")
+    message.should contain("route_to, reply_to and dup_to take one target")
     message.should contain("sloppy state matching cannot be used")
     expect_raises(FreeBSD::PF::RuleError) { FreeBSD::PF.ruleset(&.pass(:in, port: 22)) }
   end
