@@ -47,7 +47,7 @@ jobs:
           cache-after-prepare: true
           prepare: |
             pkg install -y crystal shards sqlite3 bhyve-firmware
-            sysrc -f /boot/loader.conf kern.racct.enable=1
+            echo 'kern.racct.enable="1"' >> /boot/loader.conf
           # vmactions runs these as root, so the privdrop specs that assert
           # "without root" behavior self-skip (they guard with getuid == 0).
           # ameba 1.7.0 dropped its own postinstall build script, so bin/ameba
