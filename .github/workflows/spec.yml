@@ -66,4 +66,8 @@ jobs:
             crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
             # bhyve boots real guests (nested virtualization): run it on its own,
             # verbosely and with a time limit, so a stuck guest shows by name.
+            # Not every runner exposes hardware virtualization to this VM; say
+            # which kind this is (the guest specs are pending without it).
+            kldload -n vmm || echo "vmm.ko did not load: no hardware virtualization"
+            sysctl -n hw.model; sysctl hw.vmm.vmx.initialized hw.vmm.svm.features 2>/dev/null || true
             timeout 900 crystal spec -D without_mt --verbose spec/bhyve

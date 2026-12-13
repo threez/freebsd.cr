@@ -3,7 +3,7 @@ require "./spec_helper"
 # Root-only (CI): the kernel's VM objects, cross-checked against bhyvectl(8).
 describe "FreeBSD::Bhyve::VM (root)" do
   it "creates, lists, inspects and destroys a VM" do
-    pending!("requires root") unless BHYVE_ROOT
+    pending!(BHYVE_SKIP) unless BHYVE_ROOT
     FreeBSD::Bhyve.available?.should be_true
     name = test_vm("vm")
     vm = FreeBSD::Bhyve::VM.create(name)
