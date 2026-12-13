@@ -246,7 +246,9 @@ trail are collected in `reader.file_tokens`.
 `FreeBSD::Audit::Pipe` reads `/dev/auditpipe`. Each open pipe gets its own
 copy of committed records and, with `classes:`, its own preselection
 (audit_control(5) flags: `"lo,ex"`, `"+fw"` success only, `"-fr"` failure
-only, `"^ex"` remove). Needs root and auditing enabled (auditd running).
+only, `"^ex"` remove). `classes:` also covers processes outside an audit
+session (auid -1: daemons, anything not started through a login) unless
+`non_attributable:` selects other classes for them. Needs root and auditing enabled (auditd running).
 Reading waits in the calling fiber only.
 
 ```crystal

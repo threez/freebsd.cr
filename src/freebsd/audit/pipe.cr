@@ -90,13 +90,16 @@ module FreeBSD::Audit
 
     # Opens auditpipe(4). With `classes` (audit_control(5) flags such as
     # `"ex,lo"` or `"+fw,-fr"`) the pipe selects its own records
-    # (`#preselect`); without, it receives what the global trail records.
-    # Raises `PermissionError` when not root.
+    # (`#preselect`), for processes in an audit session and, unless
+    # `non_attributable` says otherwise, for those without one (auid -1:
+    # daemons and anything not started through a login). Without either,
+    # it receives what the global trail records. Raises `PermissionError`
+    # when not root.
     def self.open(path : String = DEVICE, *, classes : String | Array(String)? = nil,
                   non_attributable : String | Array(String)? = nil) : Pipe
       pipe = new(path)
       begin
-        pipe.preselect(classes || "", non_attributable || "") if classes || non_attributable
+        pipe.preselect(classes || "", non_attributable || classes || "") if classes || non_attributable
       rescue ex
         pipe.close
         raise ex
@@ -133,10 +136,11 @@ module FreeBSD::Audit
     end
 
     # Selects records by class for this pipe only (preselection mode
-    # local): `classes` for attributable events, `non_attributable` for
-    # events without an audit user (`na`-style, e.g. boot). Flags as in
+    # local): `classes` for processes with an audit user (auid set at
+    # login), `non_attributable` for those without one (auid -1, e.g.
+    # daemons started at boot; defaults to `classes`). Flags as in
     # audit_control(5): `"lo,ex"`, `"+fw"` (success), `"-fr"` (failure).
-    def preselect(classes : String | Enumerable(String) = "", non_attributable : String | Enumerable(String) = "") : Nil
+    def preselect(classes : String | Enumerable(String) = "", non_attributable : String | Enumerable(String) = classes) : Nil
       success, failure = FreeBSD::Audit.class_mask(classes)
       mask = LibBsm::AuMask.new(success: success, failure: failure)
       ioctl("AUDITPIPE_SET_PRESELECT_FLAGS", IOC::SET_PRESELECT_FLAGS, pointerof(mask))
