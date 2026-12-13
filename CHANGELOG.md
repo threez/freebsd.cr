@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.26] - 2026-12-13
+
 ### Added
 
 - `FreeBSD::Mount`: nmount(2) / unmount(2) / getfsstat(2). Constructors for
