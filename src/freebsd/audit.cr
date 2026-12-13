@@ -5,6 +5,9 @@
 # applications to write structured custom audit events to the FreeBSD audit
 # subsystem.
 #
+# It also reads audit trails: `Trail` parses BSM records from trail files
+# or any IO, `Pipe` streams live records from auditpipe(4).
+#
 # Does NOT require `freebsd/capsicum` or `freebsd/casper`. Use it independently
 # or alongside either library.
 #
@@ -29,6 +32,11 @@ require "./audit/lib_bsm"
 require "./audit/aue"
 require "./audit/record"
 require "./audit/event"
+require "./audit/event_database"
+require "./audit/trail/token"
+require "./audit/trail/record"
+require "./audit/trail/reader"
+require "./audit/pipe"
 require "./audit/activities/authentication"
 require "./audit/activities/file_system_activity"
 require "./audit/activities/process_activity"

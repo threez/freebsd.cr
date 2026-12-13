@@ -75,6 +75,11 @@ jobs:
             [ "$(sysctl -n net.fibs)" -ge 2 ] || { echo "net.fibs is below 2 after the reboot"; exit 1; }
             crystal tool format --check
             ./bin/ameba
+            # Auditing on, so the audit trail specs can read auditpipe(4)
+            # and the trail auditd writes to /var/audit.
+            service auditd onestart
+            for i in 1 2 3 4 5 6 7 8 9 10; do [ -L /var/audit/current ] && break; sleep 1; done
+            [ -L /var/audit/current ] || { echo "auditd did not start a trail"; exit 1; }
             crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/sandbox spec/spec_helper_spec.cr
             # bhyve boots real guests (nested virtualization): run it on its own,
             # verbosely and with a time limit, so a stuck guest shows by name.

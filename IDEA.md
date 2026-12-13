@@ -43,8 +43,9 @@ event writer.
    rctl's `devctl` action, which can be configured today but not received.
 10. **libprocstat** — per-process open files, memory maps, threads and
     resource usage (what procstat(1) shows); pairs with rctl usage.
-11. **Reading audit trails** — auditpipe(4) and BSM record parsing; only
-    the writer exists today.
+11. ~~**Reading audit trails**~~ — done: `Audit::Trail` (BSM record and
+    token parser, trail files, filters) and `Audit::Pipe` (auditpipe(4)
+    with preselection).
 12. **Generic sysctl** — typed read, write and tree walking, replacing the
     one-off `sysctlbyname` calls in rctl, bhyve and ZFS.
 

@@ -25,7 +25,7 @@ require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
-require "freebsd/audit"     # libbsm — BSM audit event writer
+require "freebsd/audit"     # libbsm — BSM audit event writer and trail/auditpipe reader
 ```
 
 Mix and match only what your application needs.
@@ -123,7 +123,9 @@ Mix and match only what your application needs.
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
   with per-class activity enums and a `write_activity` API that resolves the
-  event class automatically from the activity value.
+  event class automatically from the activity value. Reads audit trails and
+  live auditpipe(4) records into typed BSM records with filters (event,
+  class, user, jail, outcome, time).
 
 [libpkg]: https://man.freebsd.org/cgi/man.cgi?query=pkg
 [Capsicum]: https://www.cl.cam.ac.uk/research/security/capsicum/
