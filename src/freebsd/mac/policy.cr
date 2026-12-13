@@ -16,7 +16,9 @@ module FreeBSD::MAC
     name = module_name(policy)
     return if loaded?(policy)
     {% if flag?(:freebsd) %}
-      if LibMAC.kldload(name) != 0
+      # By file name: a bare name is looked up as a module in
+      # linker.hints, where MAC policies have no entry (ENOENT).
+      if LibMAC.kldload("#{name}.ko") != 0
         errno = Errno.value
         raise Error.build("kldload", "kldload #{name}: #{errno.message}", errno) unless errno.eexist?
       end
