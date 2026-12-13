@@ -138,6 +138,7 @@ describe "FreeBSD::PF rule DSL" do
       d.pass route_to: "em1"
       d.pass :in, to: "em0"
       d.pass :in, prio: 9
+      d.pass :in, proto: :tcp, state: :modulate, sloppy: true
     end
     message.should contain("pass: a port needs proto tcp, udp or sctp")
     message.should contain("pass: flags only apply to tcp")
@@ -147,6 +148,7 @@ describe "FreeBSD::PF rule DSL" do
     message.should contain("pass: routing needs a direction (in or out)")
     message.should contain("write interface addresses as \"(em0)\"")
     message.should contain("pass: prio must be 0..7")
+    message.should contain("sloppy state matching cannot be used")
     expect_raises(FreeBSD::PF::RuleError) { FreeBSD::PF.ruleset(&.pass(:in, port: 22)) }
   end
 

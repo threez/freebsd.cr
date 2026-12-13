@@ -31,8 +31,11 @@ private ORACLE_CASES = [
       timeout "tcp.established", 600
     end
   end,
-  oracle("pass in proto tcp to port 443 modulate state (no-sync, sloppy)") do |d|
-    d.pass :in, proto: :tcp, port: 443, state: :modulate, no_sync: true, sloppy: true
+  oracle("pass in proto tcp to port 443 keep state (no-sync, sloppy)") do |d|
+    d.pass :in, proto: :tcp, port: 443, no_sync: true, sloppy: true
+  end,
+  oracle("pass in proto tcp to port 444 modulate state (no-sync)") do |d|
+    d.pass :in, proto: :tcp, port: 444, state: :modulate, no_sync: true
   end,
   oracle("pass in proto tcp to port 25 synproxy state") do |d|
     d.pass :in, proto: :tcp, port: 25, state: :synproxy

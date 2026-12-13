@@ -16,6 +16,7 @@ require "freebsd/nvlist"    # libnv — named-value lists
 require "freebsd/privdrop"  # setuid/setgid/chroot helpers
 require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
+require "freebsd/pf"        # pf — firewall rules, tables and states
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -66,6 +67,12 @@ Mix and match only what your application needs.
   clone, promote, holds, send/receive and jail delegation; pool status, vdev
   tree, scrub, and pool create / export / import / destroy with a layout DSL.
 
+- **`freebsd/pf`** — [pf] packet filter control without a C library (there
+  is none): a pf.conf-like rule DSL loaded atomically into anchors with
+  pfctl's defaults, rules read back with counters and printed like
+  `pfctl -sr`, tables, the state table (list and kill), status, timeouts,
+  limits and interfaces.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -82,6 +89,7 @@ Mix and match only what your application needs.
 [OCSF]: https://schema.ocsf.io
 [libjail]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
 [libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
+[pf]: https://man.freebsd.org/cgi/man.cgi?query=pf&sektion=4
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -120,6 +128,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/privdrop`](src/freebsd/privdrop/README.md)
 - [`freebsd/jail`](src/freebsd/jail/README.md)
 - [`freebsd/zfs`](src/freebsd/zfs/README.md)
+- [`freebsd/pf`](src/freebsd/pf/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

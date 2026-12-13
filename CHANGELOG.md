@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::PF` (`require "freebsd/pf"`): pf control through the `/dev/pf`
+  ioctls and the "pfctl" netlink family (FreeBSD installs no pf library).
+  A pf.conf-like DSL (`pass`, `block`, `match`, `nat`, `rdr`, `binat`,
+  `no_*`, `anchor` with inline anchors, `nat_anchor` / `rdr_anchor` /
+  `binat_anchor`, `table`) with pfctl's defaults, list expansion and checks,
+  loaded atomically into an anchor (`PF.load`, `PF.ruleset`, `PF.flush`).
+  `PF.rules` reads rules back with counters, `Rule#to_s` prints them like
+  `pfctl -sr`, `PF.anchors` / `.anchor_paths`. `PF::Table`: create, add,
+  delete, replace, test, clear, flags, statistics. `PF.states`,
+  `.kill_states`, `.clear_states`. `PF.status`, `.enable` / `.disable`,
+  timeouts, limits, interfaces and `skip`, debug level.
+- `FreeBSD::NVList`: `Builder#number_array` / `#string_array`,
+  `PullParser#read_number_array` / `#read_string_array` /
+  `#read_nvlist_array` (and `?` forms), `#each_key`, `#keys` and `#to_h`.
+
 ## [15.1.16] - 2026-12-13
 
 ### Added

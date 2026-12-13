@@ -361,8 +361,10 @@ module FreeBSD::PF
       builder.number("return_icmp6", @return_icmp6.to_u64)
       builder.number("max_mss", 0_u64)
       builder.number("scrub_flags", (@set_prio ? K::PFSTATE_SETPRIO : 0).to_u64)
-      builder.nvlist("uid") { |child| ugid_nv(child, "uid") }
-      builder.nvlist("gid") { |child| ugid_nv(child, "gid") }
+      builder.nvlist("uid") { |child| ugid_nv(child) }
+      # The kernel decodes the gid nvlist with its uid decoder, which reads
+      # the key "uid".
+      builder.nvlist("gid") { |child| ugid_nv(child) }
       builder.number("rule_flag", rule_flag.to_u64)
       builder.number("action", @action.value.to_u64)
       builder.number("direction", @direction.value.to_u64)
@@ -410,8 +412,8 @@ module FreeBSD::PF
       builder.number("port_op", port.op.value.to_u64)
     end
 
-    private def ugid_nv(builder : NVList::Builder, key : String) : Nil
-      builder.number_array(key, [0, 0])
+    private def ugid_nv(builder : NVList::Builder) : Nil
+      builder.number_array("uid", [0, 0])
       builder.number("op", 0_u64)
     end
 

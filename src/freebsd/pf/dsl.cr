@@ -519,6 +519,9 @@ module FreeBSD::PF
           problem("a block rule does not route") if kind.block?
         end
       end
+      if @rule.sloppy? && (@rule.state.modulate? || @rule.state.synproxy?)
+        problem("sloppy state matching cannot be used with synproxy state or modulate state")
+      end
       if @rule.anchor_call && (@state_set || !@target.empty?)
         problem("an anchor rule has no state and no target")
       end

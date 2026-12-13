@@ -124,6 +124,8 @@ module FreeBSD::PF
         Table.new(PF.read_name(entry.name.to_unsafe, LibPF::PF_TABLE_NAME_SIZE),
           PF.read_name(entry.anchor.to_unsafe, LibPF::MAXPATHLEN), entry.flags)
       end.select(&.active?)
+    rescue NotFoundError | InvalidError # the anchor does not exist (yet)
+      [] of Table
     end
 
     # The table `name` of `anchor`, or nil.
