@@ -34,6 +34,7 @@ end
 
 require "socket"
 require "./nvlist"
+require "./netlink"
 require "./pf/errors"
 require "./pf/lib_pf"
 require "./pf/device"
