@@ -63,9 +63,10 @@ describe "FreeBSD::PF traffic (root)" do
         pass_rule.states_current.should eq(1)
         pass_rule.states_total.should be >= 1
 
-        states = FreeBSD::PF.states(interface: "lo0", proto: :tcp)
+        # States float by default: they belong to the interface "all".
+        states = FreeBSD::PF.states(interface: "all", proto: :tcp)
         state = states.find { |s| s.destination.port == port } || fail "no state for port #{port} in #{states.map(&.to_s)}"
-        state.interface.should eq("lo0")
+        state.interface.should eq("all")
         state.direction.in?.should be_true
         state.proto_name.should eq("tcp")
         state.destination.ip.should eq("127.0.0.1")
@@ -80,7 +81,7 @@ describe "FreeBSD::PF traffic (root)" do
         FreeBSD::PF.status.states.should be >= 1
 
         FreeBSD::PF.kill_states(label: "crpf-pass").should eq(1)
-        FreeBSD::PF.states(interface: "lo0").none? { |s| s.destination.port == port }.should be_true
+        FreeBSD::PF.states.none? { |s| s.destination.port == port }.should be_true
 
         # A new connection makes a new state; kill it by address and port,
         # then by id.
@@ -89,7 +90,7 @@ describe "FreeBSD::PF traffic (root)" do
         FreeBSD::PF.kill_states(to: "127.0.0.1", proto: :tcp, port: port).should eq(1)
         third = TCPSocket.new("127.0.0.1", port, connect_timeout: 2.seconds)
         accepted.receive.close
-        fresh = FreeBSD::PF.states(interface: "lo0").find! { |s| s.destination.port == port }
+        fresh = FreeBSD::PF.states.find! { |s| s.destination.port == port }
         fresh.kill.should eq(1)
         FreeBSD::PF.clear_states(interface: "lo0").should be >= 0
         [client, second, third, peer].each(&.close)

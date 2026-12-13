@@ -133,7 +133,9 @@ FreeBSD::PF.flush("myapp", tables: true)    # remove the anchor's rules (and tab
 ```
 
 `Rule#to_s` prints a rule exactly like `pfctl -sr` / `-sn`, and the specs
-check this against pfctl. Two rules are `==` when they would make the same
+check this against pfctl. One difference: `to_s` includes per-rule
+timeouts (also the adaptive and src.track ones pfctl derives), which the
+kernel keeps but pfctl 15.1 does not print. Two rules are `==` when they would make the same
 kernel rule.
 
 Through the ioctl interface FreeBSD 15.1 reports only the redirection pool
@@ -163,7 +165,8 @@ disappears.
 
 ```crystal
 FreeBSD::PF.states                            # the state table
-FreeBSD::PF.states(interface: "em0", proto: :tcp, address: "192.0.2.0/24")
+FreeBSD::PF.states(proto: :tcp, address: "192.0.2.0/24")
+FreeBSD::PF.states(interface: "all")           # floating states (the default)
 state = FreeBSD::PF.states.first
 state.source; state.destination               # Endpoint (ip, port)
 state.state_names                             # => "ESTABLISHED:ESTABLISHED"
@@ -174,6 +177,10 @@ FreeBSD::PF.kill_states(to: "10.0.0.5", proto: :tcp, port: 22, both_directions: 
 FreeBSD::PF.kill_states(label: "ssh")
 FreeBSD::PF.clear_states(interface: "em0")    # pfctl -F states
 ```
+
+States float by default (`set state-policy floating`): their interface is
+`all`, and `interface:` filters on that name. States of `if-bound` rules
+belong to their interface.
 
 ## Status and settings
 

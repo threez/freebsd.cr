@@ -123,6 +123,15 @@ private ORACLE_CASES = [
   end,
 ]
 
+# pfctl 15.1 does not print per-rule timeouts (its netlink rule reader does
+# not get them), although the kernel keeps them; leave them out of the
+# text comparison. The kernel rules are still compared in full.
+private TIMEOUT_OPTION = /, (#{FreeBSD::PF::Timeout::NAMES.keys.map { |name| Regex.escape(name) }.join("|")}) \d+/
+
+private def without_timeouts(line : String) : String
+  line.gsub(TIMEOUT_OPTION, "")
+end
+
 private def pfctl_show(anchor : String) : Array(String)
   (pfcmd("pfctl", "-a", anchor, "-sn").lines + pfcmd("pfctl", "-a", anchor, "-sr").lines).map(&.strip).reject(&.empty?)
 end
@@ -143,7 +152,7 @@ describe "FreeBSD::PF rules (root)" do
           failures << "#{test.conf.inspect}: kernel rules differ\n  pfctl: #{theirs.map(&.to_s)}\n  dsl:   #{ours.map(&.to_s)}"
         end
         expected = pfctl_show(by_pfctl).sort
-        printed = theirs.map(&.to_s).sort!
+        printed = theirs.map { |rule| without_timeouts(rule.to_s) }.sort!
         if expected != printed
           failures << "#{test.conf.inspect}: to_s differs from pfctl\n  pfctl: #{expected}\n  to_s:  #{printed}"
         end
@@ -182,7 +191,10 @@ describe "FreeBSD::PF rules (root)" do
     pfcmd("pfctl", "-a", anchor, "-sr").should contain("anchor \"inline\" all")
 
     tables = FreeBSD::PF::Table.all(anchor)
-    tables.map(&.name).sort!.should eq(["abusers", "web"])
+    # <web> is not persistent and no rule of this anchor refers to it (only
+    # the inline anchor does, which gets its own table), so the kernel drops
+    # it when the transaction commits, as it does for pfctl.
+    tables.map(&.name).should eq(["abusers"])
     abusers = FreeBSD::PF::Table.find("abusers", anchor: anchor)
     abusers.persist?.should be_true
     abusers.addresses.map(&.to_s).sort!.should eq(["!192.0.2.1", "192.0.2.0/24"])
