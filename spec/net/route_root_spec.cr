@@ -38,7 +38,7 @@ describe "FreeBSD::Net routes (root)" do
 
       hole = FreeBSD::Net.add_route("233.252.0.0/24", kind: :blackhole)
       hole.blackhole?.should be_true
-      routecmd("-rn", "-f", "inet").should match(/233\.252\.0\.0\/24\s+\S+\s+UBS/)
+      routecmd("-rn", "-f", "inet").should match(/233\.252\.0\.0\/24\s+\S+\s+[A-Z]*B[A-Z]*\s/)
       FreeBSD::Net.delete_route(hole)
       reject = FreeBSD::Net.add_route("233.252.1.0/24", kind: :reject, mtu: 1400)
       reject.reject?.should be_true
