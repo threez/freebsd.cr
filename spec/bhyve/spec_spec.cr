@@ -59,6 +59,8 @@ describe FreeBSD::Bhyve::Spec do
     expect_raises(FreeBSD::Bhyve::InvalidError, /cpus/) { spec.cpus(0) }
     expect_raises(FreeBSD::Bhyve::InvalidError, /MAC/) { spec.network("tap0", mac: "zz") }
     expect_raises(FreeBSD::Bhyve::InvalidError, /hostfwd needs/) { spec.network("tap0", hostfwd: "tcp::22-:22") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /netgraph backend needs/) { spec.network(:netgraph, path: "sw:") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /for the netgraph backend/) { spec.network("tap0", peerhook: "link0") }
     expect_raises(FreeBSD::Bhyve::InvalidError, /serial ports/) { spec.serial(5, :stdio) }
     expect_raises(FreeBSD::Bhyve::InvalidError, /UUID/) { spec.uuid("nope") }
     expect_raises(FreeBSD::Bhyve::InvalidError, /passthru/) { spec.passthru("2:0:0") }
@@ -89,12 +91,13 @@ describe FreeBSD::Bhyve::Spec do
       disk "/vm/c.img", type: :nvme
       network "tap0", mac: "58:9c:fc:00:00:01"
       network :slirp, type: :e1000, hostfwd: "tcp::2222-:22"
+      network :netgraph, path: "crsw", peerhook: "link3", socket: "vm0", hook: "vmlink", slot: 12
       framebuffer vnc: "0.0.0.0:5900", width: 1024, height: 768, wait: true
       random slot: 9
       share "share", "/srv", readonly: true
       passthru "2/0/0"
     end
-    argv = ["-c", "2", "-m", "1G", "-S", "-H", "-w", "-x", "-u", "-l", "bootrom,/fw.fd,/vars.fd", "-U", "11111111-2222-3333-4444-555555555555", "-s", "0,hostbridge", "-s", "31,lpc", "-l", "com1,stdio", "-s", "1,virtio-blk,/vm/a.img,ro,nocache,sectorsize=4096", "-s", "2,ahci,cd:/iso/x.iso", "-s", "3,ahci,hd:/vm/b.img", "-s", "4,nvme,/vm/c.img", "-s", "5,virtio-net,tap0,mac=58:9c:fc:00:00:01", "-s", "6,e1000,slirp,hostfwd=tcp::2222-:22", "-s", "7,fbuf,tcp=0.0.0.0:5900,w=1024,h=768,wait", "-s", "8,xhci,tablet", "-s", "9,virtio-rnd", "-s", "10,virtio-9p,share=/srv,ro", "-s", "11,passthru,2/0/0", "oracle"]
+    argv = ["-c", "2", "-m", "1G", "-S", "-H", "-w", "-x", "-u", "-l", "bootrom,/fw.fd,/vars.fd", "-U", "11111111-2222-3333-4444-555555555555", "-s", "0,hostbridge", "-s", "31,lpc", "-l", "com1,stdio", "-s", "1,virtio-blk,/vm/a.img,ro,nocache,sectorsize=4096", "-s", "2,ahci,cd:/iso/x.iso", "-s", "3,ahci,hd:/vm/b.img", "-s", "4,nvme,/vm/c.img", "-s", "5,virtio-net,tap0,mac=58:9c:fc:00:00:01", "-s", "6,e1000,slirp,hostfwd=tcp::2222-:22", "-s", "7,fbuf,tcp=0.0.0.0:5900,w=1024,h=768,wait", "-s", "8,xhci,tablet", "-s", "9,virtio-rnd", "-s", "10,virtio-9p,share=/srv,ro", "-s", "11,passthru,2/0/0", "-s", "12,virtio-net,netgraph,path=crsw:,peerhook=link3,socket=vm0,hook=vmlink", "oracle"]
     ours = bhyve_dump(spec.to_args)
     theirs = bhyve_dump(argv)
     ours.should eq(theirs)
