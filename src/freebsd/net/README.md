@@ -195,6 +195,81 @@ default), numbered from 0. Every call takes `fib:`; processes pick a table
 with setfib(1), jails with the `exec.fib` setting of jail(8). Interface
 routes are added to FIB 0 only unless `net.add_addr_allfibs=1`.
 
+## WireGuard
+
+wg(4) tunnels are configured like `wg(8)` does, with nvlist ioctls
+(`SIOCSWG` / `SIOCGWG`); `if_wg` is loaded on demand. Keys are
+`WireGuard::Key` (base64 like `wg genkey`; `inspect` hides secret ones):
+
+```crystal
+key = FreeBSD::Net::WireGuard::Key.generate          # wg genkey
+key.public_key                                       # wg pubkey (X25519, libcrypto)
+psk = FreeBSD::Net::WireGuard::Key.generate_preshared # wg genpsk
+
+wg = FreeBSD::Net.create(:wg) do
+  name "wg0"
+  private_key key
+  listen_port 51820
+  peer "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=",
+    endpoint: "198.51.100.7:51820",       # IPv6 as "[2001:db8::7]:51820"; names resolve now
+    allowed_ips: ["10.0.0.2/32", "fd00::2/128"],
+    keepalive: 25,                        # persistent keepalive, seconds
+    preshared_key: psk
+  address "10.0.0.1/24"
+  up
+end
+```
+
+`wg.wireguard` reads the configuration (`wg show`) as a
+`WireGuard::Config`: `public_key`, `private_key` (root only),
+`listen_port`, `fwmark` and `peers`, each a `WireGuard::Peer` with
+`endpoint`, `allowed_ips`, `persistent_keepalive`, `last_handshake`
+(`connected?`), `rx_bytes` and `tx_bytes`. `config.to_conf` writes it in
+`wg showconf` format.
+
+Changes leave everything not mentioned as it is:
+
+```crystal
+wg.configure_wireguard do                 # wg set
+  listen_port 51821
+  peer other_key, allowed_ips: ["10.0.0.3/32"]                     # replaces its allowed IPs
+  peer peer_key, allowed_ips: ["10.0.1.0/24"], replace_allowed_ips: false  # adds
+  remove_peer old_key
+  replace_peers                           # removes peers not declared here
+end
+wg.update { remove_peer old_key }         # the same directives work in update/create
+wg.load_wireguard_config("/usr/local/etc/wireguard/wg0.conf")  # wg setconf
+wg.load_wireguard_config(path, replace: false)                  # wg addconf
+```
+
+Configuration files are read by `WireGuard::Settings.parse` / `.load`:
+`[Interface]` (`PrivateKey`, `ListenPort`, `FwMark`) and `[Peer]`
+(`PublicKey`, `PresharedKey`, `AllowedIPs`, `Endpoint`,
+`PersistentKeepalive`). wg-quick(8)'s `Address` and `MTU` are applied to
+the interface; its `DNS`, `Table` and `PreUp`/`PostUp`/… hooks raise
+`InvalidError` instead of being ignored. In a `create`/`update` block,
+`wireguard_config path` does the same.
+
+A wg interface's UDP socket stays in the network stack the interface was
+created in. Created on the host and moved into a vnet jail, the jail's
+only network is the tunnel, while its encrypted traffic leaves through the
+host:
+
+```crystal
+tunnel = FreeBSD::Net.create(:wg)
+FreeBSD::Jail.create "vpn" do
+  path "/jails/vpn"
+  loopback
+  vnet_interface tunnel do
+    private_key jail_key
+    peer server_key, endpoint: "198.51.100.7:51820", allowed_ips: ["0.0.0.0/0"]
+    address "10.0.0.2/24"
+    up
+  end
+  route "default", interface: tunnel     # everything through the tunnel
+end
+```
+
 ## Jails
 
 An interface can be moved into a vnet jail, where it disappears from the
@@ -262,5 +337,6 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 ## Not covered
 
 Bridge VLAN filtering, span ports and static address entries, interface
-groups, media/capabilities, wireless, carp, lagg, nexthop objects
+groups, media/capabilities, wireless, carp, lagg, wg-quick's DNS,
+routing tables and hooks, nexthop objects
 (`RTM_NEWNEXTHOP`), ARP/NDP entries, and watching route changes.

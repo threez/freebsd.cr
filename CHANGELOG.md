@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.30] - 2026-12-13
+
+### Added
+
+- WireGuard in `FreeBSD::Net` (wg(4) over the `SIOCSWG` / `SIOCGWG`
+  nvlist ioctls): `WireGuard::Key` (`generate`, `generate_preshared`,
+  `public_key` via libcrypto's X25519, base64 `parse` / `to_s`, secret
+  keys hidden from `inspect`); `Interface#wireguard` reads the
+  configuration and peer state (`WireGuard::Config`, `WireGuard::Peer`
+  with endpoint, allowed IPs, keepalive, last handshake, rx/tx bytes) and
+  `Config#to_conf` writes it as `wg showconf`; `Interface#configure_wireguard`
+  and the `private_key` / `listen_port` / `fwmark` / `peer` /
+  `remove_peer` / `replace_peers` / `wireguard_config` directives in
+  `Net.create(:wg)`, `Interface#update` and jail `vnet_interface` blocks;
+  wg(8) / wg-quick(8) configuration files with `WireGuard::Settings.parse`
+  / `.load` and `Interface#load_wireguard_config` (`wg setconf` /
+  `addconf`; `Address` and `MTU` applied).
+- `NVList::Builder#nvlist_array` for arrays of nested nvlists.
+
+### Fixed
+
+- `Net::Interface#up` / `#down` (and `up` in specs) use `SIOCSIFFLAGS`
+  like ifconfig(8) instead of rtnetlink, which only set `IFF_UP` without
+  calling the driver: wg(4) never opened its sockets and other drivers
+  skipped their init.
+
 ## [15.1.29] - 2026-12-13
 
 ### Added

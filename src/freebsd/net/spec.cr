@@ -61,6 +61,51 @@ module FreeBSD::Net
       names.each { |member| @remove_members << member.to_s }
     end
 
+    # --- WireGuard (wg interfaces; see `WireGuard::Settings`) ---------------
+
+    # The WireGuard changes recorded so far (nil when there are none).
+    getter wireguard_settings : WireGuard::Settings? = nil
+
+    private def wireguard : WireGuard::Settings
+      @wireguard_settings ||= WireGuard::Settings.new
+    end
+
+    # The tunnel's private key (a `WireGuard::Key` or base64).
+    def private_key(key : WireGuard::Key | String) : Nil
+      wireguard.private_key(key)
+    end
+
+    def listen_port(port : Int) : Nil
+      wireguard.listen_port(port)
+    end
+
+    def fwmark(value : Int) : Nil
+      wireguard.fwmark(value)
+    end
+
+    # Adds or changes a WireGuard peer (see `WireGuard::Settings#peer`).
+    def peer(public_key : WireGuard::Key | String, **options) : Nil
+      wireguard.peer(public_key, **options)
+    end
+
+    def remove_peer(public_key : WireGuard::Key | String) : Nil
+      wireguard.remove_peer(public_key)
+    end
+
+    # Removes WireGuard peers not declared in this block.
+    def replace_peers(value : Bool = true) : Nil
+      wireguard.replace_peers(value)
+    end
+
+    # Applies a wg(8) / wg-quick(8) configuration file: its keys, port and
+    # peers (replacing other peers), and its `Address` and `MTU` lines.
+    def wireguard_config(path : String | Path) : Nil
+      settings = WireGuard::Settings.load(path)
+      settings.mtu.try { |value| mtu(value) }
+      settings.addresses.each { |address| @add_addresses << address }
+      @wireguard_settings = settings
+    end
+
     # :nodoc:
     def apply(iface : Interface) : Interface
       if new_name = @new_name
@@ -72,6 +117,7 @@ module FreeBSD::Net
       @remove_members.each { |member| iface.remove_member(member) }
       @add_members.each { |member| iface.add_member(member) }
       apply_bridge(iface)
+      @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }
       case @state
@@ -83,7 +129,7 @@ module FreeBSD::Net
   end
 
   # Creates a cloned interface of `kind` (`:bridge`, `:tap`, `:lo`, `:vlan`,
-  # `:gif`, …) and applies the block's settings, like
+  # `:gif`, `:wg`, …) and applies the block's settings, like
   # `ifconfig bridge create name vmswitch mtu 9000 addm tap0 up`. If a
   # setting fails, the new interface is destroyed again. A `:vlan` needs
   # `vlan:` (the tag) and `parent:`. For `:epair` use `Net.epair`.

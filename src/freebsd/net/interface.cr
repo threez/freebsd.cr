@@ -194,12 +194,27 @@ module FreeBSD::Net
 
     # `ifconfig name up`.
     def up : self
-      modify(flags: Flags::Up.value, change: Flags::Up.value)
+      set_up(true)
     end
 
     # `ifconfig name down`.
     def down : self
-      modify(flags: 0_u32, change: Flags::Up.value)
+      set_up(false)
+    end
+
+    # Through SIOCSIFFLAGS like ifconfig: the driver's ioctl handler is
+    # what starts it (wg(4) opens its sockets there, bridges and taps
+    # initialize); rtnetlink's RTM_NEWLINK only flips IFF_UP.
+    private def set_up(value : Bool) : self
+      request = LibNet::IfreqFlags.new
+      Net.copy_name(pointerof(request).as(UInt8*), @name) # ifr_name is first
+      Net.ioctl("SIOCGIFFLAGS", IOC::SIOCGIFFLAGS, pointerof(request), @name)
+      flags = (request.flags.to_u16!.to_u32 | (request.flagshigh.to_u16!.to_u32 << 16))
+      flags = value ? flags | Flags::Up.value : flags & ~Flags::Up.value
+      request.flags = (flags & 0xffff).to_u16!.to_i16!
+      request.flagshigh = (flags >> 16).to_u16!.to_i16!
+      Net.ioctl("SIOCSIFFLAGS", IOC::SIOCSIFFLAGS, pointerof(request), @name)
+      reload
     end
 
     def mtu=(value : Int) : Int

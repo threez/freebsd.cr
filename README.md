@@ -18,7 +18,7 @@ require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/pf"        # pf — firewall rules, tables and states
 require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
-require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans, routes
+require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans, routes, WireGuard
 require "freebsd/netlink"   # netlink(4) client used by net and pf
 require "freebsd/netgraph"  # libnetgraph — netgraph nodes, ng_bridge, eifaces
 require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
@@ -90,7 +90,8 @@ Mix and match only what your application needs.
   is not installed): create and destroy bridges, taps, epairs, vlans and
   other cloned interfaces with an ifconfig-like DSL; up/down, MTU, MAC,
   description, IPv4/IPv6 addresses, bridge members, renames, routes
-  (per FIB, multipath, blackhole/reject), moving interfaces into vnet
+  (per FIB, multipath, blackhole/reject), WireGuard tunnels (keys, peers,
+  wg(8) config files), moving interfaces into vnet
   jails and configuring a vnet jail's interfaces and routes from the host.
   Uses rtnetlink plus a few ioctls.
 

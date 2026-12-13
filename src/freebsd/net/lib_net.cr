@@ -10,6 +10,13 @@ lib LibNet
     pad : UInt8[8]
   end
 
+  struct IfreqFlags
+    name : UInt8[16]
+    flags : Int16     # ifr_flags (low 16 bits)
+    flagshigh : Int16 # ifr_flagshigh
+    pad : UInt8[12]
+  end
+
   struct IfreqJid
     name : UInt8[16]
     jid : Int32
@@ -93,6 +100,8 @@ module FreeBSD::Net
     end
 
     SIOCSIFNAME  = iow('i', 40, sizeof(LibNet::Ifreq))
+    SIOCSIFFLAGS = iow('i', 16, sizeof(LibNet::Ifreq))
+    SIOCGIFFLAGS = iowr('i', 17, sizeof(LibNet::Ifreq))
     SIOCSIFVNET  = iowr('i', 90, sizeof(LibNet::Ifreq))
     SIOCSIFRVNET = iowr('i', 91, sizeof(LibNet::Ifreq))
     SIOCSDRVSPEC = iow('i', 123, sizeof(LibNet::Ifdrv))
