@@ -75,7 +75,11 @@ members, addresses, then up/down.
 | `description "VM switch"` (`nil` clears) | `description …` |
 | `address "192.0.2.1/24", "2001:db8::1/64"` | `inet … alias` / `inet6 …` |
 | `remove_address "192.0.2.1/24"` | `-alias` |
-| `member "tap0", tap1` / `remove_member …` | `addm` / `deletem` (bridges) |
+| `member "tap0"` / `remove_member …` | `addm` / `deletem` (bridges) |
+| `member "tap0", stp: true, edge: true, priority: 64, path_cost: 1000, max_addresses: 50` | `addm tap0 stp tap0 edge tap0 ifpriority tap0 64 ifpathcost tap0 1000 ifmaxaddr tap0 50` |
+| `configure_member "tap0", learning: false` | `-learn tap0` (member already added) |
+| `stp :rstp, priority: 4096, hello_time: 2, forward_delay: 15, max_age: 20, hold_count: 6` | `proto rstp priority 4096 hellotime 2 fwddelay 15 maxage 20 holdcnt 6` |
+| `cache size: 2000, timeout: 1200` | `maxaddr 2000 timeout 1200` |
 | `up` / `down` | `up` / `down` |
 
 ## Reading and changing interfaces
@@ -99,6 +103,42 @@ iface.destroy                             # cloned interfaces only
 
 bridge.members; bridge.add_member("tap1"); bridge.remove_member("tap1")
 ```
+
+## Bridges: spanning tree and member settings
+
+```crystal
+bridge = FreeBSD::Net.create(:bridge) do
+  member "em0", stp: true, path_cost: 20000
+  member "tap0", stp: true, edge: true, priority: 64
+  member "tap1", private_port: true, learning: false
+  stp :rstp, priority: 4096
+  cache size: 2000, timeout: 1200
+  up
+end
+
+bridge.bridge_status        # BridgeStatus: protocol, priority, hello_time, forward_delay,
+                            # max_age, hold_count, id, root_id, root_port, root_cost, cache
+bridge.bridge_members       # [BridgeMember(name, flags, port, priority, path_cost,
+                            #   stp_state, stp_role, addresses, max_addresses), …]
+bridge.bridge_member("tap0").stp_state   # => FreeBSD::Net::StpState::Forwarding
+
+bridge.configure_member("tap0", stp: false, path_cost: 0)   # 0: automatic path cost
+bridge.configure_bridge(protocol: :stp, forward_delay: 10)
+```
+
+Member options: `stp`, `edge`, `autoedge`, `ptp`, `autoptp`, `learning`,
+`discover`, `sticky`, `private_port`, `priority` (0..240 in steps of 16),
+`path_cost` (0..200000000) and `max_addresses`. Flags that are not given
+keep their value, as ifconfig's read-modify-write does. Values are checked
+against bridgestp(4)'s limits before the kernel sees them:
+
+| Bridge setting | Range |
+|---|---|
+| `priority` | 0..61440, in steps of 4096 |
+| `hello_time` | 1..2 s |
+| `forward_delay` | 4..30 s |
+| `max_age` | 6..40 s |
+| `hold_count` | 1..10 |
 
 ## Jails
 
@@ -136,5 +176,5 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 
 ## Not covered
 
-Bridge STP and per-member flags, interface groups, media/capabilities,
-wireless, carp, lagg, and routes.
+Bridge VLAN filtering, span ports and static address entries, interface
+groups, media/capabilities, wireless, carp, lagg, and routes.

@@ -57,11 +57,6 @@ module FreeBSD::Net
       values.each { |value| @remove_addresses << IPAddress.parse(value) }
     end
 
-    # Bridge members (`addm tap0`).
-    def member(*names : String | Interface) : Nil
-      names.each { |member| @add_members << member.to_s }
-    end
-
     def remove_member(*names : String | Interface) : Nil
       names.each { |member| @remove_members << member.to_s }
     end
@@ -76,6 +71,7 @@ module FreeBSD::Net
       iface.description = @description_value if @description_set
       @remove_members.each { |member| iface.remove_member(member) }
       @add_members.each { |member| iface.add_member(member) }
+      apply_bridge(iface)
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }
       case @state
