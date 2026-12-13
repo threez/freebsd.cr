@@ -213,7 +213,8 @@ module FreeBSD::Netlink
     code = IO::ByteFormat::SystemEndian.decode(Int32, body[0, 4])
     tlvs = body.size > 4 + HEADER ? parse_attrs(body[4 + HEADER..]) : [] of Attr
     if code != 0
-      errno = Errno.new(-code)
+      # FreeBSD reports the positive errno (Linux a negative one).
+      errno = Errno.new(code.abs)
       text = find(tlvs, NLMSGERR_ATTR_MSG).try(&.string)
       raise Error.new(errno, text, text ? "#{errno.message} (#{text})" : errno.message)
     end

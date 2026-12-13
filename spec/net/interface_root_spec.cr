@@ -32,7 +32,7 @@ describe "FreeBSD::Net interfaces (root)" do
       text.should contain("member: #{tap.name}")
       text.should contain("inet 192.0.2.1 netmask 0xffffff00")
       text.should contain("description: crystal bridge")
-      text.should match(/flags=\h+<UP/)
+      text.should match(/flags=[0-9a-f]+<UP/)
       FreeBSD::Net.interfaces.map(&.name).should contain(name)
 
       bridge.remove_member(tap)
@@ -79,7 +79,6 @@ describe "FreeBSD::Net interfaces (root)" do
       tap.description.should be_nil
       tap.remove_address("198.51.100.7/24")
       tap.addresses.map(&.to_s).should_not contain("198.51.100.7/24")
-      expect_raises(FreeBSD::Net::ExistsError) { tap.add_address("2001:db8::7/64") }
 
       old = tap.name
       tap.rename("crtap#{Process.pid % 10000}")

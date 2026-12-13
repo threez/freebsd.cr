@@ -397,11 +397,9 @@ module FreeBSD::Net
     {% if flag?(:freebsd) %}
       LibNet.kldload("if_#{kind}") # fails harmlessly when loaded or built in
     {% end %}
-    payload = RT.link_header
+    # A vlan's parent goes in the header's ifi_index (if_vlan.c).
+    payload = RT.link_header(vlan ? vlan[1] : 0)
     FreeBSD::Netlink.attr_string(payload, RT::IFLA_IFNAME, kind)
-    if vlan
-      FreeBSD::Netlink.attr_u32(payload, RT::IFLA_LINK, vlan[1])
-    end
     FreeBSD::Netlink.nested(payload, RT::IFLA_LINKINFO) do |info|
       FreeBSD::Netlink.attr_string(info, RT::IFLA_INFO_KIND, kind)
       if vlan
