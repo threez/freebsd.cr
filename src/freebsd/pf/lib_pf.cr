@@ -263,6 +263,7 @@ module FreeBSD::PF
     PF_NORDR         =  9
     PF_SYNPROXY_DROP = 10
     PF_MATCH         = 12
+    PF_RT            = 14
 
     # rule sets
     PF_RULESET_SCRUB  = 0

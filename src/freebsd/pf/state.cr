@@ -149,7 +149,7 @@ module FreeBSD::PF
     end
     states = [] of State
     family_id = Netlink.family_id("pfctl")
-    Netlink.request(family_id, 1_u8, Netlink::NLM_F_DUMP, body.to_slice) do |attrs|
+    Netlink.request(family_id, Netlink::PFNL_CMD_GETSTATES, Netlink::NLM_F_DUMP, body.to_slice) do |attrs|
       states << State.from_attrs(attrs)
     end
     states

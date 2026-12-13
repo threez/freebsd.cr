@@ -24,6 +24,27 @@ module FreeBSD::PF
     HEADER             =     16
     GENL_HEADER        =      4
 
+    # pf's netlink family (netpfil/pf/pf_nl.h)
+    PFNL_CMD_GETSTATES =  1_u8
+    PFNL_CMD_GET_ADDRS = 21_u8
+    PFNL_CMD_GET_ADDR  = 22_u8
+    PF_AA_TICKET       =     2
+    PF_AA_NR           =     3
+    PF_AA_R_NUM        =     4
+    PF_AA_R_ACTION     =     5
+    PF_AA_AF           =     7
+    PF_AA_ANCHOR       =     8
+    PF_AA_ADDR         =     9
+    PF_AA_WHICH        =    10
+    PF_PA_ADDR         =     1
+    PF_PA_IFNAME       =     2
+    PF_AT_ADDR         =     1
+    PF_AT_MASK         =     2
+    PF_AT_IFNAME       =     3
+    PF_AT_TABLENAME    =     4
+    PF_AT_TYPE         =     5
+    PF_AT_IFLAGS       =     6
+
     # One attribute: its type and payload.
     record Attr, type : UInt16, data : Bytes do
       def u8 : UInt8
@@ -89,6 +110,12 @@ module FreeBSD::PF
 
     def self.attr_u8(io : IO, type : Int, value : UInt8) : Nil
       attr(io, type, Bytes[value])
+    end
+
+    def self.attr_u32(io : IO, type : Int, value : UInt32) : Nil
+      bytes = Bytes.new(4)
+      IO::ByteFormat::SystemEndian.encode(value, bytes)
+      attr(io, type, bytes)
     end
 
     def self.attr_u16(io : IO, type : Int, value : UInt16) : Nil

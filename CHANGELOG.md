@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.18] - 2026-12-13
+
+### Added
+
+- `FreeBSD::PF.rules` reads back the targets of `route-to`, `reply-to` and
+  `dup-to` rules (through pf's netlink family, which can select the route
+  pool; all pool addresses are now read that way). A routing rule without
+  an address family takes its target's, as pfctl does, and takes one
+  target (the ioctl interface cannot set route pool options).
+
 ## [15.1.17] - 2026-12-13
 
 ### Added

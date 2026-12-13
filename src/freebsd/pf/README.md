@@ -96,7 +96,8 @@ skipped, as pfctl skips them.
   - `label`, `tag`, `tagged` (`"!name"` negates), `prio`, `set_prio`
     (`3` or `{1, 6}`), `rtable`, `probability` (percent), `allow_opts`
   - `policy` (`:drop`, `:return`, `:return_rst`, `:return_icmp`), and
-    `route_to` / `reply_to` / `dup_to` (`"(em1 192.0.2.1)"`)
+    `route_to` / `reply_to` / `dup_to` (one `"(em1 192.0.2.1)"` target; a
+    rule without `family` takes the target's)
 - **Translation options:** `nat_to` / `rdr_to` / `binat_to` (one address or
   a list), `nat_port` / `rdr_port`, `static_port`, `pool`
   (`:round_robin`, `:random`, `:source_hash`, `:bitmask`), `sticky_address`,
@@ -138,9 +139,13 @@ timeouts (also the adaptive and src.track ones pfctl derives), which the
 kernel keeps but pfctl 15.1 does not print. Two rules are `==` when they would make the same
 kernel rule.
 
-Through the ioctl interface FreeBSD 15.1 reports only the redirection pool
-of a rule. So nat/rdr/binat targets are read back, but the targets of
-`route-to` / `reply-to` / `dup-to` rules are not.
+Pool addresses (nat/rdr/binat targets and `route-to` / `reply-to` /
+`dup-to` targets) are read through pf's netlink family, which can select
+the pool; the ioctls only report the redirection pool.
+
+A routing rule takes one target. The ioctl interface rules are loaded
+through cannot set the route pool's options, so a list of targets could
+not be spread round-robin the way pfctl does it.
 
 ## Tables
 
