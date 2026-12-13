@@ -60,6 +60,7 @@ module FreeBSD::Bhyve
       process = Process.new(BHYVE, spec.to_args, input: input, output: output, error: Process::Redirect::Pipe)
       guest = new(spec, process)
       guest.apply_limits
+      guest.apply_host_cpus
       guest.wait_until_started(timeout)
       guest
     end
@@ -106,6 +107,22 @@ module FreeBSD::Bhyve
     rescue ex
       destroy rescue nil
       raise ex
+    end
+
+    # Bounds the bhyve process to the spec's `host_cpus`; kills it if the
+    # kernel refuses.
+    protected def apply_host_cpus : Nil
+      return unless cpus = @spec.host_cpu_list
+      cpuset.pin(cpus)
+    rescue ex
+      destroy rescue nil
+      raise ex
+    end
+
+    # The bhyve process as a cpuset target: which host CPUs the guest runs
+    # on (`cpuset.cpus`, `cpuset.cpus = "2-3"`). See `FreeBSD::Cpuset`.
+    def cpuset : Cpuset::Target
+      Cpuset.process(pid)
     end
 
     # The bhyve process as an rctl subject: what the guest uses on the host

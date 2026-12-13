@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.28] - 2026-12-13
+
+### Added
+
+- `FreeBSD::Cpuset`: cpuset(2) CPU affinity and NUMA domain policy.
+  Targets (`Cpuset.process`, `.thread`, `.jail`, `.set`, `.irq`, `.domain`)
+  with `#cpus` / `#cpus=`, `#available`, `#cpuset_id`, `#assign`,
+  `#domains` / `#set_domains`; `Cpuset.cpus`, `.create`, `.domain_count`;
+  cpuset(1) CPU lists (`"0-3,6"`) via `Cpuset.list` / `.format`.
+- `FreeBSD::Jail`: `cpus "0-3", domains:, policy:` in jail specs (applied
+  right after creation, the jail removed if refused), `Handle#cpuset`.
+- `FreeBSD::Bhyve`: `pin vcpu, cpus` (`vcpu.N.cpuset`, bhyve `-p`) and
+  `host_cpus` in VM specs, `Guest#cpuset`.
+
 ## [15.1.27] - 2026-12-13
 
 ### Added
