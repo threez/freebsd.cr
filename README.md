@@ -25,6 +25,7 @@ require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
+require "freebsd/procstat"  # libprocstat — processes, open files, memory maps
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -119,6 +120,11 @@ Mix and match only what your application needs.
   processes, threads, jails, sets and IRQs; jail specs take `cpus`, bhyve
   specs pin vCPUs (`pin`) and the bhyve process (`host_cpus`).
 
+- **`freebsd/procstat`** — [libprocstat] process inspection like ps(1) and
+  procstat(1): processes and threads, open files with socket addresses and
+  Capsicum rights, memory maps, command lines, environments, resource limits
+  and usage; `Jail::Handle#processes` and rctl subjects per process.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -142,6 +148,7 @@ Mix and match only what your application needs.
 [nmount]: https://man.freebsd.org/cgi/man.cgi?query=nmount&sektion=2
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
+[libprocstat]: https://man.freebsd.org/cgi/man.cgi?query=libprocstat
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.

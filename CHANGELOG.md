@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Procstat` (`require "freebsd/procstat"`) over libprocstat(3)
+  and the `kern.proc` sysctls: `Procstat.processes(user:, jail:)`,
+  `process(pid)` / `process?`, `current`, `children`; `Process` snapshots
+  with ids, command, state, sizes, CPU time and percentage, start time,
+  tty and `rusage`; `threads`, `arguments`, `environment`, `executable`,
+  `files` (`OpenFile` with socket addresses, vnode details and Capsicum
+  rights), `cwd`, `memory_map`, `limits`, `limit_usage`, `umask`,
+  `osrel`, `all_groups`, and `rctl` (the process as an rctl subject).
+  `Jail::Handle#processes` lists the processes in a jail.
+- `Capsicum::Capability::Rights#to_a` lists the named rights in a set.
+
 ## [15.1.30] - 2026-12-13
 
 ### Added

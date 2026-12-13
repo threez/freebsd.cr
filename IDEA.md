@@ -41,8 +41,10 @@ event writer.
 9. **devd / devctl events** — a reader for `/var/run/devd.seqpacket.pipe`
    (device attach/detach, link state, ZFS events). It would also deliver
    rctl's `devctl` action, which can be configured today but not received.
-10. **libprocstat** — per-process open files, memory maps, threads and
-    resource usage (what procstat(1) shows); pairs with rctl usage.
+10. ~~**libprocstat**~~ — done: `FreeBSD::Procstat` (processes, threads,
+    open files with sockets and rights, memory maps, argv/env, limits),
+    `Jail::Handle#processes` and `Process#rctl`. Still open: kernel
+    stacks, advisory locks, kqueue contents.
 11. **Reading audit trails** — auditpipe(4) and BSM record parsing; only
     the writer exists today.
 12. **Generic sysctl** — typed read, write and tree walking, replacing the

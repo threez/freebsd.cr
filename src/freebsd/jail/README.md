@@ -94,7 +94,8 @@ are features of the jail(8) tool, not kernel parameters. The `mount`
 directives above cover `mount.*` and `vnet_interface` covers
 `vnet.interface`; `Handle#in_vnet { … }` configures a running vnet jail's
 network with `freebsd/net`. Start services with `Handle#run` or
-`Handle#spawn`.
+`Handle#spawn`; `Handle#processes` lists what runs in the jail
+([`freebsd/procstat`](../procstat/README.md)).
 
 The hash and named-argument forms take raw jail(8) names:
 `Jail.create({"name" => "web", "path" => "/jails/web"})` or

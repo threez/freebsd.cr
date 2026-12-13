@@ -113,8 +113,19 @@ module FreeBSD::Capsicum
         set(*rights)
       end
 
+      # :nodoc:
+      # Wraps a `cap_rights_t` read from the kernel (`Procstat::OpenFile#rights`).
+      def initialize(raw : LibCapsicum::CapRights)
+        @raw = raw
+      end
+
       def to_unsafe : LibCapsicum::CapRights*
         pointerof(@raw)
+      end
+
+      # The named rights in this set (`procstat -C`).
+      def to_a : Array(Right)
+        Right.values.select { |right| includes?(right) }
       end
 
       # Add rights. Each may be a `Right` or a `Symbol` naming one
