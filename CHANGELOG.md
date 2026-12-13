@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   initialized inside a FreeBSD-only branch), which broke `crystal docs` on
   the Linux runner since 15.1.16. CI now builds the docs on Linux for every
   pull request.
+- `FreeBSD::Capsicum` sandboxed SQLite: the VFS `unlink` override now
+  passes `AT_RESOLVE_BENEATH` like the other routed calls, so a symlinked
+  directory below a registered base cannot lead a delete outside it before
+  `cap_enter`.
 
 ## [15.1.22] - 2026-12-13
 

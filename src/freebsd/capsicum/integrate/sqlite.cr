@@ -256,7 +256,10 @@ require "../lib_sqlite3"
         rel = sqlite_resolve(path)
         if rel
           dir, relpath = rel
-          LibOpenat.unlinkat(dir.fd, relpath, 0)
+          # AT_RESOLVE_BENEATH like the other routed calls: before cap_enter
+          # the kernel would otherwise follow a symlinked directory out of
+          # the base.
+          LibOpenat.unlinkat(dir.fd, relpath, LibOpenat::AT_RESOLVE_BENEATH)
         elsif orig = sqlite_orig_unlink("unlink")
           orig.call(path)
         else
