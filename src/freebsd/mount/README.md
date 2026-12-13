@@ -63,7 +63,8 @@ end
 Kernel failures carry the kernel's own message (nmount(2) `errmsg`) and map
 to `PermissionError`, `NotFoundError` (mount point or source missing, or not
 mounted), `BusyError`, `InvalidError` (a bad option) and `UnknownTypeError`
-(no such filesystem and no module for it).
+(no such filesystem and no module for it), `NotSupportedError` (the
+filesystem cannot do that, e.g. remount a nullfs).
 
 `Mount.with(spec) { |mount_point| … }` mounts for the length of a block. It
 unmounts when the block ends, retrying for a moment if the filesystem is
@@ -76,7 +77,8 @@ still busy and then forcing it.
 `owner`, block and file counts, and `total_bytes` / `free_bytes` /
 `available_bytes`. `#unmount(force:)` unmounts it, and
 `#remount(read_only:)` switches it between read-only and read-write,
-keeping its other flags.
+keeping its other flags, on filesystems that support updates (ufs, tmpfs,
+zfs; nullfs raises `NotSupportedError`).
 
 ## Jails
 

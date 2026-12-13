@@ -16,13 +16,15 @@ module FreeBSD::Mount
       text = "#{op} #{subject}: #{errno.message}"
       text += " (#{kernel_message})" if kernel_message && !kernel_message.empty?
       case errno
-      when Errno::EPERM        then PermissionError.new(op, text, errno)
-      when Errno::ENOENT       then NotFoundError.new(op, text, errno)
-      when Errno::ENOTDIR      then NotFoundError.new(op, text, errno)
-      when Errno::EBUSY        then BusyError.new(op, text, errno)
-      when Errno::EINVAL       then InvalidError.new(op, text, errno)
+      when Errno::EPERM   then PermissionError.new(op, text, errno)
+      when Errno::ENOENT  then NotFoundError.new(op, text, errno)
+      when Errno::ENOTDIR then NotFoundError.new(op, text, errno)
+      when Errno::EBUSY   then BusyError.new(op, text, errno)
+      when Errno::EINVAL
+        # EINVAL "Invalid fstype": no filesystem or module of that name
+        kernel_message == "Invalid fstype" ? UnknownTypeError.new(op, text, errno) : InvalidError.new(op, text, errno)
       when Errno::ENODEV       then UnknownTypeError.new(op, text, errno)
-      when Errno::EOPNOTSUPP   then UnknownTypeError.new(op, text, errno)
+      when Errno::EOPNOTSUPP   then NotSupportedError.new(op, text, errno)
       when Errno::ENAMETOOLONG then InvalidError.new(op, text, errno)
       else                          SystemError.new(op, text, errno)
       end
@@ -43,8 +45,13 @@ module FreeBSD::Mount
   # The kernel rejected an option or value (EINVAL); the message says which.
   class InvalidError < Error; end
 
-  # No such filesystem type, and no kernel module for it (ENODEV).
+  # No such filesystem type, and no kernel module for it (EINVAL "Invalid
+  # fstype", ENODEV).
   class UnknownTypeError < Error; end
+
+  # The filesystem does not support the operation, e.g. remounting a nullfs
+  # (EOPNOTSUPP).
+  class NotSupportedError < Error; end
 
   # Any other errno.
   class SystemError < Error; end

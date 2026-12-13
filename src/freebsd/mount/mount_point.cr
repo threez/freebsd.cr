@@ -123,7 +123,9 @@ module FreeBSD::Mount
     end
 
     # Remounts it read-only or read-write (`mount -u -o ro|rw`), keeping its
-    # other flags, and returns the new state.
+    # other flags, and returns the new state. The filesystem must support
+    # updates (ufs, tmpfs, zfs do); nullfs raises `NotSupportedError`:
+    # unmount it and mount it again instead.
     def remount(*, read_only : Bool) : MountPoint
       flags = (@flags & Flags::UPDATABLE)
       flags |= Flags::ReadOnly if read_only

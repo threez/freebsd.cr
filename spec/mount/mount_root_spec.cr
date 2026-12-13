@@ -31,7 +31,7 @@ describe "FreeBSD::Mount (root)" do
     end
   end
 
-  it "mounts a read-only nullfs view and remounts it read-write" do
+  it "mounts a read-only nullfs view" do
     pending!("requires root") unless MOUNT_ROOT
     with_mount_dir("nullfs") do |dir|
       source = File.join(dir, "source")
@@ -48,12 +48,29 @@ describe "FreeBSD::Mount (root)" do
       File.read(File.join(target, "marker")).should eq("from source")
       expect_raises(File::Error) { File.write(File.join(target, "new"), "x") }
 
-      writable = view.remount(read_only: false)
-      writable.read_only?.should be_false
-      writable.flags.no_suid?.should be_true # kept
+      # nullfs cannot be updated: unmount and mount again
+      expect_raises(FreeBSD::Mount::NotSupportedError) { view.remount(read_only: false) }
+      view.unmount
+      FreeBSD::Mount.nullfs(source, target)
       File.write(File.join(target, "new"), "x")
       File.read(File.join(source, "new")).should eq("x")
-      writable.unmount
+    end
+  end
+
+  it "remounts a tmpfs read-only and back, keeping its flags" do
+    pending!("requires root") unless MOUNT_ROOT
+    with_mount_dir("remount") do |dir|
+      mount = FreeBSD::Mount.tmpfs(dir) { noexec }
+      File.write(File.join(dir, "x"), "1")
+      frozen = mount.remount(read_only: true)
+      frozen.read_only?.should be_true
+      frozen.flags.no_exec?.should be_true
+      expect_raises(File::Error) { File.write(File.join(dir, "y"), "2") }
+      thawed = frozen.remount(read_only: false)
+      thawed.read_only?.should be_false
+      thawed.flags.no_exec?.should be_true
+      File.write(File.join(dir, "y"), "2")
+      File.read(File.join(dir, "x")).should eq("1")
     end
   end
 
