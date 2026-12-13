@@ -73,9 +73,6 @@ jobs:
             # prepare set kern.racct.enable=1; without it the rctl specs would only be pending
             [ "$(sysctl -n kern.racct.enable)" = 1 ] || { echo "kern.racct.enable is not 1 after the reboot"; exit 1; }
             [ "$(sysctl -n net.fibs)" -ge 2 ] || { echo "net.fibs is below 2 after the reboot"; exit 1; }
-            # TEMP diagnostics for the MAC specs
-            ls -l /boot/kernel/mac_* || true; sysctl security.mac || true; sysctl kern.module_path || true
-            kldload -v mac_bsdextended || true; dmesg | tail -5 || true; kldstat | grep mac || true
             crystal tool format --check
             ./bin/ameba
             crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/mac spec/sandbox spec/spec_helper_spec.cr
