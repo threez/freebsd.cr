@@ -33,10 +33,7 @@ module FreeBSD::ZFS
     # libzfs_core terminates the process (errx) on its first ioctl when
     # vfs.zfs.version.ioctl is unreadable or unknown.
     private def self.ioctl_version_known? : Bool
-      version = 0
-      size = LibC::SizeT.new(sizeof(Int32))
-      return false unless LibZFS.sysctlbyname("vfs.zfs.version.ioctl", pointerof(version).as(Void*), pointerof(size), Pointer(Void).null, 0) == 0
-      version == LibZFS::ZFS_IOCVER_OZFS
+      (Sysctl.get_i64("vfs.zfs.version.ioctl") rescue nil) == LibZFS::ZFS_IOCVER_OZFS
     end
 
     # Property catalogue lookups (`zfs_name_to_prop`, …) need the static

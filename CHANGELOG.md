@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Sysctl` (sysctl(3), like sysctl(8)): `get` / `get?` decode by
+  the OID's kind (`Int64`, `UInt64`, integer arrays, strings, opaque
+  `Bytes`), typed `get_i64` / `get_u64` / `get_string` / `get_bytes`;
+  `set` checks kind, range, read-only and boot-time tunables before
+  writing (`true`/`false` as 1/0); `oid` metadata (kind, format, flags,
+  description, label, MIB) from the kernel's `{0,x}` nodes; `each` /
+  `list` / `children` walk subtrees with sysctl(8)'s `CTLFLAG_SKIP`
+  rules; `time` (struct timeval), `clockinfo`, `loadavg`.
+
+### Changed
+
+- `net` (`Net.fibs`), `cpuset` (`Cpuset.domain_count`), `rctl` (settings,
+  `kern.hz`), `bhyve` (`Bhyve.available?`) and `zfs` (ioctl version check)
+  use `FreeBSD::Sysctl` instead of their own `sysctlbyname` calls.
+
 ## [15.1.30] - 2026-12-13
 
 ### Added

@@ -40,6 +40,7 @@ module FreeBSD::ZFS
 end
 
 require "socket"
+require "./sysctl"
 require "./zfs/errors"
 require "./zfs/lib_zfs"
 require "./zfs/library"
