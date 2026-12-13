@@ -1,13 +1,29 @@
 require "../spec_helper"
 require "../../src/freebsd/bhyve"
 
-# Root (CI) runs load vmm.ko and start real guests (the CI VM exposes
-# nested AMD-V/VT-x); other runs check the DSL against bhyve(8)'s own
-# parser (`config.dump`, which works without root).
-BHYVE_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0
+# Root (CI) runs load vmm.ko and start real guests; other runs check the
+# DSL against bhyve(8)'s own parser (`config.dump`, which works without
+# root).
+BHYVE_AS_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0
 
-if BHYVE_ROOT
+# vmm.ko loads, and VMs run, only with hardware virtualization. Not every
+# GitHub runner exposes it to the CI VM (nested AMD-V/VT-x), so the guest
+# specs check that a VM can really be created and are pending otherwise.
+def bhyve_usable? : Bool
+  return false unless BHYVE_AS_ROOT
   Process.run("/sbin/kldload", ["-n", "vmm"])
+  return false unless FreeBSD::Bhyve.available?
+  FreeBSD::Bhyve::VM.create("crbhyve_probe_#{Process.pid}").destroy
+  true
+rescue FreeBSD::Bhyve::Error
+  false
+end
+
+BHYVE_ROOT = bhyve_usable?
+BHYVE_SKIP = BHYVE_AS_ROOT ? "no hardware virtualization here (vmm.ko cannot run VMs)" : "requires root"
+
+if BHYVE_AS_ROOT && !BHYVE_ROOT
+  STDERR.puts "WARNING: #{BHYVE_SKIP}; the bhyve guest specs are pending on this machine"
 end
 
 # A VM name unique to this run.

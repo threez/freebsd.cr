@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- CI: the bhyve guest specs are pending (with a warning) instead of failing
+  on runners that expose no hardware virtualization to the FreeBSD VM; the
+  CI log says which kind of runner it got.
+
 ## [15.1.23] - 2026-12-13
 
 ### Fixed
