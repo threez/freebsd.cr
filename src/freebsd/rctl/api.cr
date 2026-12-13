@@ -6,12 +6,12 @@ module FreeBSD::Rctl
   # boot-time tunable). Without it every rctl call raises `NotEnabledError`.
   def self.enabled? : Bool
     {% if flag?(:freebsd) %}
-      value = 0
-      size = LibC::SizeT.new(sizeof(Int32))
-      LibC.sysctlbyname("kern.racct.enable", pointerof(value).as(Void*), pointerof(size), nil, 0) == 0 && value != 0
+      sysctl_uint("kern.racct.enable") != 0
     {% else %}
       false
     {% end %}
+  rescue NotEnabledError
+    false
   end
 
   # The resources `subject` uses right now (`rctl -u`), in each resource's
@@ -118,7 +118,6 @@ module FreeBSD::Rctl
   end
 
   INITIAL_BUFFER = 4096
-  MAX_BUFFER     = 16 * 1024 * 1024
 
   # Sends `input` to one of the rctl(2) calls and returns its answer,
   # growing the output buffer while the kernel says ERANGE.
@@ -137,8 +136,8 @@ module FreeBSD::Rctl
                  end
         return String.new(buffer.to_unsafe) if result == 0
         errno = Errno.value
-        if errno.erange? && size > 0 && size < MAX_BUFFER
-          size *= 4
+        if errno.erange? && size > 0 && size < (max = sysctl_uint(SETTINGS[:maxbufsize]).to_i)
+          size = Math.min(size * 4, max)
           next
         end
         raise Error.from_errno("rctl_#{op}", input, errno)

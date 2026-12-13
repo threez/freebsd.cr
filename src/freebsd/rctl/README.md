@@ -110,12 +110,55 @@ end
 guest.rctl.usage[:memoryuse]
 ```
 
+## rctl.conf
+
+`Rctl.load_conf` does what `service rctl start` does with
+[rctl.conf(5)]: one rule per line in rctl(8) syntax (subject
+abbreviations, user names and units allowed), only the first word of a
+line counts, lines starting with `#` are comments. Loading is all or
+nothing, and a bad line raises `ParseError` naming the file and line.
+
+```crystal
+FreeBSD::Rctl.read_conf                     # parse /etc/rctl.conf, add nothing
+FreeBSD::Rctl.load_conf                     # add its rules
+FreeBSD::Rctl.load_conf(replace: true)      # exactly its rules (service rctl restart);
+                                            # the old ones come back if loading fails
+FreeBSD::Rctl.parse_conf(text)              # => Array(Rule)
+File.write(FreeBSD::Rctl::CONF_PATH, FreeBSD::Rctl.to_conf) # persist the current rules
+FreeBSD::Rctl.clear                         # remove every rule (service rctl stop)
+```
+
+`Rctl.add(String)` and `Rule.parse` take the same rctl(8) syntax.
+
+## Settings
+
+The `kern.racct.*` sysctls tune enforcement. Reading them needs no
+privilege; `configure` (root) changes them at runtime and sets them back
+when the kernel refuses one. `kern.racct.enable` itself is a boot tunable
+(`Rctl.enabled?`).
+
+```crystal
+s = FreeBSD::Rctl.settings
+s.throttle_pct       # penalty for a process's consumption, percent
+s.throttle_pct2      # penalty for its container's (user, jail, …), percent
+s.throttle_min_time  # shortest / longest throttling sleep, as Time::Span
+s.throttle_max_time  # (throttle_min / throttle_max are in ticks of s.hz)
+s.log_rate_limit     # log / devctl action messages per second
+s.devctl_rate_limit
+s.pcpu_threshold     # %CPU above which a process can be throttled
+s.maxbufsize         # largest rctl answer, bytes
+
+FreeBSD::Rctl.configure do
+  throttle_pct 50
+  throttle_max 500.milliseconds # or ticks: throttle_max 500
+  log_rate_limit 100
+end
+```
+
 ## Not covered
 
-- rctl.conf(5) loading (`service rctl`): rules are added one by one.
-- rctl(8)'s `-h` humanized output and its subject abbreviations in output.
-- Throttling tunables (`kern.racct.rctl.throttle_*`) and `kern.racct.pcpu`
-  details are sysctls, not rctl calls.
+- rctl(8)'s `-h` humanized output.
 
 [rctl(8)]: https://man.freebsd.org/rctl/8
 [rctl(2)]: https://man.freebsd.org/rctl_add_rule/2
+[rctl.conf(5)]: https://man.freebsd.org/rctl.conf/5

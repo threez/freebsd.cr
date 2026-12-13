@@ -6,6 +6,8 @@
 # - `Subject#limit { ... }` — the limit DSL (`Limits`), `#unlimit`
 # - `Subject#usage` / `Rctl.usage` — what a subject uses right now
 # - `Rctl.rules` / `.add` / `.remove` / `.limits` — the rule database
+# - `Rctl.load_conf` / `.parse_conf` / `.to_conf` — rctl.conf(5)
+# - `Rctl.settings` / `.configure` — the `kern.racct.*` sysctls
 #
 # The kernel must have accounting switched on (`kern.racct.enable=1` in
 # /boot/loader.conf, then reboot; check with `Rctl.enabled?`), and every
@@ -35,3 +37,5 @@ require "./rctl/resource"
 require "./rctl/subject"
 require "./rctl/rule"
 require "./rctl/api"
+require "./rctl/settings"
+require "./rctl/conf"
