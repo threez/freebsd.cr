@@ -7,9 +7,8 @@ module FreeBSD::ZFS
   # end
   # ```
   class Pool
-    getter name : String
-
     {% if flag?(:freebsd) %}
+      getter name : String
       @handle : LibZFS::ZpoolHandle
 
       # :nodoc:
@@ -27,6 +26,10 @@ module FreeBSD::ZFS
       def self.prop_id(name : String) : Int32?
         id = ZFS.with_catalogue { LibZFS.zpool_name_to_prop(name) }
         id < 0 ? nil : id
+      end
+    {% else %}
+      def name : String
+        raise UnsupportedPlatformError.new
       end
     {% end %}
 

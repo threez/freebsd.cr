@@ -108,7 +108,9 @@ describe FreeBSD::Privsep::Wire do
       before = (0..256).select { |fd| fd_open?(fd) }
       expect_raises(ProtocolError, /announces 0 fds, got 1/) { wb.receive }
       after = (0..256).select { |fd| fd_open?(fd) }
-      after.should eq(before)
+      # No received fd stays open. (Unrelated fds may close meanwhile, e.g.
+      # when the GC finalizes objects of earlier specs, so only new ones count.)
+      (after - before).should be_empty
     end
 
     it_on_capsicum "rejects more fds than max_fds (control truncated)" do

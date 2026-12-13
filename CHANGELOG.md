@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.23] - 2026-12-13
+
+### Fixed
+
+- `FreeBSD::Bhyve`: guests started without `input:` used to get `/dev/null`
+  as stdin, which bhyve's stdio console polls at full CPU (it is always
+  readable). The default is now a pipe kept open by the `Guest`
+  (`Guest#console_input`). This also made the UEFI guest specs flaky on
+  the CI runner.
+
+- API docs publishing (GitHub Pages): `FreeBSD::ZFS::Dataset` and `Pool`
+  did not type-check on non-FreeBSD platforms (their `name` ivar was only
+  initialized inside a FreeBSD-only branch), which broke `crystal docs` on
+  the Linux runner since 15.1.16. CI now builds the docs on Linux for every
+  pull request.
+- `FreeBSD::Capsicum` sandboxed SQLite: the VFS `unlink` override now
+  passes `AT_RESOLVE_BENEATH` like the other routed calls, so a symlinked
+  directory below a registered base cannot lead a delete outside it before
+  `cap_enter`.
+
 ## [15.1.22] - 2026-12-13
 
 ### Added

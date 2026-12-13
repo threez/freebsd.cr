@@ -7,6 +7,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  docs:
+    # The Pages workflow builds the API docs on Linux, where every
+    # `flag?(:freebsd)` branch is off; build them here too so a PR cannot
+    # break publishing.
+    runs-on: ubuntu-latest
+    name: API docs (Linux)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@v1
+      - name: Install shards
+        run: shards install
+      - name: Build docs
+        run: make docs
+
   spec:
     runs-on: ubuntu-latest
     name: FreeBSD 15.1 spec

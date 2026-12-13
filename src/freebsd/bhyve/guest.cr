@@ -44,10 +44,13 @@ module FreeBSD::Bhyve
     # Starts `spec`: runs bhyveload(8) first when the spec asks for it, then
     # bhyve(8), and returns once the VM exists. `input` / `output` are the
     # bhyve process's stdin and stdout (the serial ports with `console
-    # :stdio`). bhyve's error output is kept for `#error_output`, and for
+    # :stdio`). By default stdin is a pipe this process keeps open (write to
+    # it with `#console_input`). Do not give bhyve `/dev/null` (which
+    # `Process::Redirect::Close` means for stdin): it is always readable,
+    # and bhyve's stdio console then spins on it at full CPU. bhyve's error output is kept for `#error_output`, and for
     # the `GuestError` raised when the guest does not start within
     # `timeout`.
-    def self.start(spec : Spec, input : Process::Stdio = Process::Redirect::Close,
+    def self.start(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
                    output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds) : Guest
       {% unless flag?(:freebsd) %}
         raise UnsupportedPlatformError.new
@@ -159,6 +162,13 @@ module FreeBSD::Bhyve
       end
     end
 
+    # The write end of bhyve's stdin, when `start` made it a pipe (the
+    # default): what is written there reaches a `console :stdio` serial
+    # port.
+    def console_input : IO?
+      @process.input?
+    end
+
     # What bhyve wrote to its error output so far.
     def error_output : String
       @errors.to_s
@@ -211,7 +221,7 @@ module FreeBSD::Bhyve
 
   # Declares a VM with the DSL and starts it (see `Spec` and
   # `Guest.start`).
-  def self.create(name : String, input : Process::Stdio = Process::Redirect::Close,
+  def self.create(name : String, input : Process::Stdio = Process::Redirect::Pipe,
                   output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds, &) : Guest
     spec = Spec.new(name)
     with spec yield spec
@@ -219,14 +229,14 @@ module FreeBSD::Bhyve
   end
 
   # Starts a spec built earlier.
-  def self.start(spec : Spec, input : Process::Stdio = Process::Redirect::Close,
+  def self.start(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
                  output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds) : Guest
     Guest.start(spec, input: input, output: output, timeout: timeout)
   end
 
   # Starts `spec`, yields the guest, and always destroys the VM afterwards
   # (an ephemeral VM).
-  def self.with(spec : Spec, input : Process::Stdio = Process::Redirect::Close,
+  def self.with(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
                 output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds, & : Guest -> T) : T forall T
     guest = Guest.start(spec, input: input, output: output, timeout: timeout)
     begin
