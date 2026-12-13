@@ -59,7 +59,8 @@ describe "FreeBSD::Rctl (root)" do
   it "maps kernel errors" do
     pending!(RCTL_SKIP) unless RCTL_ROOT
     expect_raises(FreeBSD::Rctl::NotFoundError) { FreeBSD::Rctl.process(99_999_999).usage }
-    expect_raises(FreeBSD::Rctl::InvalidRuleError) { FreeBSD::Rctl.add("user:0:maxproc:deny") }
+    expect_raises(FreeBSD::Rctl::ParseError) { FreeBSD::Rctl.add("user:0:maxproc:deny") }  # checked before the kernel
+    expect_raises(FreeBSD::Rctl::InvalidRuleError) { FreeBSD::Rctl.remove("user:nobody") } # filters go as they are
     expect_raises(FreeBSD::Rctl::InvalidRuleError) { FreeBSD::Rctl.rules("bogus:x") }
   end
 
@@ -124,9 +125,13 @@ describe "FreeBSD::Jail with rctl limits (root)" do
       jail.rctl.rules.map(&.to_s).should eq(["jail:#{name}:nthr:deny=1000"])
       sleeper = jail.spawn("/bin/sleep", ["30"])
       begin
-        usage = jail.rctl.usage
-        usage[FreeBSD::Rctl::Resource::Maxproc].should eq(1)
-        usage[FreeBSD::Rctl::Resource::Memoryuse].should be > 0
+        jail.rctl.usage[FreeBSD::Rctl::Resource::Maxproc].should eq(1)
+        # racctd samples resident memory about once a second
+        deadline = Time.instant + 10.seconds
+        until jail.rctl.usage[FreeBSD::Rctl::Resource::Memoryuse] > 0 || Time.instant > deadline
+          sleep 250.milliseconds
+        end
+        jail.rctl.usage[FreeBSD::Rctl::Resource::Memoryuse].should be > 0
         FreeBSD::Rctl.limits(sleeper.pid).map(&.to_s).should contain("jail:#{name}:nthr:deny=1000")
       ensure
         sleeper.kill
