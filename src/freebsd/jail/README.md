@@ -73,6 +73,7 @@ of the surrounding code stay reachable inside the block.
 | `jid 42`, `osrelease "14.3-RELEASE"`, `osreldate 1403000` | the same names (create-only) |
 | `param "any.name", value` | anything else, checked against the kernel |
 | `limit :memoryuse, "512m"` / `limits { maxproc 50 }` | not a parameter: rctl(8) rules for the jail, see [`freebsd/rctl`](../rctl/README.md) |
+| `mount "/usr/src", read_only: true`, `mount "/data", at: "/var/db"`, `mount_tmpfs`, `mount_devfs`, `mount_procfs`, `mount_fdescfs`, `mount spec` | not a parameter: filesystems mounted below `path` before the jail is created, see [`freebsd/mount`](../mount/README.md) |
 
 ```crystal
 spec = FreeBSD::Jail.spec("db") do  # build without creating
@@ -86,8 +87,9 @@ FreeBSD::Jail.update("db") { securelevel 3 }
 ```
 
 jail(8)'s `exec.*`, `mount.*` and `interface` settings are features of the
-jail(8) tool, not kernel parameters. Mount and configure the network before
-creating the jail, and start services with `Handle#run` or `Handle#spawn`.
+jail(8) tool, not kernel parameters. The `mount` directives above cover
+`mount.*`; configure the network before creating the jail, and start
+services with `Handle#run` or `Handle#spawn`.
 
 The hash and named-argument forms take raw jail(8) names:
 `Jail.create({"name" => "web", "path" => "/jails/web"})` or

@@ -43,6 +43,9 @@ module FreeBSD::Jail
     getter name : String?
     # The rctl limits declared with `limit` / `limits`.
     getter limits = [] of Rctl::Limit
+    # The filesystems declared with `mount` and friends; their paths are
+    # inside the jail (relative to its `path`).
+    getter mounts = [] of Mount::Spec
 
     def initialize(@name : String? = nil)
       @params = [] of {String, String?}
@@ -69,9 +72,12 @@ module FreeBSD::Jail
     # Creates the jail (see `Jail.create`).
     def create(*, descriptor : Bool = false, owning : Bool = false) : Handle
       rules = add_limits
+      mounted = [] of Mount::Spec
       begin
+        mounted = mount_all
         Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
       rescue ex
+        mounted.reverse_each { |spec| Mount.unmount(spec.path, busy_timeout: 2.seconds) rescue nil }
         rules.each { |rule| Rctl.remove(rule) rescue nil }
         raise ex
       end
@@ -85,6 +91,7 @@ module FreeBSD::Jail
         yield handle
       ensure
         handle.close
+        unmount
         remove_limits
       end
     end
@@ -239,6 +246,81 @@ module FreeBSD::Jail
     # from inside the jail too (FreeBSD 15).
     def env(key : String, value : String?) : self
       set("env.#{key}", value)
+    end
+
+    # --- mounts --------------------------------------------------------------
+
+    # Mounts directory `from` of the host into the jail at `at` (default: the
+    # same path) with nullfs(5), before the jail is created:
+    # `mount "/usr/src", read_only: true`, `mount "/data/web", at: "/var/db"`.
+    def mount(from : String | Path, at : String | Path? = nil, *, read_only : Bool = false) : self
+      mount(Mount::Spec.nullfs(from, at || from, read_only: read_only))
+    end
+
+    # :ditto:
+    def mount(from : String | Path, at : String | Path? = nil, *, read_only : Bool = false, &) : self
+      spec = Mount::Spec.nullfs(from, at || from, read_only: read_only)
+      with spec yield spec
+      mount(spec)
+    end
+
+    # Mounts any `Mount::Spec`; its path is taken inside the jail.
+    def mount(spec : Mount::Spec) : self
+      @mounts << spec
+      self
+    end
+
+    # Mounts a tmpfs(5) inside the jail (see `Mount::Spec.tmpfs`).
+    def mount_tmpfs(at : String | Path = "/tmp", *, size : Int | String? = nil, mode : Int? = 0o1777,
+                    uid : Int? = nil, gid : Int? = nil, inodes : Int? = nil) : self
+      mount(Mount::Spec.tmpfs(at, size: size, mode: mode, uid: uid, gid: gid, inodes: inodes))
+    end
+
+    # Mounts devfs(5) inside the jail, filtered by devfs ruleset `ruleset`
+    # (default 4, `devfsrules_jail`, as jail(8)'s `mount.devfs`).
+    def mount_devfs(at : String | Path = "/dev", *, ruleset : Int? = 4) : self
+      mount(Mount::Spec.devfs(at, ruleset: ruleset))
+    end
+
+    # Mounts procfs(5) inside the jail.
+    def mount_procfs(at : String | Path = "/proc") : self
+      mount(Mount::Spec.procfs(at))
+    end
+
+    # Mounts fdescfs(5) inside the jail.
+    def mount_fdescfs(at : String | Path = "/dev/fd") : self
+      mount(Mount::Spec.fdescfs(at))
+    end
+
+    # The mounts with their paths on the host, below the jail's `path`.
+    def host_mounts : Array(Mount::Spec)
+      return [] of Mount::Spec if @mounts.empty?
+      root = self["path"] || raise ArgumentError.new("a jail with mounts needs a path")
+      @mounts.map { |spec| spec.relocate(Path[root].join(spec.path.lchop('/')).to_s) }
+    end
+
+    # Unmounts this spec's filesystems (innermost first), skipping those that
+    # are not mounted. `Jail.with` does this itself; call it after removing a
+    # persistent jail created from the spec.
+    def unmount : Nil
+      host_mounts.reverse_each do |spec|
+        next unless Mount.mounted?(spec.path)
+        Mount.unmount(spec.path, busy_timeout: 2.seconds)
+      end
+    end
+
+    # Mounts every filesystem in order; on failure unmounts the ones already
+    # mounted and raises.
+    private def mount_all : Array(Mount::Spec)
+      done = [] of Mount::Spec
+      host_mounts.each do |spec|
+        spec.mount
+        done << spec
+      end
+      done
+    rescue ex
+      done.try &.reverse_each { |spec| Mount.unmount(spec.path, busy_timeout: 2.seconds) rescue nil }
+      raise ex
     end
 
     # --- rctl resource limits ------------------------------------------------
