@@ -25,6 +25,7 @@ require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
+require "freebsd/mac"       # MAC policies — ugidfw rules, portacl, mac_do
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -119,6 +120,11 @@ Mix and match only what your application needs.
   processes, threads, jails, sets and IRQs; jail specs take `cpus`, bhyve
   specs pin vCPUs (`pin`) and the bhyve process (`host_cpus`).
 
+- **`freebsd/mac`** — [MAC] policies next to Capsicum and jails:
+  mac_bsdextended file system rules (ugidfw, via libugidfw, with a DSL),
+  mac_portacl low-port rules and mac_do credential rules for mdo(1);
+  loading the modules; jail specs take `mac_do` rules.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -142,6 +148,7 @@ Mix and match only what your application needs.
 [nmount]: https://man.freebsd.org/cgi/man.cgi?query=nmount&sektion=2
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
+[MAC]: https://man.freebsd.org/cgi/man.cgi?query=mac&sektion=4
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -188,6 +195,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/mount`](src/freebsd/mount/README.md)
 - [`freebsd/devfs`](src/freebsd/devfs/README.md)
 - [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
+- [`freebsd/mac`](src/freebsd/mac/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development
