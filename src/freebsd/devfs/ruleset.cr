@@ -50,19 +50,29 @@ module FreeBSD::Devfs
     end
 
     # Adds `rule` (number 0: after the last one, in steps of 100) and returns
-    # it with the number the kernel gave it.
+    # it with its number.
     def add(rule : Rule) : Rule
       {% if flag?(:freebsd) %}
+        # The kernel numbers a rule 0 itself but does not say which number it
+        # gave; number it here the same way (last rule + 100).
+        rule = rule.with_number(next_number) if rule.number.zero?
         lib_rule = rule.to_lib(@number)
         Devfs.with_mount(DEV) do |fd|
           if LibDevfs.ioctl(fd, LibDevfs::DEVFSIO_RADD, pointerof(lib_rule)) != 0
             raise Error.from_errno("DEVFSIO_RADD", "ruleset #{@number}: #{rule}")
           end
         end
-        rule.with_number(lib_rule.dr_id & 0xffff)
+        rule
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}
+    end
+
+    private def next_number : Int32
+      last = rules.max_of?(&.number) || 0_u16 # empty when the ruleset does not exist
+      number = last.to_i32 + 100
+      raise Error.new("DEVFSIO_RADD", "ruleset #{@number}: no rule number left after #{last}") if number > UInt16::MAX
+      number
     end
 
     # Adds the rules declared in the block (see `Rules`) and returns them
