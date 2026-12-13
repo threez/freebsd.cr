@@ -31,7 +31,11 @@ describe "FreeBSD::Net kernel interface layout" do
           S("Ifreq", ifreq); S("Ifdrv", ifdrv); S("Ifbreq", ifbreq); S("Ifbifconf", ifbifconf);
           O("Ifreq.data", ifreq, ifr_ifru); O("Ifdrv.data", ifdrv, ifd_data); O("Ifbreq.pvid", ifbreq, ifbr_pvid);
           O("Ifbifconf.buf", ifbifconf, ifbic_ifbicu);
-          I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC); I(SIOCGETVLAN); S("Vlanreq", vlanreq);
+          I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC); I(SIOCGETVLAN); S("Ifbropreq", ifbropreq); S("Ifbrparam", ifbrparam);
+          O("Ifbropreq.bridgeid", ifbropreq, ifbop_bridgeid); O("Ifbropreq.cost", ifbropreq, ifbop_root_path_cost);
+          I(BRDGGIFFLGS); I(BRDGSIFFLGS); I(BRDGSCACHE); I(BRDGGCACHE); I(BRDGSTO); I(BRDGGTO); I(BRDGSPRI);
+          I(BRDGSHT); I(BRDGSFD); I(BRDGSMA); I(BRDGSIFPRIO); I(BRDGSIFCOST); I(BRDGPARAM); I(BRDGSPROTO);
+          I(BRDGSTXHC); I(BRDGSIFAMAX); S("Vlanreq", vlanreq);
           I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
           return 0;
         }
@@ -58,6 +62,14 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
       lines["BRDGDEL"].should eq(FreeBSD::Net::IOC::BRDGDEL)
       lines["BRDGGIFS"].should eq(FreeBSD::Net::IOC::BRDGGIFS)
+      lines["Ifbropreq"].should eq(sizeof(LibNet::Ifbropreq))
+      lines["Ifbrparam"].should eq(sizeof(LibNet::Ifbrparam))
+      lines["Ifbropreq.bridgeid"].should eq(offsetof(LibNet::Ifbropreq, @bridgeid))
+      lines["Ifbropreq.cost"].should eq(offsetof(LibNet::Ifbropreq, @root_path_cost))
+      {% for name in %w[BRDGGIFFLGS BRDGSIFFLGS BRDGSCACHE BRDGGCACHE BRDGSTO BRDGGTO BRDGSPRI BRDGSHT BRDGSFD
+                       BRDGSMA BRDGSIFPRIO BRDGSIFCOST BRDGPARAM BRDGSPROTO BRDGSTXHC BRDGSIFAMAX] %}
+        {"{{ name.id }}", lines[{{ name }}]}.should eq({"{{ name.id }}", FreeBSD::Net::IOC::{{ name.id }}.to_u64})
+      {% end %}
     ensure
       FileUtils.rm_rf(dir) if dir
     end

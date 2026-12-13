@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Net` bridges: spanning tree and member settings.
+  `Interface#bridge_status` (protocol, priority, timers, bridge and root
+  ids, root port and cost, address cache), `#configure_bridge`,
+  `#bridge_members` / `#bridge_member` (flags, port, priority, path cost,
+  STP state and role, address limits) and `#configure_member`. The DSL
+  gains `member … stp:, edge:, priority:, …`, `configure_member`, `stp` and
+  `cache`. Values are checked against bridgestp(4)'s limits.
+
 ## [15.1.20] - 2026-12-13
 
 ### Fixed

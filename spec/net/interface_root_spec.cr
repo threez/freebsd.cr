@@ -138,3 +138,64 @@ describe "FreeBSD::Net interfaces (root)" do
     end
   end
 end
+
+describe "FreeBSD::Net bridge STP and member settings (root)" do
+  it "sets and reads spanning tree, cache and member settings" do
+    pending!("requires root") unless NET_ROOT
+    with_cleanup do |created|
+      tap1 = FreeBSD::Net.create(:tap) { up }
+      tap2 = FreeBSD::Net.create(:tap) { up }
+      created << tap1 << tap2
+      bridge = FreeBSD::Net.create(:bridge) do
+        member tap1, stp: true, edge: true, priority: 64, path_cost: 1000, max_addresses: 50
+        member tap2, learning: false, private_port: true
+        stp :stp, priority: 4096, hello_time: 1, forward_delay: 10, max_age: 15, hold_count: 3
+        cache size: 500, timeout: 600
+        up
+      end
+      created << bridge
+
+      status = bridge.bridge_status
+      status.protocol.should eq(FreeBSD::Net::StpProtocol::Stp)
+      status.priority.should eq(4096)
+      status.hello_time.should eq(1)
+      status.forward_delay.should eq(10)
+      status.max_age.should eq(15)
+      status.hold_count.should eq(3)
+      status.cache_size.should eq(500)
+      status.cache_timeout.should eq(600)
+
+      text = netcmd("ifconfig", bridge.name)
+      text.should contain("id #{status.id} priority 4096 hellotime 1 fwddelay 10")
+      text.should contain("maxage 15 holdcnt 3 proto stp maxaddr 500 timeout 600")
+      text.should contain("root id #{status.root_id} priority #{status.root_priority} ifcost #{status.root_cost} port #{status.root_port}")
+
+      first = bridge.bridge_member(tap1)
+      first.stp?.should be_true
+      first.flags.edge?.should be_true
+      first.priority.should eq(64)
+      first.path_cost.should eq(1000)
+      first.max_addresses.should eq(50)
+      member_line = text.lines.index(&.includes?("member: #{tap1.name} ")) || fail "no member line"
+      text.lines[member_line].should match(/flags=[0-9a-f]+<[^>]*STP[^>]*>/)
+      text.lines[member_line].should contain("EDGE")
+      text.lines[member_line + 1].should contain("ifmaxaddr 50 port #{first.port} priority 64 path cost 1000 proto stp")
+
+      second = bridge.bridge_member(tap2)
+      second.flags.learning?.should be_false
+      second.flags.private?.should be_true
+      second.flags.discover?.should be_true
+      text.should match(/member: #{tap2.name} flags=[0-9a-f]+<[^>]*PRIVATE/)
+
+      bridge.bridge_members.map(&.name).sort!.should eq([tap1.name, tap2.name].sort)
+      bridge.members.sort.should eq([tap1.name, tap2.name].sort)
+
+      bridge.configure_member(tap1, stp: false, path_cost: 0).stp?.should be_false
+      bridge.update { configure_member tap2, learning: true, private_port: false }
+      bridge.bridge_member(tap2).flags.learning?.should be_true
+      bridge.configure_bridge(protocol: :rstp).protocol.should eq(FreeBSD::Net::StpProtocol::Rstp)
+      netcmd("ifconfig", bridge.name).should contain("proto rstp")
+      expect_raises(FreeBSD::Net::NotFoundError) { bridge.bridge_member("lo0") }
+    end
+  end
+end

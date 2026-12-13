@@ -47,6 +47,25 @@ lib LibNet
     proto : UInt16
   end
 
+  struct Ifbrparam
+    value : UInt32 # union of uint32 / uint16 / uint8, all at offset 0
+  end
+
+  struct Ifbropreq
+    holdcount : UInt8
+    maxage : UInt8
+    hellotime : UInt8
+    fwddelay : UInt8
+    protocol : UInt8
+    priority : UInt16
+    root_port : UInt16
+    root_path_cost : UInt32
+    bridgeid : UInt64
+    designated_root : UInt64
+    designated_bridge : UInt64
+    last_tc_time : LibC::Timeval
+  end
+
   struct Ifbifconf
     len : UInt32
     buf : Void*
@@ -81,11 +100,25 @@ module FreeBSD::Net
     SIOCGDRVSPEC = iowr('i', 123, sizeof(LibNet::Ifdrv))
 
     # if_bridge(4) driver commands
-    BRDGADD     = 0
-    BRDGDEL     = 1
-    BRDGGIFFLGS = 2
-    BRDGSIFFLGS = 3
-    BRDGGIFS    = 6
+    BRDGADD     =  0
+    BRDGDEL     =  1
+    BRDGGIFFLGS =  2
+    BRDGSIFFLGS =  3
+    BRDGGIFS    =  6
+    BRDGSCACHE  =  4
+    BRDGGCACHE  =  5
+    BRDGSTO     =  9
+    BRDGGTO     = 10
+    BRDGSPRI    = 14
+    BRDGSHT     = 16
+    BRDGSFD     = 18
+    BRDGSMA     = 20
+    BRDGSIFPRIO = 21
+    BRDGSIFCOST = 22
+    BRDGPARAM   = 25
+    BRDGSPROTO  = 28
+    BRDGSTXHC   = 29
+    BRDGSIFAMAX = 30
   end
 
   # :nodoc:
