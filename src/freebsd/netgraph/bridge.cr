@@ -232,10 +232,55 @@ module FreeBSD::Netgraph
     name || ifname
   end
 
+  # Creates two eifaces whose `ether` hooks are connected to each other:
+  # netgraph's equivalent of an epair, a virtual cable between two
+  # interfaces (move one end into a vnet jail). Returns their names,
+  # renamed to `names` if given. Removing either end with
+  # `destroy_eiface` leaves the other one without a peer;
+  # `destroy_eiface_pair` removes both.
+  def self.eiface_pair(names : {String, String}? = nil) : {String, String}
+    first = create("eiface", "crtmp", "ether")
+    release("crtmp") # the first end lives on without hooks, its ether hook is free again
+    begin
+      second = first.mkpeer("eiface", "ether", "ether")
+      ends = {eiface_name(first), eiface_name(second)}
+      if names
+        FreeBSD::Net.interface(ends[0]).rename(names[0]) if names[0] != ends[0]
+        FreeBSD::Net.interface(ends[1]).rename(names[1]) if names[1] != ends[1]
+        ends = names
+      end
+      ends
+    rescue ex
+      first.peer("ether").shutdown rescue nil
+      first.shutdown rescue nil
+      raise ex
+    end
+  end
+
+  # The eiface at the other end of a pair (see `eiface_pair`), or nil.
+  def self.eiface_peer(name : String) : String?
+    node = eiface_node(name)
+    hook = node.hook?("ether")
+    return unless hook && hook.peer.type == "eiface"
+    eiface_name(Node.new(hook.peer))
+  end
+
+  # Removes both ends of an eiface pair.
+  def self.destroy_eiface_pair(name : String) : Nil
+    node = eiface_node(name)
+    if hook = node.hook?("ether")
+      Node.new(hook.peer).shutdown if hook.peer.type == "eiface"
+    end
+    node.shutdown
+  end
+
+  private def self.eiface_node(name : String) : Node
+    nodes.find { |candidate| candidate.type == "eiface" && eiface_name(candidate) == name } ||
+      raise NotFoundError.new("eiface", "no eiface #{name}")
+  end
+
   # Removes an eiface by interface name (`ngctl shutdown ngeth0:`).
   def self.destroy_eiface(name : String) : Nil
-    node = nodes.find { |candidate| candidate.type == "eiface" && eiface_name(candidate) == name } ||
-           raise NotFoundError.new("eiface", "no eiface #{name}")
-    node.shutdown
+    eiface_node(name).shutdown
   end
 end

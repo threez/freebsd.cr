@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ngctl's text form). `Netgraph::Bridge.create(name) { uplink …; eiface … }`
   builds a persistent ng_bridge with eifaces and NIC uplinks (ng_ether);
   `#add_eiface`, `#attach` / `#detach`, `#free_link`, `#stats`, `#destroy`.
+  `Netgraph.eiface_pair` connects two eifaces back to back (netgraph's
+  epair), with `eiface_peer` and `destroy_eiface_pair`.
 - `FreeBSD::Bhyve` specs: `network :netgraph, path:, peerhook:` (also
   `socket:` and `hook:`) attaches a guest NIC to a netgraph node.
 

@@ -69,6 +69,23 @@ FreeBSD::Net.interface("jail0").update { address "192.0.2.1/24"; up }
 `Netgraph.create_eiface(name = nil)` / `destroy_eiface(name)` handle
 standalone eifaces, without a bridge.
 
+## Eiface pairs: the netgraph epair
+
+Netgraph has no epair node. Its equivalent is two eifaces whose `ether`
+hooks are connected to each other, a virtual cable with no bridge in
+between:
+
+```crystal
+host, jail_side = FreeBSD::Netgraph.eiface_pair({"web0", "web1"})   # names optional
+FreeBSD::Netgraph.eiface_peer("web0")         # => "web1"
+FreeBSD::Net.interface("web1").move_to(jail)  # one end into a vnet jail
+FreeBSD::Netgraph.destroy_eiface_pair("web0") # both ends
+```
+
+An eiface is an ordinary Ethernet interface, so it can also be a member of
+a classic if_bridge (`FreeBSD::Net.create(:bridge) { member "web0" }`).
+That lets netgraph and if_bridge setups be mixed.
+
 ## Nodes, hooks and messages
 
 ```crystal
@@ -110,10 +127,14 @@ guest = FreeBSD::Bhyve.create "vm0" do
 end
 ```
 
-The specs cover all three. A host eiface pings an eiface in a vnet jail
-across an ng_bridge, then a pf anchor blocks the traffic on the host
-eiface. A UEFI guest's NIC also shows up on a bridge link as bhyve's
-socket node.
+The specs cover all three:
+
+- the host pings the jail end of an eiface pair, a pf anchor on the host
+  end blocks it, and flushing the anchor lets it through again;
+- the host pings an eiface in a vnet jail across an ng_bridge;
+- the host pings a jail whose eiface pair's host end is an if_bridge
+  member;
+- a UEFI guest's NIC shows up on a bridge link as bhyve's socket node.
 
 ## Errors
 

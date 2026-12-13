@@ -39,6 +39,29 @@ describe "FreeBSD::Netgraph (root)" do
     expect_raises(FreeBSD::Netgraph::Error) { FreeBSD::Netgraph.create("no_such_node_type") }
   end
 
+  it "connects two eifaces back to back (the netgraph epair)" do
+    pending!("requires root") unless NETGRAPH_ROOT
+    first, second = FreeBSD::Netgraph.eiface_pair
+    begin
+      FreeBSD::Net.exists?(first).should be_true
+      FreeBSD::Net.exists?(second).should be_true
+      FreeBSD::Netgraph.eiface_peer(first).should eq(second)
+      FreeBSD::Netgraph.eiface_peer(second).should eq(first)
+      node = FreeBSD::Netgraph.nodes.find { |candidate| candidate.type == "eiface" && FreeBSD::Netgraph.eiface_name(candidate) == first } || fail "no node for #{first}"
+      node.hooks.map { |hook| {hook.name, hook.peer.type, hook.peer_hook} }.should eq([{"ether", "eiface", "ether"}])
+      ngcmd("ngctl", "show", node.path).should match(/ether\s+\S+\s+eiface\s+\S+\s+ether/)
+      renamed = FreeBSD::Netgraph.eiface_pair({"crpa#{Process.pid % 10000}", "crpb#{Process.pid % 10000}"})
+      renamed.should eq({"crpa#{Process.pid % 10000}", "crpb#{Process.pid % 10000}"})
+      FreeBSD::Netgraph.destroy_eiface_pair(renamed[1])
+      FreeBSD::Net.exists?(renamed[0]).should be_false
+    ensure
+      FreeBSD::Netgraph.destroy_eiface_pair(first) rescue nil
+    end
+    FreeBSD::Net.exists?(first).should be_false
+    FreeBSD::Net.exists?(second).should be_false
+    expect_raises(FreeBSD::Netgraph::NotFoundError) { FreeBSD::Netgraph.destroy_eiface_pair(first) }
+  end
+
   it "builds a bridge with eifaces and an uplink" do
     pending!("requires root") unless NETGRAPH_ROOT
     host_side, _other = FreeBSD::Net.epair
