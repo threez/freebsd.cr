@@ -1,0 +1,125 @@
+require "./spec_helper"
+
+# Root-only (CI): real guests. The CI VM exposes nested virtualization and
+# installs the bhyve-firmware package; a guest without disks boots the
+# UEFI firmware into its shell, printing to the serial console.
+private def uefi_spec(name : String, &)
+  FreeBSD::Bhyve.spec(name) do |spec|
+    spec.cpus 2
+    spec.memory "256M"
+    spec.uefi
+    spec.console :stdio
+    spec.vmexit_on_hlt
+    yield spec
+  end
+end
+
+private def start_capturing(spec : FreeBSD::Bhyve::Spec) : {FreeBSD::Bhyve::Guest, IO::Memory}
+  reader, writer = IO.pipe
+  console = IO::Memory.new
+  spawn do
+    buffer = Bytes.new(4096)
+    while (count = reader.read(buffer)) > 0
+      console.write(buffer[0, count])
+    end
+  rescue IO::Error
+  end
+  guest = FreeBSD::Bhyve.start(spec, output: writer)
+  writer.close
+  {guest, console}
+end
+
+private def wait_for(console : IO::Memory, pattern : Regex, timeout : Time::Span = 90.seconds) : Bool
+  deadline = Time.utc + timeout
+  until console.to_s.matches?(pattern)
+    return false if Time.utc > deadline
+    sleep 200.milliseconds
+  end
+  true
+end
+
+private def firmware? : Bool
+  File.exists?(FreeBSD::Bhyve::UEFI_FIRMWARE)
+end
+
+describe "FreeBSD::Bhyve::Guest (root)" do
+  it "boots the UEFI firmware, shows its console, and powers off" do
+    pending!("requires root") unless BHYVE_ROOT
+    pending!("no UEFI firmware (pkg install bhyve-firmware)") unless firmware?
+    name = test_vm("uefi")
+    guest, console = start_capturing(uefi_spec(name) { })
+    begin
+      guest.running?.should be_true
+      guest.name.should eq(name)
+      FreeBSD::Bhyve.exists?(name).should be_true
+      vm = guest.vm
+      vm.active_cpus.should eq([0, 1])
+      vm.memory.should eq(256_u64 * 1024 * 1024)
+      vm.topology.cpus.should be >= 1
+
+      wait_for(console, /UEFI|Shell|BdsDxe/).should be_true
+      vm.stats(0).values.sum.should be > 0
+
+      guest.poweroff
+      finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
+      guest.running?.should be_false
+      FreeBSD::Bhyve.exists?(name).should be_true # the VM outlives bhyve
+      vm.close
+    ensure
+      guest.destroy
+    end
+    FreeBSD::Bhyve.exists?(name).should be_false
+  end
+
+  it "reports resets, kills and destroys on power-off" do
+    pending!("requires root") unless BHYVE_ROOT
+    pending!("no UEFI firmware") unless firmware?
+
+    name = test_vm("reset")
+    guest, _console = start_capturing(uefi_spec(name) { })
+    begin
+      guest.reset
+      finished(guest).should eq(FreeBSD::Bhyve::ExitReason::Rebooted)
+    ensure
+      guest.destroy
+    end
+
+    name = test_vm("kill")
+    guest, _console = start_capturing(uefi_spec(name) { })
+    guest.kill
+    finished(guest).should eq(FreeBSD::Bhyve::ExitReason::Killed)
+    FreeBSD::Bhyve.exists?(name).should be_true
+    guest.destroy
+    FreeBSD::Bhyve.exists?(name).should be_false
+
+    name = test_vm("dop")
+    guest, _console = start_capturing(uefi_spec(name, &.destroy_on_poweroff))
+    guest.poweroff
+    finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
+    FreeBSD::Bhyve.exists?(name).should be_false
+  end
+
+  it "runs ephemeral guests and refuses to start a VM twice" do
+    pending!("requires root") unless BHYVE_ROOT
+    pending!("no UEFI firmware") unless firmware?
+    name = test_vm("eph")
+    spec = uefi_spec(name) { }
+    FreeBSD::Bhyve.with(spec, output: Process::Redirect::Close) do |guest|
+      guest.running?.should be_true
+      expect_raises(FreeBSD::Bhyve::ExistsError) { FreeBSD::Bhyve.start(spec) }
+    end
+    FreeBSD::Bhyve.exists?(name).should be_false
+  end
+
+  it "raises GuestError with bhyve's message when the guest cannot start" do
+    pending!("requires root") unless BHYVE_ROOT
+    name = test_vm("bad")
+    spec = FreeBSD::Bhyve.spec(name) do
+      bootrom "/nonexistent/firmware.fd"
+      console :stdio
+    end
+    error = expect_raises(FreeBSD::Bhyve::GuestError) { FreeBSD::Bhyve.start(spec, output: Process::Redirect::Close) }
+    (error.message || "").should contain("bhyve #{name}")
+    FreeBSD::Bhyve.find(name).try(&.destroy)
+  end
+end

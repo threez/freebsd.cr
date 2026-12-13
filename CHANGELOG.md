@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.19] - 2026-12-13
+
+### Added
+
+- `FreeBSD::Bhyve` (`require "freebsd/bhyve"`): virtual machines. A DSL
+  (`Bhyve.create` / `.spec`) declares cpus, topology, memory, UEFI firmware
+  or bhyveload(8), disks (virtio-blk, nvme, ahci), CD-ROMs, networks (tap,
+  slirp with host forwards, e1000), serial consoles, a VNC framebuffer, 9p
+  shares and pass-through as bhyve_config(5) variables, and runs bhyve(8);
+  `Bhyve::Guest` waits with the exit reason, shuts down, powers off,
+  resets, kills and destroys; `Bhyve.with` runs ephemeral VMs.
+  `Bhyve::VM` (libvmmapi): list, create, destroy, topology, memory, active
+  vCPUs, statistics, the guest clock, reset and power off.
+
 ## [15.1.18] - 2026-12-13
 
 ### Added
