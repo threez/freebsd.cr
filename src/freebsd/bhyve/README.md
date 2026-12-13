@@ -100,6 +100,7 @@ guest.reset                   # hard reset
 guest.kill                    # SIGKILL bhyve; the VM stays
 guest.destroy                 # stop bhyve and destroy the VM
 guest.error_output            # what bhyve printed to stderr
+guest.console_input           # bhyve's stdin (a pipe by default): type into a console :stdio port
 
 FreeBSD::Bhyve.with(spec) do |guest|   # an ephemeral VM, always destroyed
   # …
