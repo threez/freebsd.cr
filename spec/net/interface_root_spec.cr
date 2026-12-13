@@ -179,7 +179,8 @@ describe "FreeBSD::Net bridge STP and member settings (root)" do
       member_line = text.lines.index(&.includes?("member: #{tap1.name} ")) || fail "no member line"
       text.lines[member_line].should match(/flags=[0-9a-f]+<[^>]*STP[^>]*>/)
       text.lines[member_line].should contain("EDGE")
-      text.lines[member_line + 1].should contain("ifmaxaddr 50 port #{first.port} priority 64 path cost 1000 proto stp")
+      # a member's proto is the port's operational version, which follows later
+      text.lines[member_line + 1].should contain("ifmaxaddr 50 port #{first.port} priority 64 path cost 1000 proto #{first.stp_protocol.to_s.downcase}")
 
       second = bridge.bridge_member(tap2)
       second.flags.learning?.should be_false
