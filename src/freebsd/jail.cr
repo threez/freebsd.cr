@@ -34,6 +34,7 @@ module FreeBSD::Jail
 end
 
 require "./rctl"
+require "./mount"
 require "./jail/errors"
 require "./jail/lib_jail"
 require "./jail/flags"

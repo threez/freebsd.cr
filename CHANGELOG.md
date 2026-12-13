@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Mount`: nmount(2) / unmount(2) / getfsstat(2). Constructors for
+  nullfs, tmpfs (size, mode, uid, gid, inodes), devfs (ruleset), procfs and
+  fdescfs, any other filesystem by name; block directives for the mount
+  flags, `nocover`, `emptydir` and filesystem options. Kernel error
+  messages (`errmsg`) in the exceptions. `Mount.all` / `.find` / `.of`
+  return `MountPoint`s with flags and usage; `#unmount(force:)`,
+  `#remount(read_only:)`; `Mount.with` for temporary mounts.
+- `FreeBSD::Jail`: `mount` (nullfs), `mount_tmpfs`, `mount_devfs`,
+  `mount_procfs`, `mount_fdescfs` and `mount spec` in jail specs: mounted
+  below the jail path before it is created, unmounted when creation fails
+  and by `Jail.with`; `Spec#unmount` for persistent jails.
+
 ## [15.1.25] - 2026-12-13
 
 ### Added
