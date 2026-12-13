@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Netgraph` (`require "freebsd/netgraph"`): netgraph(4) on
+  libnetgraph. `Netgraph.nodes` / `.node`, `Node#hooks`, `#mkpeer`,
+  `#connect`, `#rmhook`, `#name=`, `#shutdown` and `#msg` (node messages in
+  ngctl's text form). `Netgraph::Bridge.create(name) { uplink …; eiface … }`
+  builds a persistent ng_bridge with eifaces and NIC uplinks (ng_ether);
+  `#add_eiface`, `#attach` / `#detach`, `#free_link`, `#stats`, `#destroy`.
+- `FreeBSD::Bhyve` specs: `network :netgraph, path:, peerhook:` (also
+  `socket:` and `hook:`) attaches a guest NIC to a netgraph node.
+
 ## [15.1.21] - 2026-12-13
 
 ### Added
