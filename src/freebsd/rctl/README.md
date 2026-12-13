@@ -71,7 +71,9 @@ FreeBSD::Rctl.remove("user:1001")
   expand_number(3) suffix (`"512m"`, `"2g"`, powers of 1024) or a
   `Time::Span` for `cputime` / `wallclock`.
 - **Actions** are `:deny` (default), `:log`, `:devctl`, `:throttle` (rate
-  resources only) or a signal (`:sigterm`, `Signal::XCPU`).
+  resources only) or a signal (`:sigterm`, `Signal::XCPU`). `:devctl`
+  reports matches to devd(8); receive them with
+  [`FreeBSD::Devd::Connection#each_rctl`](../devd/README.md#rctls-devctl-action).
 - Adding several rules (`limit do … end`, `Rctl.add(rules)`) is all or
   nothing: when the kernel refuses one, the ones already added are removed.
 
