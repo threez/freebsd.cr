@@ -46,8 +46,9 @@ module FreeBSD::Rctl
       Limit.new(@resource, @amount, @action, @per)
     end
 
-    # Parses a rule in the kernel's syntax (and rctl(8)'s, without units on
-    # the amount).
+    # Parses a rule in the kernel's syntax or rctl(8)'s: subject abbreviations
+    # (`u:`, `j:`, …), user names (`user:www`, resolved to the uid) and
+    # amounts with units (`512m`) are accepted too.
     def self.parse(text : String) : Rule
       parts = text.strip.split(':')
       raise ParseError.new("not an rctl rule: #{text.inspect}") if parts.size < 4
@@ -58,7 +59,8 @@ module FreeBSD::Rctl
       raise ParseError.new("rctl rule without amount: #{text.inspect}") if eq.empty?
       amount_text, slash, per_text = amount_part.partition('/')
       per = slash.empty? ? nil : Subject.parse_kind(per_text)
-      new(Subject.new(kind, id), resource, Rctl.amount(amount_text), Action.new(action_part), per)
+      subject = kind.user? && !id.matches?(/\A\d+\z/) ? Rctl.user(id) : Subject.new(kind, id)
+      new(subject, resource, Rctl.amount(amount_text), Action.new(action_part), per)
     rescue ex : ArgumentError
       raise ParseError.new("not an rctl rule: #{text.inspect} (#{ex.message})")
     end

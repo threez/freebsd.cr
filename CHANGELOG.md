@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.25] - 2026-12-13
+
+### Added
+
+- `FreeBSD::Rctl`: rctl.conf(5) like rc.d/rctl: `Rctl.parse_conf`,
+  `.read_conf`, `.load_conf` (all or nothing; `replace: true` for exactly
+  the file's rules, restoring the old ones on failure), `.to_conf` and
+  `.clear`. `Rule.parse` and `Rctl.add(String)` take rctl(8) syntax with
+  user names.
+- `FreeBSD::Rctl`: the `kern.racct.*` sysctls as `Rctl.settings` (throttle
+  durations also as `Time::Span`) and `Rctl.configure { … }` to change them,
+  set back when one is refused. Large rule lists grow the buffer up to
+  `kern.racct.rctl.maxbufsize` instead of a fixed 16 MiB.
+
 ## [15.1.24] - 2026-12-13
 
 ### Added
