@@ -197,9 +197,12 @@ module FreeBSD::Bhyve
     def memory : UInt64
       {% if flag?(:freebsd) %}
         total = 0_u64
+        # vm_get_memseg strlcpy()s the segment name and fails unless it fits,
+        # so it needs a real buffer even when the name is not wanted.
+        name = Bytes.new(256)
         8.times do |segment| # VM_SYSMEM .. VM_MAXSYSMEM (one per NUMA domain)
           length = LibC::SizeT.new(0)
-          next if LibVmmapi.vm_get_memseg(ctx, segment, pointerof(length), Pointer(LibC::Char).null, 0) != 0
+          next if LibVmmapi.vm_get_memseg(ctx, segment, pointerof(length), name.to_unsafe.as(LibC::Char*), name.size) != 0
           total += length
         end
         total
