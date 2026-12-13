@@ -26,6 +26,17 @@ if BHYVE_AS_ROOT && !BHYVE_ROOT
   STDERR.puts "WARNING: #{BHYVE_SKIP}; the bhyve guest specs are pending on this machine"
 end
 
+# Specs that run guest code can be switched off where VMs can be created
+# but guests are not reliable, e.g. CI on hosts whose nested VT-x freezes
+# the CI VM (`BHYVE_SPEC_GUESTS=skip`, with the reason in
+# `BHYVE_SPEC_GUESTS_REASON`).
+BHYVE_GUESTS      = BHYVE_ROOT && ENV["BHYVE_SPEC_GUESTS"]? != "skip"
+BHYVE_GUESTS_SKIP = BHYVE_ROOT ? (ENV["BHYVE_SPEC_GUESTS_REASON"]? || "guest specs switched off") : BHYVE_SKIP
+
+if BHYVE_ROOT && !BHYVE_GUESTS
+  STDERR.puts "WARNING: #{BHYVE_GUESTS_SKIP}; the bhyve guest specs are pending"
+end
+
 # A VM name unique to this run.
 def test_vm(tag : String) : String
   "crbhyve_#{Process.pid}_#{tag}"

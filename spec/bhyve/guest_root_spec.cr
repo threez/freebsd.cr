@@ -53,7 +53,7 @@ end
 
 describe "FreeBSD::Bhyve::Guest (root)" do
   it "boots the UEFI firmware, shows its console, and powers off" do
-    pending!(BHYVE_SKIP) unless BHYVE_ROOT
+    pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     pending!("no UEFI firmware (pkg install bhyve-firmware)") unless firmware?
     name = test_vm("uefi")
     guest, console = start_capturing(uefi_spec(name) { })
@@ -83,7 +83,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
   end
 
   it "reports resets, kills and destroys on power-off" do
-    pending!(BHYVE_SKIP) unless BHYVE_ROOT
+    pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     pending!("no UEFI firmware") unless firmware?
 
     name = test_vm("reset")
@@ -112,7 +112,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
   end
 
   it "runs ephemeral guests and refuses to start a VM twice" do
-    pending!(BHYVE_SKIP) unless BHYVE_ROOT
+    pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     pending!("no UEFI firmware") unless firmware?
     name = test_vm("eph")
     spec = uefi_spec(name) { }
@@ -124,7 +124,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
   end
 
   it "raises GuestError with bhyve's message when the guest cannot start" do
-    pending!(BHYVE_SKIP) unless BHYVE_ROOT
+    pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     name = test_vm("bad")
     spec = FreeBSD::Bhyve.spec(name) do
       bootrom "/nonexistent/firmware.fd"

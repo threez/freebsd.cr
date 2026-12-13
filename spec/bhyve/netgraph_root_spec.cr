@@ -5,7 +5,7 @@ require "../../src/freebsd/netgraph"
 # netgraph bridge hook (`network :netgraph, path:, peerhook:`).
 describe "FreeBSD::Bhyve with netgraph (root)" do
   it "attaches a guest NIC to a netgraph bridge" do
-    pending!(BHYVE_SKIP) unless BHYVE_ROOT
+    pending!(BHYVE_GUESTS_SKIP) unless BHYVE_GUESTS
     pending!("no UEFI firmware") unless File.exists?(FreeBSD::Bhyve::UEFI_FIRMWARE)
     bridge = FreeBSD::Netgraph::Bridge.create("crbv#{Process.pid % 100000}") { eiface }
     begin

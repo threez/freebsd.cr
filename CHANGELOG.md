@@ -10,7 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - CI: the bhyve guest specs are pending (with a warning) instead of failing
   on runners that expose no hardware virtualization to the FreeBSD VM; the
-  CI log says which kind of runner it got.
+  CI log says which kind of runner it got. On Intel runners (nested
+  VT-x), where bhyve guests froze the whole CI VM, only the specs that run
+  guest code are pending; the VM object specs still run.
 
 ## [15.1.23] - 2026-12-13
 

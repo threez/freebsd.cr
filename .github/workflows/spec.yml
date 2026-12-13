@@ -70,4 +70,13 @@ jobs:
             # which kind this is (the guest specs are pending without it).
             kldload -n vmm || echo "vmm.ko did not load: no hardware virtualization"
             sysctl -n hw.model; sysctl hw.vmm.vmx.initialized hw.vmm.svm.features 2>/dev/null || true
+            # On GitHub's Intel hosts nested VT-x is unreliable for bhyve
+            # guests: runs ranged from vmm not working to the whole CI VM
+            # freezing. Guests run on AMD (nested AMD-V) runners only; the
+            # VM object specs (no guest code) run on both.
+            if [ "$(sysctl -n hw.vmm.vmx.initialized 2>/dev/null)" = "1" ]; then
+              export BHYVE_SPEC_GUESTS=skip
+              export BHYVE_SPEC_GUESTS_REASON="nested VT-x on this Intel runner (guests freeze the CI VM)"
+              echo "Intel runner: bhyve guest specs are pending"
+            fi
             timeout 900 crystal spec -D without_mt --verbose spec/bhyve
