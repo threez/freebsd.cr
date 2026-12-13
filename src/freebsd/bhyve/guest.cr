@@ -95,13 +95,13 @@ module FreeBSD::Bhyve
     end
 
     protected def wait_until_started(timeout : Time::Span) : Nil
-      deadline = Time.monotonic + timeout
+      deadline = Time.utc + timeout
       until VM.exists?(name) && !vm_has_no_cpus?
         if @process.terminated?
           status = wait_status
           raise GuestError.new("bhyve", "bhyve #{name} exited at start (status #{status.exit_code? || status}): #{error_output.strip}", status)
         end
-        if Time.monotonic > deadline
+        if Time.utc > deadline
           kill rescue nil
           raise GuestError.new("bhyve", "bhyve #{name} did not start within #{timeout}: #{error_output.strip}")
         end
@@ -143,9 +143,9 @@ module FreeBSD::Bhyve
 
     # Waits at most `timeout`; nil while still running.
     def wait(timeout : Time::Span) : ExitReason?
-      deadline = Time.monotonic + timeout
+      deadline = Time.utc + timeout
       while running?
-        return if Time.monotonic > deadline
+        return if Time.utc > deadline
         sleep 20.milliseconds
       end
       wait

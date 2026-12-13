@@ -30,9 +30,9 @@ private def start_capturing(spec : FreeBSD::Bhyve::Spec) : {FreeBSD::Bhyve::Gues
 end
 
 private def wait_for(console : IO::Memory, pattern : Regex, timeout : Time::Span = 90.seconds) : Bool
-  deadline = Time.monotonic + timeout
+  deadline = Time.utc + timeout
   until console.to_s.matches?(pattern)
-    return false if Time.monotonic > deadline
+    return false if Time.utc > deadline
     sleep 200.milliseconds
   end
   true

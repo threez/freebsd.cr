@@ -17,6 +17,7 @@ require "freebsd/privdrop"  # setuid/setgid/chroot helpers
 require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/pf"        # pf — firewall rules, tables and states
+require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -73,6 +74,11 @@ Mix and match only what your application needs.
   `pfctl -sr`, tables, the state table (list and kill), status, timeouts,
   limits and interfaces.
 
+- **`freebsd/bhyve`** — [bhyve] virtual machines: declare a VM with a DSL
+  (cpus, memory, UEFI or bhyveload, disks, network, consoles, framebuffer,
+  9p shares, pass-through) and run it with bhyve(8); inspect, power off,
+  reset and destroy the kernel's VMs through libvmmapi.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -90,6 +96,7 @@ Mix and match only what your application needs.
 [libjail]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
 [libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
 [pf]: https://man.freebsd.org/cgi/man.cgi?query=pf&sektion=4
+[bhyve]: https://man.freebsd.org/cgi/man.cgi?query=bhyve&sektion=8
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -129,6 +136,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/jail`](src/freebsd/jail/README.md)
 - [`freebsd/zfs`](src/freebsd/zfs/README.md)
 - [`freebsd/pf`](src/freebsd/pf/README.md)
+- [`freebsd/bhyve`](src/freebsd/bhyve/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development
