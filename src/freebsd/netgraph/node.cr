@@ -49,7 +49,9 @@ module FreeBSD::Netgraph
           end
           return nil unless reply
           response = Pointer(Void).null
-          length = LibNetgraph.NgAllocRecvMsg(@control, pointerof(response), Pointer(LibC::Char).null)
+          # libnetgraph writes the sender path here (NG_PATHSIZ bytes).
+          from = Bytes.new(LibNetgraph::NG_PATHSIZ)
+          length = LibNetgraph.NgAllocRecvMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
           raise Error.from_errno(op, Errno.value, path) if length < 0
           begin
             header = response.as(LibNetgraph::NgMsghdr*).value
@@ -90,7 +92,10 @@ module FreeBSD::Netgraph
           end
           return nil unless reply
           response = Pointer(Void).null
-          length = LibNetgraph.NgAllocRecvAsciiMsg(@control, pointerof(response), Pointer(LibC::Char).null)
+          # NgRecvAsciiMsg reuses the sender path to ask for the text form,
+          # so it needs a real NG_PATHSIZ buffer.
+          from = Bytes.new(LibNetgraph::NG_PATHSIZ)
+          length = LibNetgraph.NgAllocRecvAsciiMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
           raise Error.from_errno(op, Errno.value) if length < 0
           begin
             header = response.as(LibNetgraph::NgMsghdr*).value
