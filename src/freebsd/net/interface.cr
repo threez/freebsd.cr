@@ -95,13 +95,14 @@ module FreeBSD::Net
     getter type : UInt16
     # The name the interface was created with (before renames).
     getter original_name : String
-    # VLAN interfaces: the tag and the parent's index.
-    getter vlan_id : UInt16?
-    getter parent_index : UInt32?
+    @vlan_id : UInt16?
+    @parent_index : UInt32?
+    # The cloner that made the interface (`IFLA_INFO_KIND`), if any.
+    @cloner : String?
     getter? carrier : Bool
 
     def initialize(@index, @name, @flags, @mtu, @mac, @description, @type, @original_name, @vlan_id,
-                   @parent_index, @carrier)
+                   @parent_index, @carrier, @cloner = nil)
     end
 
     # :nodoc:
@@ -121,14 +122,41 @@ module FreeBSD::Net
       parent = find.call(RT::IFLA_LINK).try(&.u32)
       parent = nil if parent == index || parent == 0
       carrier = find.call(RT::IFLA_CARRIER).try(&.u8) == 1
+      cloner = find.call(RT::IFLA_LINKINFO).try { |attr| FreeBSD::Netlink.find(attr.nested, RT::IFLA_INFO_KIND).try(&.string) }
       new(index, name, Flags.new(flags), find.call(RT::IFLA_MTU).try(&.u32) || 0_u32, mac,
-        description.try { |text| text.empty? ? nil : text }, type, original, vlan, parent, carrier)
+        description.try { |text| text.empty? ? nil : text }, type, original, vlan, parent, carrier, cloner)
     end
 
     # The kind of interface, from the name it was created with (`"bridge"`,
     # `"epair"`, `"tap"`, `"vlan"`, `"em"`, …).
     def kind : String
-      @original_name.sub(/\d+[ab]?\z/, "")
+      @cloner || @original_name.sub(/\d+[ab]?\z/, "")
+    end
+
+    # A vlan's tag (nil for other interfaces).
+    def vlan_id : UInt16?
+      @vlan_id || vlan_config.try { |config| config[0] }
+    end
+
+    # The name of a vlan's parent interface.
+    def parent : String?
+      @parent_index.try { |index| Net.interfaces.find { |iface| iface.index == index }.try(&.name) } ||
+        vlan_config.try { |config| config[1] }
+    end
+
+    # FreeBSD 15.1's netlink dump drops the vlan's own attributes (the
+    # cloner's dump handler is overwritten in ifc_attach_cloner()), so the
+    # tag and parent are asked for the way ifconfig(8) does: SIOCGETVLAN.
+    private def vlan_config : {UInt16, String}?
+      return unless kind == "vlan"
+      config = LibNet::Vlanreq.new
+      request = LibNet::Ifreq.new
+      Net.copy_name(request.name.to_unsafe, @name)
+      request.data = pointerof(config).as(Void*)
+      Net.ioctl("SIOCGETVLAN", IOC::SIOCGETVLAN, pointerof(request), @name)
+      {config.tag & 0x0fff, Net.read_name(config.parent.to_unsafe)}
+    rescue Error
+      nil
     end
 
     def up? : Bool
@@ -153,7 +181,7 @@ module FreeBSD::Net
       fresh = Net.interfaces.find { |iface| iface.index == @index } ||
               raise NotFoundError.new("RTM_GETLINK", "interface #{@name} (index #{@index}) is gone")
       @name, @flags, @mtu, @mac, @description = fresh.name, fresh.flags, fresh.mtu, fresh.mac, fresh.description
-      @carrier, @vlan_id, @parent_index = fresh.carrier?, fresh.vlan_id, fresh.parent_index
+      @carrier = fresh.carrier?
       self
     end
 

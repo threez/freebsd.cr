@@ -21,6 +21,7 @@ describe "FreeBSD::Net kernel interface layout" do
         #include <net/if.h>
         #include <net/ethernet.h>
         #include <net/if_bridgevar.h>
+        #include <net/if_vlan_var.h>
         #include <stdio.h>
         #include <stddef.h>
         #define S(n, t) printf("%s %zu\n", n, sizeof(struct t))
@@ -30,7 +31,7 @@ describe "FreeBSD::Net kernel interface layout" do
           S("Ifreq", ifreq); S("Ifdrv", ifdrv); S("Ifbreq", ifbreq); S("Ifbifconf", ifbifconf);
           O("Ifreq.data", ifreq, ifr_ifru); O("Ifdrv.data", ifdrv, ifd_data); O("Ifbreq.pvid", ifbreq, ifbr_pvid);
           O("Ifbifconf.buf", ifbifconf, ifbic_ifbicu);
-          I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC);
+          I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC); I(SIOCGETVLAN); S("Vlanreq", vlanreq);
           I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
           return 0;
         }
@@ -52,6 +53,8 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["SIOCSIFRVNET"].should eq(FreeBSD::Net::IOC::SIOCSIFRVNET)
       lines["SIOCSDRVSPEC"].should eq(FreeBSD::Net::IOC::SIOCSDRVSPEC)
       lines["SIOCGDRVSPEC"].should eq(FreeBSD::Net::IOC::SIOCGDRVSPEC)
+      lines["SIOCGETVLAN"].should eq(FreeBSD::Net::IOC::SIOCGETVLAN)
+      lines["Vlanreq"].should eq(sizeof(LibNet::Vlanreq))
       lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
       lines["BRDGDEL"].should eq(FreeBSD::Net::IOC::BRDGDEL)
       lines["BRDGGIFS"].should eq(FreeBSD::Net::IOC::BRDGGIFS)

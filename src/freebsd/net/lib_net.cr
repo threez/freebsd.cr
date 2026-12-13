@@ -41,6 +41,12 @@ lib LibNet
     pad : UInt8[28]
   end
 
+  struct Vlanreq
+    parent : UInt8[16]
+    tag : UInt16
+    proto : UInt16
+  end
+
   struct Ifbifconf
     len : UInt32
     buf : Void*
@@ -71,6 +77,7 @@ module FreeBSD::Net
     SIOCSIFVNET  = iowr('i', 90, sizeof(LibNet::Ifreq))
     SIOCSIFRVNET = iowr('i', 91, sizeof(LibNet::Ifreq))
     SIOCSDRVSPEC = iow('i', 123, sizeof(LibNet::Ifdrv))
+    SIOCGETVLAN  = iowr('i', 58, sizeof(LibNet::Ifreq)) # SIOCGIFGENERIC
     SIOCGDRVSPEC = iowr('i', 123, sizeof(LibNet::Ifdrv))
 
     # if_bridge(4) driver commands

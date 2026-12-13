@@ -99,7 +99,8 @@ describe "FreeBSD::Net interfaces (root)" do
       vlan = FreeBSD::Net.create(:vlan, vlan: 42, parent: a) { up }
       created << vlan
       vlan.vlan_id.should eq(42)
-      vlan.parent_index.should eq(a.index)
+      vlan.parent.should eq(a.name)
+      vlan.kind.should eq("vlan")
       netcmd("ifconfig", vlan.name).should match(/vlan: 42 .*parent interface: #{a.name}/m)
       vlan.destroy
       FreeBSD::Net.exists?(vlan.name).should be_false

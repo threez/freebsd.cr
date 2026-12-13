@@ -87,7 +87,7 @@ iface.index; iface.flags; iface.up?; iface.running?; iface.carrier?
 iface.mtu; iface.mac; iface.description
 iface.kind                                # "em", "bridge", "epair", "tap", …
 iface.addresses                           # IPv4 and IPv6, with prefixes
-iface.vlan_id; iface.parent_index         # vlans
+iface.vlan_id; iface.parent               # vlans (tag, parent name)
 
 iface.up; iface.down
 iface.mtu = 1500; iface.mac = "02:00:00:00:00:02"; iface.description = "uplink"
