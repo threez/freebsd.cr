@@ -1,0 +1,226 @@
+require "./spec_helper"
+
+# Root-only (CI). The oracle: every case is loaded twice, once as pf.conf
+# text through pfctl(8) and once through the DSL, each into its own anchor.
+# Both must give the same kernel rules, and `Rule#to_s` must print what
+# `pfctl -sr` / `-sn` prints for them.
+private record OracleCase, conf : String, build : Proc(FreeBSD::PF::Definition, Nil)
+
+private def oracle(conf : String, &block : FreeBSD::PF::Definition -> _) : OracleCase
+  OracleCase.new(conf, ->(d : FreeBSD::PF::Definition) { block.call(d); nil })
+end
+
+private ORACLE_CASES = [
+  oracle("pass all", &.pass),
+  oracle("block all", &.block),
+  oracle("match in all", &.match(:in)),
+  oracle("pass in quick on lo0 inet proto tcp from 10.0.0.0/8 to 192.0.2.10 port 22 label \"ssh\"") do |d|
+    d.pass :in, quick: true, on: "lo0", family: :inet, proto: :tcp, from: "10.0.0.0/8", to: "192.0.2.10", port: 22, label: "ssh"
+  end,
+  oracle("block return in log quick on ! lo0 proto tcp from any port > 1023 to <abusers> port 6000:6010") do |d|
+    d.block :in, policy: :return, log: true, quick: true, on: "!lo0", proto: :tcp, from_port: "> 1023", to: "<abusers>", port: "6000:6010"
+  end,
+  oracle("pass out proto udp to port { 53 123 }") do |d|
+    d.pass :out, proto: :udp, port: [53, 123]
+  end,
+  oracle("pass in proto tcp to port 22 keep state (max-src-conn 10, max-src-conn-rate 15/5, overload <bruteforce> flush global)") do |d|
+    d.pass(:in, proto: :tcp, port: 22, max_src_conn: 10, max_src_conn_rate: "15/5") { overload "<bruteforce>", flush: :global }
+  end,
+  oracle("pass in proto tcp to port 80 keep state (max 1000, source-track rule, max-src-nodes 50, if-bound, tcp.established 600)") do |d|
+    d.pass(:in, proto: :tcp, port: 80, max_states: 1000, source_track: :rule, max_src_nodes: 50, if_bound: true) do
+      timeout "tcp.established", 600
+    end
+  end,
+  oracle("pass in proto tcp to port 443 modulate state (no-sync, sloppy)") do |d|
+    d.pass :in, proto: :tcp, port: 443, state: :modulate, no_sync: true, sloppy: true
+  end,
+  oracle("pass in proto tcp to port 25 synproxy state") do |d|
+    d.pass :in, proto: :tcp, port: 25, state: :synproxy
+  end,
+  oracle("pass in proto tcp to port 26 flags any no state") do |d|
+    d.pass :in, proto: :tcp, port: 26, flags: :any, state: false
+  end,
+  oracle("pass in proto tcp to port 27 flags S/FSRA") do |d|
+    d.pass :in, proto: :tcp, port: 27, flags: "S/FSRA"
+  end,
+  oracle("match in all tag FOO") do |d|
+    d.match :in, tag: "FOO"
+  end,
+  oracle("pass in all tagged FOO prio 3 set prio (1, 6) rtable 0") do |d|
+    d.pass :in, tagged: "FOO", prio: 3, set_prio: {1, 6}, rtable: 0
+  end,
+  oracle("pass in all ! tagged FOO") do |d|
+    d.pass :in, tagged: "!FOO"
+  end,
+  oracle("pass out all probability 25%") do |d|
+    d.pass :out, probability: 25
+  end,
+  oracle("pass out log (all) all allow-opts") do |d|
+    d.pass :out, log: :all, allow_opts: true
+  end,
+  oracle("block return-rst in proto tcp to port 23") do |d|
+    d.block :in, policy: :return_rst, proto: :tcp, port: 23
+  end,
+  oracle("block return-icmp in inet proto udp to port 69") do |d|
+    d.block :in, policy: :return_icmp, family: :inet, proto: :udp, port: 69
+  end,
+  oracle("block drop in inet6 proto tcp from 2001:db8::/32 to any port != 443") do |d|
+    d.block :in, family: :inet6, proto: :tcp, from: "2001:db8::/32", port: "!= 443"
+  end,
+  oracle("pass in from (lo0) to (lo0:network)") do |d|
+    d.pass :in, from: "(lo0)", to: "(lo0:network)"
+  end,
+  oracle("pass in from 10.0.0.1 - 10.0.0.9 to ! 10.0.0.0/8") do |d|
+    d.pass :in, from: "10.0.0.1 - 10.0.0.9", to: "! 10.0.0.0/8"
+  end,
+  oracle("block in from no-route to any") do |d|
+    d.block :in, from: :no_route
+  end,
+  oracle("block in from urpf-failed to any") do |d|
+    d.block :in, from: :urpf_failed
+  end,
+  oracle("pass in proto tcp from any port 1 >< 1024 to any port 1:1024") do |d|
+    d.pass :in, proto: :tcp, from_port: "1 >< 1024", port: 1..1024
+  end,
+  oracle("anchor \"sub/*\" in on lo0 all") do |d|
+    d.anchor "sub/*", :in, on: "lo0"
+  end,
+  oracle("nat on lo0 from 10.0.0.0/8 to any -> (lo0)") do |d|
+    d.nat on: "lo0", from: "10.0.0.0/8", nat_to: "(lo0)"
+  end,
+  oracle("nat on lo0 inet from 10.1.0.0/16 to any -> 198.51.100.1 static-port") do |d|
+    d.nat on: "lo0", family: :inet, from: "10.1.0.0/16", nat_to: "198.51.100.1", static_port: true
+  end,
+  oracle("nat on lo0 from 10.2.0.0/16 to any -> 198.51.100.2 port 1024:2048") do |d|
+    d.nat on: "lo0", from: "10.2.0.0/16", nat_to: "198.51.100.2", nat_port: 1024..2048
+  end,
+  oracle("nat on lo0 from 10.3.0.0/16 to any -> { 198.51.100.3 198.51.100.4 } round-robin sticky-address") do |d|
+    d.nat on: "lo0", from: "10.3.0.0/16", nat_to: ["198.51.100.3", "198.51.100.4"], sticky_address: true
+  end,
+  oracle("rdr on lo0 proto tcp from any to 198.51.100.1 port 80 -> 10.0.0.5 port 8080") do |d|
+    d.rdr on: "lo0", proto: :tcp, to: "198.51.100.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080
+  end,
+  oracle("rdr pass on lo0 proto tcp from any to 198.51.100.1 port 443 -> { 10.0.0.5 10.0.0.6 } round-robin") do |d|
+    d.rdr on: "lo0", pass: true, proto: :tcp, to: "198.51.100.1", port: 443, rdr_to: ["10.0.0.5", "10.0.0.6"]
+  end,
+  oracle("binat on lo0 from 10.0.0.7 to any -> 198.51.100.7") do |d|
+    d.binat on: "lo0", from: "10.0.0.7", binat_to: "198.51.100.7"
+  end,
+  oracle("no nat on lo0 from 10.9.9.9 to any") do |d|
+    d.no_nat on: "lo0", from: "10.9.9.9"
+  end,
+  oracle("no rdr on lo0 proto tcp from 10.9.9.9 to any port 80") do |d|
+    d.no_rdr on: "lo0", proto: :tcp, from: "10.9.9.9", port: 80
+  end,
+  oracle("rdr-anchor \"redirects\" all") do |d|
+    d.rdr_anchor "redirects"
+  end,
+  oracle("nat-anchor \"nats\" on lo0 all") do |d|
+    d.nat_anchor "nats", on: "lo0"
+  end,
+]
+
+private def pfctl_show(anchor : String) : Array(String)
+  (pfcmd("pfctl", "-a", anchor, "-sn").lines + pfcmd("pfctl", "-a", anchor, "-sr").lines).map(&.strip).reject(&.empty?)
+end
+
+describe "FreeBSD::PF rules (root)" do
+  it "builds exactly the kernel rules pfctl builds, and prints them like pfctl" do
+    pending!("requires root") unless PF_ROOT
+    failures = [] of String
+    ORACLE_CASES.each_with_index do |test, index|
+      by_pfctl = "#{PF_TEST_ANCHOR}/oracle_pfctl_#{index}"
+      by_dsl = "#{PF_TEST_ANCHOR}/oracle_dsl_#{index}"
+      begin
+        pfcmd("pfctl", "-a", by_pfctl, "-f", "-", input: test.conf + "\n")
+        FreeBSD::PF.load(anchor: by_dsl) { |d| test.build.call(d) }
+        theirs = FreeBSD::PF.rules(by_pfctl)
+        ours = FreeBSD::PF.rules(by_dsl)
+        if theirs != ours
+          failures << "#{test.conf.inspect}: kernel rules differ\n  pfctl: #{theirs.map(&.to_s)}\n  dsl:   #{ours.map(&.to_s)}"
+        end
+        expected = pfctl_show(by_pfctl).sort
+        printed = theirs.map(&.to_s).sort!
+        if expected != printed
+          failures << "#{test.conf.inspect}: to_s differs from pfctl\n  pfctl: #{expected}\n  to_s:  #{printed}"
+        end
+        if pfctl_show(by_dsl).sort != expected
+          failures << "#{test.conf.inspect}: pfctl prints the DSL's rules differently\n  pfctl rules: #{expected}\n  dsl rules:   #{pfctl_show(by_dsl).sort}"
+        end
+      rescue ex
+        failures << "#{test.conf.inspect}: #{ex.class}: #{ex.message}"
+      ensure
+        FreeBSD::PF.flush(by_pfctl, tables: true) rescue nil
+        FreeBSD::PF.flush(by_dsl, tables: true) rescue nil
+      end
+    end
+    fail "#{failures.size} of #{ORACLE_CASES.size} cases failed:\n\n#{failures.join("\n\n")}" unless failures.empty?
+  end
+
+  it "loads a rule set with tables and inline anchors atomically and reads it back" do
+    pending!("requires root") unless PF_ROOT
+    anchor = test_anchor("load")
+    definition = FreeBSD::PF.load(anchor: anchor) do
+      table "abusers", ["192.0.2.0/24", "!192.0.2.1"], persist: true
+      table "web", ["198.51.100.10", "198.51.100.11"]
+      block :in, quick: true, from: "<abusers>"
+      anchor "inline" do
+        pass :in, proto: :tcp, to: "<web>", port: [80, 443]
+      end
+      nat on: "lo0", from: "10.0.0.0/8", nat_to: "(lo0)"
+    end
+    rules = FreeBSD::PF.rules(anchor)
+    rules.map(&.to_s).sort!.should eq(definition.rules.map(&.to_s).sort!)
+    FreeBSD::PF.rules(anchor, ruleset: :nat).map(&.to_s).should eq(["nat on lo0 inet from 10.0.0.0/8 to any -> (lo0) round-robin"])
+    FreeBSD::PF.rules("#{anchor}/inline").size.should eq(2)
+    FreeBSD::PF.anchors(anchor).should eq(["inline"])
+    FreeBSD::PF.anchor_paths(PF_TEST_ANCHOR).should contain("#{anchor}/inline")
+    FreeBSD::PF.anchor?(anchor).should be_true
+    pfcmd("pfctl", "-a", anchor, "-sr").should contain("anchor \"inline\" all")
+
+    tables = FreeBSD::PF::Table.all(anchor)
+    tables.map(&.name).sort!.should eq(["abusers", "web"])
+    abusers = FreeBSD::PF::Table.find("abusers", anchor: anchor)
+    abusers.persist?.should be_true
+    abusers.addresses.map(&.to_s).sort!.should eq(["!192.0.2.1", "192.0.2.0/24"])
+    abusers.includes?("192.0.2.77").should be_true
+    abusers.includes?("192.0.2.1").should be_false
+    pfcmd("pfctl", "-a", anchor, "-t", "abusers", "-T", "show").lines.map(&.strip).sort!.should eq(["!192.0.2.1", "192.0.2.0/24"])
+
+    # Loading again replaces everything at once.
+    FreeBSD::PF.load(anchor: anchor) { pass :out, proto: :udp, port: 53 }
+    FreeBSD::PF.rules(anchor).map(&.to_s).should eq(["pass out proto udp from any to any port = domain keep state"])
+
+    FreeBSD::PF.flush("#{anchor}/inline")
+    FreeBSD::PF.flush(anchor, tables: true)
+    FreeBSD::PF.anchor?(anchor).should be_false
+  end
+
+  it "rolls back when the kernel refuses a rule" do
+    pending!("requires root") unless PF_ROOT
+    anchor = test_anchor("rollback")
+    FreeBSD::PF.load(anchor: anchor) { pass :in, proto: :tcp, port: 22 }
+    bad = FreeBSD::PF.ruleset do
+      pass :out, proto: :udp, port: 53
+      pass :out, rtable: 4000 # no such routing table
+    end
+    expect_raises(FreeBSD::PF::Error) { FreeBSD::PF.load(bad, anchor: anchor) }
+    FreeBSD::PF.rules(anchor).map(&.to_s).should eq(["pass in proto tcp from any to any port = ssh flags S/SA keep state"])
+    FreeBSD::PF.flush(anchor)
+  end
+
+  it "reports counters and clears them" do
+    pending!("requires root") unless PF_ROOT
+    anchor = test_anchor("counters")
+    FreeBSD::PF.load(anchor: anchor) { pass :in, proto: :tcp, port: 22 }
+    rule = FreeBSD::PF.rules(anchor).first
+    rule.nr.should eq(0)
+    rule.evaluations.should eq(0)
+    rule.packets.should eq({0_u64, 0_u64})
+    FreeBSD::PF.rules(anchor, clear_counters: true).size.should eq(1)
+    FreeBSD::PF.clear_rule_counters
+    expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.rules("crpf_no_such_anchor_#{Process.pid}") }
+    expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.anchors("crpf_no_such_anchor_#{Process.pid}") }
+    FreeBSD::PF.flush(anchor)
+  end
+end

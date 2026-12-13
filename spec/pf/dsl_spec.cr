@@ -1,0 +1,171 @@
+require "./spec_helper"
+
+private def rules(&block : FreeBSD::PF::Definition ->) : Array(String)
+  FreeBSD::PF.ruleset { |d| block.call(d) }.rules.map(&.to_s)
+end
+
+private def problems(&block : FreeBSD::PF::Definition ->) : String
+  FreeBSD::PF.ruleset { |d| block.call(d) }
+  ""
+rescue ex : FreeBSD::PF::RuleError
+  ex.message || ""
+end
+
+describe "FreeBSD::PF rule DSL" do
+  it "applies pfctl's defaults" do
+    rules(&.pass).should eq(["pass all flags S/SA keep state"])
+    rules(&.block).should eq(["block drop all"])
+    rules(&.match(:in)).should eq(["match in all"])
+    rules(&.pass(:in, proto: :udp)).should eq(["pass in proto udp all keep state"])
+    rules(&.pass(:out, proto: :tcp, state: false)).should eq(["pass out proto tcp all no state"])
+    rules(&.pass(proto: :icmp, state: :modulate)).should eq(["pass proto icmp all keep state"])
+    rules(&.pass(proto: :tcp, state: :synproxy)).should eq(["pass proto tcp all flags S/SA synproxy state"])
+    rules(&.pass(proto: :tcp, flags: :any)).should eq(["pass proto tcp all flags any keep state"])
+  end
+
+  it "writes rules like pfctl prints them" do
+    rules do |d|
+      d.pass :in, quick: true, on: "em0", proto: :tcp, to: "192.0.2.10", port: 22, label: "ssh"
+    end.should eq(["pass in quick on em0 inet proto tcp from any to 192.0.2.10 port = ssh flags S/SA keep state label \"ssh\""])
+
+    rules do |d|
+      d.block :in, log: true, quick: true, on: "!em1", from: ["10.0.0.0/8", "<abusers>"]
+    end.should eq([
+      "block drop in log quick on ! em1 inet from 10.0.0.0/8 to any",
+      "block drop in log quick on ! em1 from <abusers> to any",
+    ])
+
+    rules do |d|
+      d.block :in, policy: :return, proto: :tcp, from_port: "> 1023", to: "(em0)", port: "6000:6010"
+    end.should eq(["block return in proto tcp from any port > 1023 to (em0) port 6000:6010"])
+
+    rules(&.pass(:in, family: :inet6, proto: :tcp, port: 443)).should eq(["pass in inet6 proto tcp from any to any port = https flags S/SA keep state"])
+  end
+
+  it "takes options in a block" do
+    rules do |d|
+      d.pass :in do
+        proto :tcp
+        to "(em0)", port: 22
+        max_src_conn 10
+        max_src_conn_rate "15/5"
+        overload "<bruteforce>", flush: :global
+      end
+    end.should eq(["pass in proto tcp from any to (em0) port = ssh flags S/SA keep state (source-track rule, max-src-conn 10, max-src-conn-rate 15/5, overload <bruteforce> flush global, src.track 5)"])
+  end
+
+  it "expands lists like pfctl" do
+    expanded = rules do |d|
+      d.pass :in, on: ["em0", "em1"], proto: [:tcp, :udp], port: [53, "domain"]
+    end
+    expanded.size.should eq(8)
+    expanded.first.should eq("pass in on em0 proto tcp from any to any port = domain flags S/SA keep state")
+    expanded.last.should eq("pass in on em1 proto udp from any to any port = domain keep state")
+  end
+
+  it "skips address combinations of the wrong family" do
+    rules do |d|
+      d.pass :out, from: ["10.0.0.1", "2001:db8::1"], to: "192.0.2.1"
+    end.should eq(["pass out inet from 10.0.0.1 to 192.0.2.1 flags S/SA keep state"])
+    problems(&.pass(family: :inet6, to: "192.0.2.1")).should contain("no combination")
+  end
+
+  it "builds translation rules" do
+    rules do |d|
+      d.nat on: "em0", from: "10.0.0.0/8", nat_to: "(em0)"
+      d.nat on: "em0", from: "10.1.0.0/16", nat_to: "198.51.100.1", static_port: true
+      d.nat on: "em0", from: "10.2.0.0/16", nat_to: "198.51.100.2", nat_port: 1024..2048
+      d.rdr on: "em0", proto: :tcp, to: "198.51.100.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080
+      d.rdr on: "em0", proto: :tcp, to: "198.51.100.1", port: 443, rdr_to: ["10.0.0.5", "10.0.0.6"]
+      d.binat on: "em0", from: "10.0.0.7", binat_to: "198.51.100.7"
+      d.no_nat on: "em0", from: "10.9.9.9"
+    end.should eq([
+      "nat on em0 inet from 10.0.0.0/8 to any -> (em0) round-robin",
+      "nat on em0 inet from 10.1.0.0/16 to any -> 198.51.100.1 static-port",
+      "nat on em0 inet from 10.2.0.0/16 to any -> 198.51.100.2 port 1024:2048",
+      "rdr on em0 inet proto tcp from any to 198.51.100.1 port = http -> 10.0.0.5 port 8080",
+      "rdr on em0 inet proto tcp from any to 198.51.100.1 port = https -> { 10.0.0.5, 10.0.0.6 } round-robin",
+      "binat on em0 inet from 10.0.0.7 to any -> 198.51.100.7",
+      "no nat on em0 inet from 10.9.9.9 to any",
+    ])
+  end
+
+  it "builds anchors, tables and filter options" do
+    definition = FreeBSD::PF.ruleset do
+      table "abusers", ["192.0.2.0/24", "!192.0.2.1"], persist: true
+      anchor "web/*", :in, on: "em0"
+      anchor "inline" do
+        pass :in, proto: :tcp, port: 80
+      end
+      rdr_anchor "redirects"
+      pass :out, tag: "OUT", rtable: 1, prio: 0, probability: 25, allow_opts: true
+      pass :in, tagged: "!OUT", set_prio: {1, 6}, state: true, sloppy: true, if_bound: true
+      pass(:in, log: :all, max_states: 100) { timeout "tcp.established", 600 }
+    end
+    definition.tables.map(&.name).should eq(["abusers"])
+    definition.anchors.keys.should eq(["inline"])
+    definition.anchors["inline"].rules.map(&.to_s).should eq(["pass in proto tcp from any to any port = http flags S/SA keep state"])
+    lines = definition.rules.map(&.to_s)
+    lines[0].should eq("anchor \"web/*\" in on em0 all")
+    lines[1].should eq("anchor \"inline\" all")
+    lines[2].should eq("rdr-anchor \"redirects\" all")
+    lines[3].should eq("pass out all flags S/SA prio 0 keep state probability 25% allow-opts tag OUT rtable 1")
+    lines[5].should eq("pass in log (all) all flags S/SA keep state (max 100, tcp.established 600, adaptive.start 60, adaptive.end 120)")
+    lines[4].should eq("pass in all flags S/SA set ( prio(1, 6) ) keep state (if-bound, sloppy) ! tagged OUT")
+    definition.to_s.should start_with("table <abusers> persist { 192.0.2.0/24 !192.0.2.1 }\n")
+  end
+
+  it "computes the state option side effects pfctl adds" do
+    rule = FreeBSD::PF.ruleset(&.pass(:in, max_states: 1000)).rules.first
+    rule.timeouts[FreeBSD::PF::Timeout::ADAPTIVE_START].should eq(600)
+    rule.timeouts[FreeBSD::PF::Timeout::ADAPTIVE_END].should eq(1200)
+    rule.to_s.should eq("pass in all flags S/SA keep state (max 1000, adaptive.start 600, adaptive.end 1200)")
+    rule = FreeBSD::PF.ruleset(&.pass(:in, max_src_states: 5)).rules.first
+    rule.source_track.global?.should be_true
+    rule = FreeBSD::PF.ruleset(&.block(:in, policy: :return)).rules.first
+    rule.return_icmp.should eq((3 << 8) | 3)
+    rule = FreeBSD::PF.ruleset(&.block(:in, policy: :return_icmp, family: :inet6)).rules.first
+    rule.to_s.should eq("block return-icmp6(port-unr) in inet6 all")
+  end
+
+  it "collects every problem before anything is loaded" do
+    message = problems do |d|
+      d.pass :in, port: 22
+      d.pass :in, proto: :udp, flags: "S/SA"
+      d.nat on: "em0", from: "10.0.0.0/8"
+      d.rdr direction: :in, on: "em0", rdr_to: "10.0.0.1"
+      d.block :out, route_to: "(em1 192.0.2.1)"
+      d.pass route_to: "em1"
+      d.pass :in, to: "em0"
+      d.pass :in, prio: 9
+    end
+    message.should contain("pass: a port needs proto tcp, udp or sctp")
+    message.should contain("pass: flags only apply to tcp")
+    message.should contain("nat: needs a target (nat_to)")
+    message.should contain("rdr: a translation rule has no direction")
+    message.should contain("block: a block rule does not route")
+    message.should contain("pass: routing needs a direction (in or out)")
+    message.should contain("write interface addresses as \"(em0)\"")
+    message.should contain("pass: prio must be 0..7")
+    expect_raises(FreeBSD::PF::RuleError) { FreeBSD::PF.ruleset(&.pass(:in, port: 22)) }
+  end
+
+  it "round-trips rules through the kernel's nvlist format" do
+    definition = FreeBSD::PF.ruleset do
+      pass :in, quick: true, on: "em0", proto: :tcp, from: "!10.0.0.0/8", to: "<web>", port: [80, 443],
+        label: "web", max_src_conn: 20, overload: "<abusers>", tag: "WEB", rtable: 2
+      block :out, policy: :return_rst, proto: :tcp, from_port: 1024..65535
+      nat on: "em0", from: "10.0.0.0/8", nat_to: "198.51.100.1", nat_port: 50000..60000
+      match :in, set_prio: 3, log: true
+    end
+    definition.rules.each do |rule|
+      builder = FreeBSD::NVList::Builder.new
+      rule.to_nv(builder)
+      decoded = FreeBSD::PF::Rule.from_nv(FreeBSD::NVList::PullParser.new(builder.to_unsafe), rule.anchor_call)
+      decoded.pool.addresses = rule.pool.addresses # pool addresses travel separately (DIOCADDADDR)
+      decoded.should eq(rule)
+      decoded.to_s.should eq(rule.to_s)
+      builder.close
+    end
+  end
+end
