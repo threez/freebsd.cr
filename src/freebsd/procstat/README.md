@@ -88,6 +88,9 @@ says how (`working_directory?`, `root_directory?`, `jail_directory?`,
 `text?`, `mmap?`, `tty?`), and `label` gives procstat's name for it (`cwd`,
 `root`, `text`, …). `type` is a `FileType` (`vnode?`, `socket?`, `pipe?`,
 `pts?`, `kqueue?`, …), `flags` the open flags (`readable?`, `writable?`).
+Paths come from the kernel's name cache and are best-effort, as in
+procstat(1): a file whose name is not cached (or was removed) has `path`
+nil, while `vnode` still describes it.
 
 ## Jails and rctl
 

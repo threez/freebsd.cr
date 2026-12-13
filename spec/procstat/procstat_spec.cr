@@ -126,7 +126,8 @@ describe FreeBSD::Procstat do
 
       opened = files.find! { |entry| entry.fd == file.fd }
       opened.type.vnode?.should be_true
-      opened.path.should eq(File.realpath(path))
+      # The kernel's path lookup is best-effort (name cache); nil on a miss.
+      [nil, File.realpath(path)].should contain(opened.path)
       opened.writable?.should be_true
       opened.offset.should eq(5)
       opened.vnode.try(&.type.regular?).should be_true
