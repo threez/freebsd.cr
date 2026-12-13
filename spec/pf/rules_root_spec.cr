@@ -208,7 +208,9 @@ describe "FreeBSD::PF rules (root)" do
 
     FreeBSD::PF.flush("#{anchor}/inline")
     FreeBSD::PF.flush(anchor, tables: true)
-    FreeBSD::PF.anchor?(anchor).should be_false
+    # The kernel may keep the emptied anchor around; nothing is left in it.
+    (FreeBSD::PF.anchor?(anchor) ? FreeBSD::PF.rules(anchor) : [] of FreeBSD::PF::Rule).should be_empty
+    FreeBSD::PF::Table.all(anchor).should be_empty
   end
 
   it "rolls back when the kernel refuses a rule" do

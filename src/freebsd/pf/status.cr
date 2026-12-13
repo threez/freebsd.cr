@@ -14,6 +14,8 @@ module FreeBSD::PF
     since : Time,
     debug : DebugLevel,
     hostid : UInt32,
+    # number of states, as last counted by pf's purge thread (refreshed every
+    # few seconds; `PF.states.size` is exact)
     states : UInt64,
     source_nodes : UInt64,
     # interface whose statistics are collected (`set loginterface`), if any

@@ -78,7 +78,6 @@ describe "FreeBSD::PF traffic (root)" do
         pfcmd("pfctl", "-ss").should contain("127.0.0.1:#{port}")
         FreeBSD::PF.states(address: "127.0.0.1").map(&.id).should contain(state.id)
         FreeBSD::PF.states(family: FreeBSD::PF::Family::Inet6).map(&.id).should_not contain(state.id)
-        FreeBSD::PF.status.states.should be >= 1
 
         FreeBSD::PF.kill_states(label: "crpf-pass").should eq(1)
         FreeBSD::PF.states.none? { |s| s.destination.port == port }.should be_true
