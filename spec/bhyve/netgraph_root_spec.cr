@@ -25,7 +25,12 @@ describe "FreeBSD::Bhyve with netgraph (root)" do
         Process.run("/usr/sbin/ngctl", ["show", bridge.path], output: shown).success?.should be_true
         shown.to_s.should match(/#{link}\s+\S+\s+socket/)
       end
-      bridge.links.map(&.name).should_not contain(link) # bhyve's socket went with it
+      # bhyve's socket node shuts down (asynchronously) once bhyve is gone
+      deadline = Time.utc + 10.seconds
+      while bridge.links.map(&.name).includes?(link) && Time.utc < deadline
+        sleep 100.milliseconds
+      end
+      bridge.links.map(&.name).should_not contain(link)
     ensure
       bridge.destroy
     end

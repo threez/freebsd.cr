@@ -38,6 +38,15 @@ private def wait_for(console : IO::Memory, pattern : Regex, timeout : Time::Span
   true
 end
 
+private def eventually(timeout : Time::Span = 30.seconds, & : -> Bool) : Bool
+  deadline = Time.utc + timeout
+  until yield
+    return false if Time.utc > deadline
+    sleep 200.milliseconds
+  end
+  true
+end
+
 private def firmware? : Bool
   File.exists?(FreeBSD::Bhyve::UEFI_FIRMWARE)
 end
@@ -53,11 +62,13 @@ describe "FreeBSD::Bhyve::Guest (root)" do
       guest.name.should eq(name)
       FreeBSD::Bhyve.exists?(name).should be_true
       vm = guest.vm
-      vm.active_cpus.should eq([0, 1])
       vm.memory.should eq(256_u64 * 1024 * 1024)
       vm.topology.cpus.should be >= 1
+      vm.active_cpus.should contain(0)
 
       wait_for(console, /UEFI|Shell|BdsDxe/).should be_true
+      # the firmware brings the second vCPU up after the first
+      eventually { vm.active_cpus == [0, 1] }.should be_true
       vm.stats(0).values.sum.should be > 0
 
       guest.poweroff
@@ -93,7 +104,8 @@ describe "FreeBSD::Bhyve::Guest (root)" do
     FreeBSD::Bhyve.exists?(name).should be_false
 
     name = test_vm("dop")
-    guest, _console = start_capturing(uefi_spec(name, &.destroy_on_poweroff))
+    guest, console = start_capturing(uefi_spec(name, &.destroy_on_poweroff))
+    wait_for(console, /UEFI|Shell|BdsDxe/).should be_true # let the firmware settle
     guest.poweroff
     finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
     FreeBSD::Bhyve.exists?(name).should be_false
