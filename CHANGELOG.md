@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `FreeBSD::Devfs`: devfs(8) rulesets through the `DEVFSIO_*` ioctls.
+  `Devfs.define { … }` (a `Rules` DSL: `hide`, `unhide`, `rule` with user,
+  group, mode and device type, `include_ruleset`), `Devfs.rulesets`,
+  `Ruleset#rules` / `#add` / `#delete` / `#clear` / `#replace` (all or
+  nothing) / `#apply(to:)` / `#use(on:)`, `Devfs.apply(rule, to:)`; `Rule`
+  parses and prints devfs(8) syntax; devfs.rules(5) via `Devfs.parse_conf`
+  / `.read_conf` / `.load_conf` with `$name` references.
+- `FreeBSD::Jail`: `devfs_rules { … }` in jail specs defines the jail's
+  ruleset before it is created (given or first free number), sets
+  `devfs_ruleset` and is used by `mount_devfs`; `Jail.with` deletes it.
+  `Spec#teardown` undoes mounts, devfs rules and rctl limits of a
+  persistent jail. `mount_devfs` without a ruleset now follows the jail's
+  rules or `devfs_ruleset` parameter (default still 4); `ruleset: 0`
+  mounts unfiltered.
+
 ## [15.1.26] - 2026-12-13
 
 ### Added

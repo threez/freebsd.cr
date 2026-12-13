@@ -3,16 +3,15 @@
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
 sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
-netgraph, rctl, mount and the audit event writer.
+netgraph, rctl, mount, devfs and the audit event writer.
 
 ## Completing jails and VMs
 
 1. ~~**mount / nmount(2)**~~ — done: `FreeBSD::Mount` (nullfs, tmpfs,
    devfs, procfs, fdescfs, any filesystem by name) and `mount` directives
    in jail specs. Still open: fstab(5) parsing.
-2. **devfs rulesets** — build the ruleset a jail's `devfs_ruleset`
-   refers to (devfs(8) `rule` ioctls) instead of only naming an existing
-   number.
+2. ~~**devfs rulesets**~~ — done: `FreeBSD::Devfs` (rulesets, rules DSL,
+   devfs.rules loading) and `devfs_rules` in jail specs.
 3. **cpuset(2)** — CPU and NUMA domain pinning for processes, jails and
    bhyve vCPUs; the counterpart of rctl's `pcpu` limit.
 4. **Routes** — rtnetlink `RTM_NEWROUTE` / `RTM_DELROUTE` / dumps on top
@@ -62,8 +61,7 @@ netgraph, rctl, mount and the audit event writer.
 
 ## Suggested order
 
-Next: **devfs rulesets** (2): with mounts done, they make the jail
-DSL self-contained, with its own filesystem and device rules and no
-shelling out. **Routes** (4) is the cheapest next step because the
-rtnetlink code already exists. **devd events** (9) gives rctl's `devctl`
+With mounts and devfs rulesets done, the jail DSL is self-contained. Next:
+**cpuset** (3) to pin jails and guests, or **routes** (4), the cheapest
+because the rtnetlink code already exists. **devd events** (9) gives rctl's `devctl`
 action somewhere to go.
