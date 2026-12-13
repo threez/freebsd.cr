@@ -139,6 +139,13 @@ module FreeBSD::Jail
       Cpuset.jail(@jid)
     end
 
+    # Runs the block with every `FreeBSD::Net` call going to this vnet
+    # jail's network stack: `jail.in_vnet { FreeBSD::Net.routes }`. See
+    # `FreeBSD::Net::Vnet`.
+    def in_vnet(& : -> T) : T forall T
+      Net.in_vnet(@jid) { yield }
+    end
+
     # This jail as an rctl subject: its resource usage (`rctl.usage`), its
     # rules (`rctl.rules`) and limits (`rctl.limit { ... }`, `rctl.unlimit`).
     # See `FreeBSD::Rctl`.

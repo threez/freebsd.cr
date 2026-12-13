@@ -3,7 +3,7 @@
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
 sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
-netgraph, rctl, mount, devfs, cpuset and the audit event writer.
+netgraph, rctl, mount, devfs, cpuset, routes and the audit event writer.
 
 ## Completing jails and VMs
 
@@ -14,10 +14,10 @@ netgraph, rctl, mount, devfs, cpuset and the audit event writer.
    devfs.rules loading) and `devfs_rules` in jail specs.
 3. ~~**cpuset(2)**~~ — done: `FreeBSD::Cpuset`, `cpus` in jail specs,
    `pin` / `host_cpus` in bhyve specs.
-4. **Routes** — rtnetlink `RTM_NEWROUTE` / `RTM_DELROUTE` / dumps on top
-   of `FreeBSD::Netlink`, including per-FIB and per-vnet tables, so vnet
-   jails and VM bridges get default routes without route(8). Listed as
-   not covered in the net README.
+4. ~~**Routes**~~ — done: routes in `FreeBSD::Net` (per FIB, multipath,
+   blackhole/reject), `Net.in_vnet` for a vnet jail's stack, and
+   `vnet_interface` / `loopback` / `default_route` / `route` in jail
+   specs. Still open: nexthop objects, ARP/NDP, route change events.
 
 ## Networking
 
@@ -61,7 +61,7 @@ netgraph, rctl, mount, devfs, cpuset and the audit event writer.
 
 ## Suggested order
 
-With mounts, devfs rulesets and cpusets done, the jail DSL is
-self-contained. Next: **routes** (4), the cheapest because the rtnetlink
-code already exists. **devd events** (9) gives rctl's `devctl`
-action somewhere to go.
+With mounts, devfs rulesets, cpusets and vnet routing done, the jail DSL
+is self-contained. Next: **devd events** (9), which also gives rctl's
+`devctl` action somewhere to go, or **WireGuard** (5) on top of the
+nvlist binding.

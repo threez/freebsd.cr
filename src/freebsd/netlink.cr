@@ -21,8 +21,10 @@ module FreeBSD::Netlink
   NLMSG_DONE      =    0x3
   NLM_F_REQUEST   =   0x01
   NLM_F_ACK       =   0x04
+  NLM_F_REPLACE   =  0x100
   NLM_F_EXCL      =  0x200
   NLM_F_CREATE    =  0x400
+  NLM_F_APPEND    =  0x800
   NLM_F_DUMP      =  0x300
   NLM_F_ACK_TLVS  =  0x200
   NLA_TYPE_MASK   = 0x3fff
@@ -83,6 +85,37 @@ module FreeBSD::Netlink
   @@seq = 0_u32
   @@lock = Mutex.new
   @@family_ids = {} of String => UInt16
+  @@scoped = {} of Fiber => Hash(Int32, Int32)
+
+  # Runs the block with requests of `protocol` going through the already
+  # open socket `fd` instead of a fresh one, in the current fiber only
+  # (fibers spawned in the block do not inherit it). A netlink socket
+  # works in the vnet it was created in, so `FreeBSD::Net.in_vnet` uses
+  # this with a socket opened inside a jail. The socket is not closed.
+  def self.using(protocol : Int32, fd : Int32, &)
+    fiber = Fiber.current
+    previous = @@lock.synchronize do
+      map = (@@scoped[fiber] ||= {} of Int32 => Int32)
+      old = map[protocol]?
+      map[protocol] = fd
+      old
+    end
+    begin
+      yield
+    ensure
+      @@lock.synchronize do
+        if map = @@scoped[fiber]?
+          previous ? (map[protocol] = previous) : map.delete(protocol)
+          @@scoped.delete(fiber) if map.empty?
+        end
+      end
+    end
+  end
+
+  # The socket `using` installed for `protocol` in this fiber, if any.
+  def self.scoped_socket(protocol : Int32) : Int32?
+    @@lock.synchronize { @@scoped[Fiber.current]?.try &.[protocol]? }
+  end
 
   def self.align(length : Int) : Int32
     ((length + 3) & ~3).to_i32
@@ -151,7 +184,8 @@ module FreeBSD::Netlink
     {% unless flag?(:freebsd) %}
       raise Error.new(Errno::ENOTSUP, nil, "netlink requires FreeBSD")
     {% end %}
-    fd = LibNetlink.socket(AF_NETLINK, SOCK_RAW, protocol)
+    scoped = scoped_socket(protocol)
+    fd = scoped || LibNetlink.socket(AF_NETLINK, SOCK_RAW, protocol)
     raise Error.new(Errno.value, nil, "socket(AF_NETLINK): #{Errno.value.message}") if fd < 0
     begin
       one = 1
@@ -204,7 +238,7 @@ module FreeBSD::Netlink
         end
       end
     ensure
-      LibC.close(fd)
+      LibC.close(fd) unless scoped
     end
   end
 

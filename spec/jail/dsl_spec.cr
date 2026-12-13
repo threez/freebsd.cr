@@ -50,6 +50,25 @@ describe FreeBSD::Jail::Spec do
     })
   end
 
+  it "records vnet interfaces and routes without touching params" do
+    spec = FreeBSD::Jail.spec("netjail") do
+      path "/"
+      loopback
+      vnet_interface "epair0b" do
+        address "192.0.2.2/24"
+        up
+      end
+      vnet_interface "epair1b"
+      default_route "192.0.2.1"
+      route "10.0.0.0/8", via: "192.0.2.254"
+      routes { blackhole "203.0.113.0/24" }
+    end
+    spec.vnet_interfaces.should eq(["epair0b", "epair1b"])
+    spec.route_entries.map(&.destination).should eq(["default", "10.0.0.0/8", "203.0.113.0/24"])
+    # `vnet` is added at creation time, not recorded as a directive.
+    spec.has_key?("vnet").should be_false
+  end
+
   it "lets a later directive replace an earlier one" do
     spec = FreeBSD::Jail.spec do
       hostname "a"

@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.29] - 2026-12-13
+
+### Added
+
+- `FreeBSD::Net` routes over rtnetlink: `Net.routes(fib:, family:)`
+  (also `fib: :all`), `Net.route_to` (longest match), `Net.route?`,
+  `Net.default_route`, `Net.add_route` (gateway, `interface:`,
+  link-local `"fe80::1%if"`, `kind: :blackhole / :reject`, `mtu:`,
+  `weight:`, `replace:`, `append:`), `Net.delete_route`,
+  `Net.set_default_route`, `Net.fibs`, and the all-or-nothing
+  `Net.add_routes { default …; route …; blackhole … }` DSL. `Route`
+  reports flags, protocol, MTU, weight, expiry and multipath next hops.
+- `FreeBSD::Net.in_vnet(jail) { … }` / `Net::Vnet`: run any `Net` call in
+  a vnet jail's network stack, with sockets opened inside the jail and
+  passed back over `SCM_RIGHTS`.
+- `FreeBSD::Jail`: `vnet_interface iface { address …; up }`, `loopback`,
+  `default_route`, `route` and `routes { … }` in jail specs (they imply
+  `vnet`; applied right after creation, the jail removed on failure), and
+  `Handle#in_vnet`.
+- `FreeBSD::Netlink.using(protocol, fd) { … }` to send requests through an
+  already open socket.
+
 ## [15.1.28] - 2026-12-13
 
 ### Added

@@ -125,8 +125,10 @@ module FreeBSD::Net
   # Runs an ioctl on a datagram socket, as ifconfig(8) does.
   def self.ioctl(op : String, request : UInt64, arg : Pointer, subject : String? = nil) : Nil
     {% if flag?(:freebsd) %}
-      fd = LibNet.socket(AF_INET, 2, 0)     # SOCK_DGRAM
-      fd = LibNet.socket(1, 2, 0) if fd < 0 # AF_LOCAL
+      # Inside `Vnet#use`, the socket opened in the jail's vnet.
+      scoped = Vnet.current.try(&.socket_fd)
+      fd = scoped || LibNet.socket(AF_INET, 2, 0) # SOCK_DGRAM
+      fd = LibNet.socket(1, 2, 0) if fd < 0       # AF_LOCAL
       raise Error.from_errno("socket") if fd < 0
       begin
         loop do
@@ -135,7 +137,7 @@ module FreeBSD::Net
           raise Error.from_errno(op, Errno.value, subject)
         end
       ensure
-        LibC.close(fd)
+        LibC.close(fd) unless scoped
       end
     {% else %}
       raise UnsupportedPlatformError.new

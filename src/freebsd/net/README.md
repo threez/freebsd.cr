@@ -2,7 +2,8 @@
 
 Create, configure and destroy network interfaces from Crystal: bridges,
 taps, epairs, vlans and other cloned interfaces, their addresses and
-bridge members, and moving interfaces into vnet jails.
+bridge members, routes (per FIB), moving interfaces into vnet jails and
+configuring a vnet jail's network from the host.
 
 ```crystal
 require "freebsd/net"
@@ -16,8 +17,8 @@ and not installed. So the module talks to the kernel the way ifconfig does:
 
 - **rtnetlink** (`NETLINK_ROUTE`, FreeBSD 14+) lists interfaces and
   addresses; creates and destroys cloned interfaces; sets up/down, MTU,
-  MAC and description; and adds or removes addresses. Errors carry the
-  kernel's own explanation.
+  MAC and description; adds or removes addresses; and lists, adds and
+  deletes routes. Errors carry the kernel's own explanation.
 - **ioctls** cover what netlink does not: renaming (`SIOCSIFNAME`), moving
   an interface into or out of a vnet jail (`SIOCSIFVNET` /
   `SIOCSIFRVNET`), and bridge members (if_bridge's `BRDGADD` / `BRDGDEL` /
@@ -140,6 +141,60 @@ against bridgestp(4)'s limits before the kernel sees them:
 | `max_age` | 6..40 s |
 | `hold_count` | 1..10 |
 
+## Routes
+
+Routes go through rtnetlink too (`RTM_NEWROUTE` / `RTM_DELROUTE` /
+`RTM_GETROUTE`), so route(8) is not needed. Reading works for everyone;
+changing routes needs root.
+
+```crystal
+FreeBSD::Net.routes                         # netstat -rn (FIB 0)
+FreeBSD::Net.routes(fib: 1, family: :inet6) # netstat -rn -F 1 -f inet6
+FreeBSD::Net.routes(fib: :all)              # every FIB
+FreeBSD::Net.default_route                  # => #<FreeBSD::Net::Route default via 192.0.2.1 dev em0>
+FreeBSD::Net.route_to("198.51.100.7")       # route get 198.51.100.7 (longest match)
+FreeBSD::Net.route?("10.0.0.0/8")           # exactly this prefix, or nil
+
+FreeBSD::Net.add_route("default", "192.0.2.1")                    # route add default 192.0.2.1
+FreeBSD::Net.add_route("10.0.0.0/8", "192.0.2.254", mtu: 1400)    # route add -net 10/8 … -mtu 1400
+FreeBSD::Net.add_route("198.51.100.0/24", interface: "bridge0")   # route add … -interface bridge0
+FreeBSD::Net.add_route("2001:db8:1::/48", "fe80::1%epair0a")      # link-local gateway with its interface
+FreeBSD::Net.add_route("203.0.113.0/24", kind: :blackhole)        # route add … -blackhole (via lo0)
+FreeBSD::Net.add_route("10.0.0.0/8", "192.0.2.253", replace: true) # route change
+FreeBSD::Net.add_route("default", "192.0.2.2", append: true)       # another multipath path
+FreeBSD::Net.set_default_route("192.0.2.1", fib: 1)               # add or replace the default
+FreeBSD::Net.delete_route("10.0.0.0/8")                           # route delete
+```
+
+A `Route` has `destination` (an `IPAddress`), `gateway`, `interface`,
+`fib`, `kind` (`Unicast`, `Blackhole`, `Prohibit` for reject routes),
+`flags` (`RouteFlags`: `Static`, `Gateway`, `Host`, `Pinned`, …),
+`protocol`, `mtu`, `weight`, `expires` and, for multipath routes,
+`nexthops`. `add_route` returns the route as the kernel installed it.
+Destinations are normalized like route(8) does (`10.1.2.3/8` is
+`10.0.0.0/8`); `"default"` is `0.0.0.0/0`, or `::/0` with an IPv6
+gateway.
+
+`Net.add_routes` adds several routes all or nothing: if one fails, the
+ones added before it are deleted again.
+
+```crystal
+FreeBSD::Net.add_routes(fib: 1) do
+  default "192.0.2.1"                              # replaces an existing default
+  route "10.0.0.0/8", via: "192.0.2.254"
+  route "198.51.100.0/24", interface: "bridge0", fib: 0
+  blackhole "203.0.113.0/24"
+  reject "233.252.0.0/24"
+end
+```
+
+### FIBs
+
+FreeBSD has `Net.fibs` routing tables (the `net.fibs` tunable, 1 by
+default), numbered from 0. Every call takes `fib:`; processes pick a table
+with setfib(1), jails with the `exec.fib` setting of jail(8). Interface
+routes are added to FIB 0 only unless `net.add_addr_allfibs=1`.
+
 ## Jails
 
 An interface can be moved into a vnet jail, where it disappears from the
@@ -153,8 +208,38 @@ host_side, jail_side = FreeBSD::Net.epair
 jail = FreeBSD::Jail.create("web") { path "/jails/web"; vnet; persist }
 jail_side.move_to(jail)                         # ifconfig epair0b vnet web
 host_side.update { address "192.0.2.1/24"; up }
-# … inside the jail, configure epair0b …
+FreeBSD::Net.in_vnet(jail) do                   # jexec web ifconfig / route
+  FreeBSD::Net.interface("lo0").update { address "127.0.0.1/8"; up }
+  FreeBSD::Net.interface(jail_side.name).update { address "192.0.2.2/24"; up }
+  FreeBSD::Net.set_default_route("192.0.2.1")
+  FreeBSD::Net.routes                           # the jail's routing table
+end
 FreeBSD::Net.reclaim(jail_side.name, jail)      # ifconfig epair0b -vnet web
+```
+
+`Net.in_vnet(jail) { … }` (also `Handle#in_vnet`) runs every `Net` call
+of the block in the jail's network stack: interfaces, addresses, bridges
+and routes. A socket works in the vnet it was created in, so a short-lived
+child enters the jail, opens a netlink and an ioctl socket there and hands
+them back over a socket pair (`SCM_RIGHTS`); nothing is executed inside
+the jail. `Net::Vnet.open(jail)` keeps them open for repeated `#use`.
+Fibers spawned in the block run on the host. A jail without its own vnet
+raises `InvalidError`.
+
+Jail specs do all of this declaratively, right after the jail is created
+(see [`freebsd/jail`](../jail/README.md)):
+
+```crystal
+FreeBSD::Jail.create "web" do
+  path "/jails/web"
+  loopback                        # lo0 up with 127.0.0.1/8 and ::1
+  vnet_interface jail_side do     # implies vnet
+    address "192.0.2.2/24"
+    up
+  end
+  default_route "192.0.2.1"
+  route "10.0.0.0/8", via: "192.0.2.254"
+end
 ```
 
 The same works for a bhyve guest's tap, e.g. a bridge with the uplink and
@@ -167,8 +252,8 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 
 | Class | When |
 |---|---|
-| `NotFoundError` | no such interface, address or jail |
-| `ExistsError` | the name or address exists |
+| `NotFoundError` | no such interface, address, route or jail |
+| `ExistsError` | the name, address or route exists |
 | `PermissionError` | not root |
 | `BusyError` | the interface is busy |
 | `InvalidError` | a bad name or value (the DSL raises these first) |
@@ -177,4 +262,5 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 ## Not covered
 
 Bridge VLAN filtering, span ports and static address entries, interface
-groups, media/capabilities, wireless, carp, lagg, and routes.
+groups, media/capabilities, wireless, carp, lagg, nexthop objects
+(`RTM_NEWNEXTHOP`), ARP/NDP entries, and watching route changes.

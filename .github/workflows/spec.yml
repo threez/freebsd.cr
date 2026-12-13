@@ -43,11 +43,13 @@ jobs:
           # rctl needs resource accounting, a boot-time tunable
           # (kern.racct.enable). `cache-after-prepare` shuts the VM down after
           # `prepare` and boots it again before `run`, so the tunable is live
-          # for the specs; the prepared image is cached for later runs.
+          # for the specs; the prepared image is cached for later runs. A second
+          # routing table (net.fibs=2) lets the route specs check per-FIB routes.
           cache-after-prepare: true
           prepare: |
             pkg install -y crystal shards sqlite3 bhyve-firmware
             echo 'kern.racct.enable="1"' >> /boot/loader.conf
+            echo 'net.fibs="2"' >> /boot/loader.conf
           # vmactions runs these as root, so the privdrop specs that assert
           # "without root" behavior self-skip (they guard with getuid == 0).
           # ameba 1.7.0 dropped its own postinstall build script, so bin/ameba
@@ -70,6 +72,7 @@ jobs:
             crystal build lib/ameba/src/cli.cr -o bin/ameba
             # prepare set kern.racct.enable=1; without it the rctl specs would only be pending
             [ "$(sysctl -n kern.racct.enable)" = 1 ] || { echo "kern.racct.enable is not 1 after the reboot"; exit 1; }
+            [ "$(sysctl -n net.fibs)" -ge 2 ] || { echo "net.fibs is below 2 after the reboot"; exit 1; }
             crystal tool format --check
             ./bin/ameba
             crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/sandbox spec/spec_helper_spec.cr
