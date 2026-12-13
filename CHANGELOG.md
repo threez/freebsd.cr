@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.23] - 2026-12-13
+
 ### Fixed
 
 - API docs publishing (GitHub Pages): `FreeBSD::ZFS::Dataset` and `Pool`
