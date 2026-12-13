@@ -26,6 +26,8 @@ describe "FreeBSD::Net::WireGuard (root)" do
       end
       created << wg
       wg.wireguard?.should be_true
+      # `up` reached the driver (SIOCSIFFLAGS), which opened the socket.
+      netcmd("/usr/bin/sockstat", "-l", "-4", "-P", "udp", "-p", "51900").should contain(":51900")
       wg.kind.should eq("wg")
 
       config = wg.wireguard

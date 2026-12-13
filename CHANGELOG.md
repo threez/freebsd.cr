@@ -23,6 +23,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `addconf`; `Address` and `MTU` applied).
 - `NVList::Builder#nvlist_array` for arrays of nested nvlists.
 
+### Fixed
+
+- `Net::Interface#up` / `#down` (and `up` in specs) use `SIOCSIFFLAGS`
+  like ifconfig(8) instead of rtnetlink, which only set `IFF_UP` without
+  calling the driver: wg(4) never opened its sockets and other drivers
+  skipped their init.
+
 ## [15.1.29] - 2026-12-13
 
 ### Added

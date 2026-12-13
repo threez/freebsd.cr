@@ -39,6 +39,7 @@ describe "FreeBSD::Net kernel interface layout" do
           I(BRDGSTXHC); I(BRDGSIFAMAX); S("Vlanreq", vlanreq);
           I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
           S("WgDataIo", wg_data_io); O("WgDataIo.size", wg_data_io, wgd_size); I(SIOCSWG); I(SIOCGWG);
+          O("Ifreq.flagshigh", ifreq, ifr_ifru.ifru_flags[1]); I(SIOCSIFFLAGS); I(SIOCGIFFLAGS);
           return 0;
         }
         C
@@ -63,6 +64,10 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["WgDataIo"].should eq(sizeof(LibNet::WgDataIo))
       lines["WgDataIo.size"].should eq(offsetof(LibNet::WgDataIo, @size))
       lines["SIOCSWG"].should eq(FreeBSD::Net::IOC::SIOCSWG)
+      lines["Ifreq.flagshigh"].should eq(offsetof(LibNet::IfreqFlags, @flagshigh))
+      lines["Ifreq"].should eq(sizeof(LibNet::IfreqFlags))
+      lines["SIOCSIFFLAGS"].should eq(FreeBSD::Net::IOC::SIOCSIFFLAGS)
+      lines["SIOCGIFFLAGS"].should eq(FreeBSD::Net::IOC::SIOCGIFFLAGS)
       lines["SIOCGWG"].should eq(FreeBSD::Net::IOC::SIOCGWG)
       lines["Vlanreq"].should eq(sizeof(LibNet::Vlanreq))
       lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
