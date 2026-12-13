@@ -82,6 +82,30 @@ module FreeBSD::NVList
       {% end %}
     end
 
+    # Add an array of nested nvlists, one per item of `items`, each built
+    # by the block. An empty `items` raises `ArgumentError`.
+    #
+    # ```
+    # builder.nvlist_array("peers", peers) do |child, peer|
+    #   child.string("name", peer.name)
+    # end
+    # ```
+    def nvlist_array(key : String, items : Enumerable(T), & : Builder, T ->) : Nil forall T
+      children = items.map do |item|
+        child = Builder.new
+        yield child, item
+        child
+      end
+      raise ArgumentError.new("nvlist arrays cannot be empty: #{key}") if children.empty?
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        pointers = children.map(&.to_unsafe)
+        # Copies the children; they are destroyed below.
+        LibNv.nvlist_add_nvlist_array(@nvl, key, pointers.to_unsafe, pointers.size)
+      {% end %}
+    ensure
+      children.try &.each(&.close)
+    end
+
     # Add a nested nvlist built by the given block. The child builder is
     # owned by `self` after this call — do not call `#close` on it.
     def nvlist(key : String, & : Builder ->) : Nil

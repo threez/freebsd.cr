@@ -16,6 +16,22 @@ describe "FreeBSD::NVList arrays and iteration" do
     builder.try(&.close)
   end
 
+  it "builds arrays of nested nvlists" do
+    builder = FreeBSD::NVList::Builder.new
+    builder.nvlist_array("items", [{"a", 1}, {"b", 2}]) do |child, (name, id)|
+      child.string("name", name)
+      child.number("id", id.to_u64)
+      child.nvlist_array("tags", [name]) { |tag, value| tag.string("v", value) }
+    end
+    items = FreeBSD::NVList::PullParser.new(builder.to_unsafe).read_nvlist_array("items")
+    items.map(&.read_string("name")).should eq(["a", "b"])
+    items.map(&.read_number("id")).should eq([1_u64, 2_u64])
+    items[1].read_nvlist_array("tags").first.read_string("v").should eq("b")
+    expect_raises(ArgumentError, /empty/) { builder.nvlist_array("none", [] of Int32) { } }
+  ensure
+    builder.try(&.close)
+  end
+
   it "refuses empty arrays, which libnv cannot hold" do
     builder = FreeBSD::NVList::Builder.new
     expect_raises(ArgumentError, /empty/) { builder.number_array("n", [] of UInt64) }

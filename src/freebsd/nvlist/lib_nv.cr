@@ -36,6 +36,7 @@
 
     fun nvlist_add_number_array = FreeBSD_nvlist_add_number_array(nvl : Nvlist, name : LibC::Char*, value : UInt64*, nitems : LibC::SizeT) : Void
     fun nvlist_add_string_array = FreeBSD_nvlist_add_string_array(nvl : Nvlist, name : LibC::Char*, value : LibC::Char**, nitems : LibC::SizeT) : Void
+    fun nvlist_add_nvlist_array = FreeBSD_nvlist_add_nvlist_array(nvl : Nvlist, name : LibC::Char*, value : Nvlist*, nitems : LibC::SizeT) : Void
     fun nvlist_get_number_array = FreeBSD_nvlist_get_number_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : UInt64*
     fun nvlist_get_string_array = FreeBSD_nvlist_get_string_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : LibC::Char**
     fun nvlist_get_nvlist_array = FreeBSD_nvlist_get_nvlist_array(nvl : Nvlist, name : LibC::Char*, nitemsp : LibC::SizeT*) : Nvlist*

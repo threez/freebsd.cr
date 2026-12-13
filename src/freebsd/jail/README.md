@@ -76,7 +76,7 @@ of the surrounding code stay reachable inside the block.
 | `mount "/usr/src", read_only: true`, `mount "/data", at: "/var/db"`, `mount_tmpfs`, `mount_devfs`, `mount_procfs`, `mount_fdescfs`, `mount spec` | not a parameter: filesystems mounted below `path` before the jail is created, see [`freebsd/mount`](../mount/README.md) |
 | `devfs_rules { include_ruleset 4; unhide "pf" }` | the jail's own devfs ruleset, defined before creation and set as `devfs_ruleset`, see [`freebsd/devfs`](../devfs/README.md) |
 | `cpus "0-3"`, `cpus 2..3, domains: 0, policy: :first_touch` | not a parameter: the jail's cpuset, set right after creation, see [`freebsd/cpuset`](../cpuset/README.md) |
-| `vnet_interface epair_b { address "192.0.2.2/24"; up }`, `loopback`, `default_route "192.0.2.1"`, `route "10.0.0.0/8", via: …`, `routes { blackhole … }` | not parameters: interfaces moved into the jail's vnet and configured there, lo0, and routes, right after creation (they imply `vnet`), see [`freebsd/net`](../net/README.md#jails) |
+| `vnet_interface epair_b { address "192.0.2.2/24"; up }`, `loopback`, `default_route "192.0.2.1"`, `route "10.0.0.0/8", via: …`, `routes { blackhole … }` | not parameters: interfaces moved into the jail's vnet and configured there, lo0, and routes, right after creation (they imply `vnet`); a wg interface's block also takes WireGuard directives (`private_key`, `peer`, …), see [`freebsd/net`](../net/README.md#jails) and [WireGuard](../net/README.md#wireguard) |
 
 ```crystal
 spec = FreeBSD::Jail.spec("db") do  # build without creating

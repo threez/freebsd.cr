@@ -3,7 +3,8 @@
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
 sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
-netgraph, rctl, mount, devfs, cpuset, routes and the audit event writer.
+netgraph, rctl, mount, devfs, cpuset, routes, WireGuard and the audit
+event writer.
 
 ## Completing jails and VMs
 
@@ -21,9 +22,10 @@ netgraph, rctl, mount, devfs, cpuset, routes and the audit event writer.
 
 ## Networking
 
-5. **WireGuard (if_wg)** — keys, peers, allowed IPs and endpoints. if_wg
-   is configured with nvlist ioctls (`SIOCSWG` / `SIOCGWG`), which the
-   nvlist binding already handles.
+5. ~~**WireGuard (if_wg)**~~ — done: `Net::WireGuard` keys, interface
+   and peer configuration over the nvlist ioctls, wg(8) / wg-quick(8)
+   config files, and wg directives in `Net.create` and jail
+   `vnet_interface` blocks.
 6. **lagg and carp** — link aggregation and redundant addresses, also in
    the net README's not-covered list.
 7. **ipfw and dummynet** — the other firewall, and the usual tool for
@@ -61,7 +63,7 @@ netgraph, rctl, mount, devfs, cpuset, routes and the audit event writer.
 
 ## Suggested order
 
-With mounts, devfs rulesets, cpusets and vnet routing done, the jail DSL
-is self-contained. Next: **devd events** (9), which also gives rctl's
-`devctl` action somewhere to go, or **WireGuard** (5) on top of the
-nvlist binding.
+With mounts, devfs rulesets, cpusets, vnet routing and WireGuard done,
+the jail DSL is self-contained. Next: **devd events** (9), which also
+gives rctl's `devctl` action somewhere to go, or **lagg and carp** (6) to
+round off networking.

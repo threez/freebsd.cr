@@ -73,6 +73,9 @@ nvlist null (how `Builder#field` encodes `nil`); `null?(key)` tests for null.
 ```crystal
 builder.number_array("ports", [22, 80])     # libnv has no empty arrays: [] raises ArgumentError
 builder.string_array("names", ["a", "b"])
+builder.nvlist_array("items", [1, 2]) do |child, item|  # one nested nvlist per item
+  child.number("id", item.to_u64)
+end
 
 pull.read_number_array("ports")   # => [22_u64, 80_u64]
 pull.read_string_array("names")   # => ["a", "b"]
