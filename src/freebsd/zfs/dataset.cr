@@ -6,9 +6,8 @@ module FreeBSD::ZFS
   # made through it). Call `#reload` to see changes made elsewhere. The
   # handle is released by `#close` or when the object is collected.
   abstract class Dataset
-    getter name : String
-
     {% if flag?(:freebsd) %}
+      getter name : String
       @handle : LibZFS::ZfsHandle
 
       # :nodoc:
@@ -44,6 +43,10 @@ module FreeBSD::ZFS
       def handle : LibZFS::ZfsHandle
         raise Error.new("zfs_open", "dataset #{@name} is closed") if @handle.null?
         @handle
+      end
+    {% else %}
+      def name : String
+        raise UnsupportedPlatformError.new
       end
     {% end %}
 

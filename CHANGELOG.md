@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- API docs publishing (GitHub Pages): `FreeBSD::ZFS::Dataset` and `Pool`
+  did not type-check on non-FreeBSD platforms (their `name` ivar was only
+  initialized inside a FreeBSD-only branch), which broke `crystal docs` on
+  the Linux runner since 15.1.16. CI now builds the docs on Linux for every
+  pull request.
+
 ## [15.1.22] - 2026-12-13
 
 ### Added
