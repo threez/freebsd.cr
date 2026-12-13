@@ -93,7 +93,7 @@ spec = FreeBSD::Jail.spec("build") do
   mount "/usr/src", read_only: true          # nullfs, same path inside
   mount "/data/build", at: "/var/db"         # nullfs elsewhere
   mount_tmpfs size: "2g"                     # /tmp, mode 1777
-  mount_devfs                                # /dev with ruleset 4 (devfsrules_jail)
+  mount_devfs                                # /dev, ruleset of devfs_rules or 4
   mount_procfs
   mount FreeBSD::Mount::Spec.fdescfs("/dev/fd")
 end

@@ -46,6 +46,11 @@ module FreeBSD::Jail
     # The filesystems declared with `mount` and friends; their paths are
     # inside the jail (relative to its `path`).
     getter mounts = [] of Mount::Spec
+    # The devfs rules declared with `devfs_rules`.
+    getter devfs_rules = [] of Devfs::Rule
+    @devfs_number : Int32? = nil
+    @devfs_number_given = false
+    @devfs_default_mounts = Set(Int32).new
 
     def initialize(@name : String? = nil)
       @params = [] of {String, String?}
@@ -73,11 +78,15 @@ module FreeBSD::Jail
     def create(*, descriptor : Bool = false, owning : Bool = false) : Handle
       rules = add_limits
       mounted = [] of Mount::Spec
+      defined_ruleset = nil
       begin
+        defined_ruleset = define_devfs_rules
         mounted = mount_all
         Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
       rescue ex
         mounted.reverse_each { |spec| Mount.unmount(spec.path, busy_timeout: 2.seconds) rescue nil }
+        defined_ruleset.try { |set| set.clear rescue nil }
+        @devfs_number = nil unless @devfs_number_given
         rules.each { |rule| Rctl.remove(rule) rescue nil }
         raise ex
       end
@@ -91,9 +100,21 @@ module FreeBSD::Jail
         yield handle
       ensure
         handle.close
-        unmount
-        remove_limits
+        teardown
       end
+    end
+
+    # Undoes what creating the jail set up besides the jail itself: unmounts
+    # its filesystems, deletes the devfs ruleset of `devfs_rules` and removes
+    # its rctl limits. `Jail.with` does this itself; call it after removing a
+    # persistent jail created from the spec.
+    def teardown : Nil
+      unmount
+      if (number = @devfs_number) && !@devfs_rules.empty?
+        Devfs.ruleset(number).clear rescue nil
+        @devfs_number = nil unless @devfs_number_given
+      end
+      remove_limits
     end
 
     # --- escape hatch -------------------------------------------------------
@@ -276,10 +297,59 @@ module FreeBSD::Jail
       mount(Mount::Spec.tmpfs(at, size: size, mode: mode, uid: uid, gid: gid, inodes: inodes))
     end
 
-    # Mounts devfs(5) inside the jail, filtered by devfs ruleset `ruleset`
-    # (default 4, `devfsrules_jail`, as jail(8)'s `mount.devfs`).
-    def mount_devfs(at : String | Path = "/dev", *, ruleset : Int? = 4) : self
-      mount(Mount::Spec.devfs(at, ruleset: ruleset))
+    # Mounts devfs(5) inside the jail, filtered by devfs ruleset `ruleset`.
+    # Without one it uses the ruleset of `devfs_rules`, else the
+    # `devfs_ruleset` parameter, else 4 (`devfsrules_jail`), like jail(8)'s
+    # `mount.devfs`. `ruleset: 0` mounts it unfiltered.
+    def mount_devfs(at : String | Path = "/dev", *, ruleset : Int? = nil) : self
+      @devfs_default_mounts << @mounts.size if ruleset.nil?
+      mount(Mount::Spec.devfs(at, ruleset: ruleset.try { |number| number.zero? ? nil : number }))
+    end
+
+    # --- devfs rules ---------------------------------------------------------
+
+    # Declares the devfs ruleset of the jail (see `FreeBSD::Devfs::Rules`):
+    # defined before the jail is created (as `number`, or the first free
+    # number from 1000 on), set as its `devfs_ruleset`, used by
+    # `mount_devfs`, and deleted again by `Jail.with` / `#teardown`.
+    #
+    # ```
+    # devfs_rules do
+    #   include_ruleset 4 # devfsrules_jail
+    #   unhide "pf", "bpf*"
+    # end
+    # ```
+    def devfs_rules(number : Int? = nil, &) : self
+      rules = Devfs::Rules.new
+      with rules yield rules
+      @devfs_rules.concat(rules.entries)
+      if number
+        @devfs_number = number.to_i32
+        @devfs_number_given = true
+      end
+      self
+    end
+
+    # The devfs ruleset number `devfs_rules` uses: the one given, or the one
+    # picked when the jail was created (nil before that).
+    def devfs_rules_number : Int32?
+      @devfs_number
+    end
+
+    private def define_devfs_rules : Devfs::Ruleset?
+      return if @devfs_rules.empty?
+      number = @devfs_number ||= Devfs.free_number.to_i32
+      set = Devfs.ruleset(number)
+      set.replace(@devfs_rules)
+      set("devfs_ruleset", number.to_s)
+      set
+    end
+
+    private def default_devfs_ruleset : Int32
+      if !@devfs_rules.empty? && (number = @devfs_number)
+        return number
+      end
+      self["devfs_ruleset"].try(&.to_i?) || 4
     end
 
     # Mounts procfs(5) inside the jail.
@@ -296,7 +366,11 @@ module FreeBSD::Jail
     def host_mounts : Array(Mount::Spec)
       return [] of Mount::Spec if @mounts.empty?
       root = self["path"] || raise ArgumentError.new("a jail with mounts needs a path")
-      @mounts.map { |spec| spec.relocate(Path[root].join(spec.path.lchop('/')).to_s) }
+      @mounts.map_with_index do |spec, index|
+        host = spec.relocate(Path[root].join(spec.path.lchop('/')).to_s)
+        host.option("ruleset", default_devfs_ruleset) if @devfs_default_mounts.includes?(index)
+        host
+      end
     end
 
     # Unmounts this spec's filesystems (innermost first), skipping those that

@@ -35,6 +35,7 @@ end
 
 require "./rctl"
 require "./mount"
+require "./devfs"
 require "./jail/errors"
 require "./jail/lib_jail"
 require "./jail/flags"
