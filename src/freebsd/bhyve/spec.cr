@@ -200,8 +200,14 @@ module FreeBSD::Bhyve
     # (`"tap0"`), `"netgraph"`, `"netmap:ix0"`, or `:slirp` (a user space
     # network stack; `hostfwd: ["tcp::2222-:22"]` forwards host ports).
     # `type` is `:virtio` (virtio-net, default) or `:e1000`.
-    def network(backend : String | Symbol = :slirp, type : Symbol = :virtio, mac : String? = nil,
-                hostfwd : (Array(String) | String)? = nil, slot : Int? = nil) : Nil
+    #
+    # With the `:netgraph` backend the interface attaches to a netgraph node:
+    # `path` (`"vmswitch:"`) and `peerhook` (a free hook there, e.g.
+    # `FreeBSD::Netgraph::Bridge#free_link`), optionally naming bhyve's own
+    # socket node and hook (`socket`, `hook`).
+    def network(backend : String | Symbol = :slirp, type : Symbol = :virtio, mac : String? = nil, # ameba:disable Metrics/CyclomaticComplexity
+                hostfwd : (Array(String) | String)? = nil, path : String? = nil, peerhook : String? = nil,
+                socket : String? = nil, hook : String? = nil, slot : Int? = nil) : Nil
       model = case type
               when :virtio then "virtio-net"
               when :e1000  then "e1000"
@@ -215,6 +221,15 @@ module FreeBSD::Bhyve
       if hostfwd
         invalid("hostfwd needs the :slirp backend") unless backend.to_s == "slirp"
         options["hostfwd"] = hostfwd.is_a?(Array) ? hostfwd.join(';') : hostfwd
+      end
+      if backend.to_s == "netgraph"
+        invalid("the netgraph backend needs path: and peerhook:") unless path && peerhook
+        options["path"] = path.ends_with?(':') ? path : "#{path}:"
+        options["peerhook"] = peerhook
+        options["socket"] = socket if socket
+        options["hook"] = hook if hook
+      elsif path || peerhook || socket || hook
+        invalid("path:, peerhook:, socket: and hook: are for the netgraph backend")
       end
       device(slot, model, options)
     end

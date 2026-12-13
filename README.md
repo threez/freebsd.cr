@@ -20,6 +20,7 @@ require "freebsd/pf"        # pf — firewall rules, tables and states
 require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
 require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans
 require "freebsd/netlink"   # netlink(4) client used by net and pf
+require "freebsd/netgraph"  # libnetgraph — netgraph nodes, ng_bridge, eifaces
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -87,6 +88,12 @@ Mix and match only what your application needs.
   description, IPv4/IPv6 addresses, bridge members, renames, and moving
   interfaces into vnet jails. Uses rtnetlink plus a few ioctls.
 
+- **`freebsd/netgraph`** — [libnetgraph] netgraph(4): nodes, hooks and
+  control messages (node-specific ones in ngctl's text form), and
+  Ethernet bridges with virtual interfaces and NIC uplinks, the netgraph
+  alternative to if_bridge + tap/epair; works with vnet jails, pf and
+  bhyve's netgraph network backend.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -105,6 +112,7 @@ Mix and match only what your application needs.
 [libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
 [pf]: https://man.freebsd.org/cgi/man.cgi?query=pf&sektion=4
 [bhyve]: https://man.freebsd.org/cgi/man.cgi?query=bhyve&sektion=8
+[libnetgraph]: https://man.freebsd.org/cgi/man.cgi?query=netgraph&sektion=3
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -146,6 +154,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/pf`](src/freebsd/pf/README.md)
 - [`freebsd/bhyve`](src/freebsd/bhyve/README.md)
 - [`freebsd/net`](src/freebsd/net/README.md)
+- [`freebsd/netgraph`](src/freebsd/netgraph/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

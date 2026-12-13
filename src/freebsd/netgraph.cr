@@ -1,0 +1,26 @@
+# Entry point for netgraph(4) bindings on libnetgraph(3): nodes, hooks and
+# messages (generic ones in binary, node-specific ones in ngctl's text
+# form, which the kernel parses), and `Netgraph::Bridge` for Ethernet
+# bridges with virtual interfaces and NIC uplinks, the netgraph
+# alternative to if_bridge + tap/epair.
+#
+# ```
+# require "freebsd/netgraph"
+#
+# FreeBSD::Netgraph.nodes.map(&.type) # ngctl list
+# switch = FreeBSD::Netgraph::Bridge.create("vmswitch") { eiface "jail0" }
+# switch.node.msg("getstats 0") # ngctl msg vmswitch: getstats 0
+# switch.destroy
+# ```
+#
+# Everything needs root (ng_socket.ko is loaded on first use).
+module FreeBSD::Netgraph
+  # True when running on a platform with netgraph (FreeBSD).
+  SUPPORTED = {{ flag?(:freebsd) }}
+end
+
+require "./net"
+require "./netgraph/errors"
+require "./netgraph/lib_netgraph"
+require "./netgraph/node"
+require "./netgraph/bridge"
