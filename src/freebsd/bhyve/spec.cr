@@ -79,6 +79,26 @@ module FreeBSD::Bhyve
       @limits.concat(limits.entries)
     end
 
+    # Pins vCPU `vcpu` to host CPUs `cpus` (`-p vcpu:cpu`, bhyve_config
+    # `vcpu.N.cpuset`): `pin 0, 2`, `pin 1, "4-5"`.
+    def pin(vcpu : Int, cpus : Cpuset::CPUs) : Nil
+      invalid("vcpu must be 0..#{UInt16::MAX - 2}") unless 0 <= vcpu < UInt16::MAX - 1
+      list = Cpuset.list(cpus)
+      invalid("pin needs at least one host CPU") if list.empty?
+      @globals["vcpu.#{vcpu}.cpuset"] = list.join(',')
+    end
+
+    # Bounds the whole bhyve process (vCPU and device threads) to host CPUs
+    # `cpus`, right after it starts (cpuset(2)); see `Guest#cpuset`.
+    def host_cpus(cpus : Cpuset::CPUs) : Nil
+      list = Cpuset.list(cpus)
+      invalid("host_cpus needs at least one CPU") if list.empty?
+      @host_cpu_list = list
+    end
+
+    # The host CPUs of `host_cpus`, if any.
+    getter host_cpu_list : Array(Int32)? = nil
+
     # Wires guest memory (it cannot be swapped out, `-S`).
     def wire_memory(value : Bool = true) : Nil
       flag("memory.wired", value)

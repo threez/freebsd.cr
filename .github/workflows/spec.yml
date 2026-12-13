@@ -72,7 +72,7 @@ jobs:
             [ "$(sysctl -n kern.racct.enable)" = 1 ] || { echo "kern.racct.enable is not 1 after the reboot"; exit 1; }
             crystal tool format --check
             ./bin/ameba
-            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/sandbox spec/spec_helper_spec.cr
+            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/sandbox spec/spec_helper_spec.cr
             # bhyve boots real guests (nested virtualization): run it on its own,
             # verbosely and with a time limit, so a stuck guest shows by name.
             # Not every runner exposes hardware virtualization to this VM; say

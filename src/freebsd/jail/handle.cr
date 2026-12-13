@@ -133,6 +133,12 @@ module FreeBSD::Jail
       Rctl.add(spec.rules_for(name)) unless spec.limits.empty?
     end
 
+    # This jail as a cpuset target: `jail.cpuset.cpus`, `jail.cpuset.cpus =
+    # "0-1"`. See `FreeBSD::Cpuset`.
+    def cpuset : Cpuset::Target
+      Cpuset.jail(@jid)
+    end
+
     # This jail as an rctl subject: its resource usage (`rctl.usage`), its
     # rules (`rctl.rules`) and limits (`rctl.limit { ... }`, `rctl.unlimit`).
     # See `FreeBSD::Rctl`.

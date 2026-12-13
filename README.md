@@ -24,6 +24,7 @@ require "freebsd/netgraph"  # libnetgraph — netgraph nodes, ng_bridge, eifaces
 require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
+require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -111,6 +112,10 @@ Mix and match only what your application needs.
   unhide, owner, group, mode, include), apply them to devfs mounts, load
   devfs.rules(5); jail specs define their own ruleset with `devfs_rules`.
 
+- **`freebsd/cpuset`** — [cpuset] CPU affinity and NUMA domain policy for
+  processes, threads, jails, sets and IRQs; jail specs take `cpus`, bhyve
+  specs pin vCPUs (`pin`) and the bhyve process (`host_cpus`).
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -133,6 +138,7 @@ Mix and match only what your application needs.
 [rctl]: https://man.freebsd.org/cgi/man.cgi?query=rctl&sektion=8
 [nmount]: https://man.freebsd.org/cgi/man.cgi?query=nmount&sektion=2
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
+[cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -178,6 +184,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/rctl`](src/freebsd/rctl/README.md)
 - [`freebsd/mount`](src/freebsd/mount/README.md)
 - [`freebsd/devfs`](src/freebsd/devfs/README.md)
+- [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

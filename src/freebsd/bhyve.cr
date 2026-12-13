@@ -31,6 +31,7 @@ module FreeBSD::Bhyve
 end
 
 require "./rctl"
+require "./cpuset"
 require "./bhyve/errors"
 require "./bhyve/lib_vmmapi"
 require "./bhyve/vm"

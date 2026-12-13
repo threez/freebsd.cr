@@ -48,6 +48,8 @@ module FreeBSD::Jail
     getter mounts = [] of Mount::Spec
     # The devfs rules declared with `devfs_rules`.
     getter devfs_rules = [] of Devfs::Rule
+    @cpus : Array(Int32)? = nil
+    @domains : {Array(Int32), Cpuset::Policy}? = nil
     @devfs_number : Int32? = nil
     @devfs_number_given = false
     @devfs_default_mounts = Set(Int32).new
@@ -82,7 +84,9 @@ module FreeBSD::Jail
       begin
         defined_ruleset = define_devfs_rules
         mounted = mount_all
-        Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
+        handle = Jail.create_pairs(@params.dup, descriptor || owning ? owning : nil)
+        apply_cpus(handle)
+        handle
       rescue ex
         mounted.reverse_each { |spec| Mount.unmount(spec.path, busy_timeout: 2.seconds) rescue nil }
         defined_ruleset.try { |set| set.clear rescue nil }
@@ -304,6 +308,34 @@ module FreeBSD::Jail
     def mount_devfs(at : String | Path = "/dev", *, ruleset : Int? = nil) : self
       @devfs_default_mounts << @mounts.size if ruleset.nil?
       mount(Mount::Spec.devfs(at, ruleset: ruleset.try { |number| number.zero? ? nil : number }))
+    end
+
+    # --- CPUs ----------------------------------------------------------------
+
+    # Bounds the jail to `cpus` (cpuset(1) `-j`), set right after it is
+    # created, before anything runs in it: `cpus "0-3"`, `cpus 2..3`,
+    # `cpus [0, 2]`. Its memory domain policy too, with `domains:`.
+    def cpus(cpus : Cpuset::CPUs, *, domains : Cpuset::CPUs? = nil,
+             policy : Cpuset::Policy = Cpuset::Policy::RoundRobin) : self
+      @cpus = Cpuset.list(cpus)
+      @domains = domains.try { |list| {Cpuset.list(list), policy} }
+      self
+    end
+
+    # The CPUs declared with `cpus`, if any.
+    def cpu_list : Array(Int32)?
+      @cpus
+    end
+
+    # Applies `cpus` to the new jail; removes the jail if the kernel refuses.
+    private def apply_cpus(handle : Handle) : Nil
+      return unless cpus = @cpus
+      target = Cpuset.jail(handle.jid)
+      target.pin(cpus)
+      @domains.try { |(list, policy)| target.set_domains(list, policy) }
+    rescue ex
+      handle.remove rescue nil
+      raise ex
     end
 
     # --- devfs rules ---------------------------------------------------------

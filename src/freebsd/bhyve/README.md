@@ -133,6 +133,11 @@ action: :throttle }`. They are added right after bhyve starts and go away
 when it exits; `guest.rctl.usage` reads the current cost. This needs
 `kern.racct.enable=1`; see [`freebsd/rctl`](../rctl/README.md).
 
+CPUs: `pin 0, 2` pins vCPU 0 to host CPU 2 (bhyve `-p`, `vcpu.0.cpuset`),
+`host_cpus "2-3"` bounds the whole bhyve process right after it starts, and
+`guest.cpuset` reads or changes it later; see
+[`freebsd/cpuset`](../cpuset/README.md).
+
 ## VMs in the kernel
 
 ```crystal
@@ -166,5 +171,5 @@ All errors are `FreeBSD::Bhyve::Error`, with `op` and the `errno`:
 
 ## Not covered
 
-Snapshots (`bhyvectl --checkpoint`), vCPU pinning (`-p`), NUMA domains,
+Snapshots (`bhyvectl --checkpoint`), NUMA domains,
 TPM, and reading or writing guest registers and memory.

@@ -75,6 +75,7 @@ of the surrounding code stay reachable inside the block.
 | `limit :memoryuse, "512m"` / `limits { maxproc 50 }` | not a parameter: rctl(8) rules for the jail, see [`freebsd/rctl`](../rctl/README.md) |
 | `mount "/usr/src", read_only: true`, `mount "/data", at: "/var/db"`, `mount_tmpfs`, `mount_devfs`, `mount_procfs`, `mount_fdescfs`, `mount spec` | not a parameter: filesystems mounted below `path` before the jail is created, see [`freebsd/mount`](../mount/README.md) |
 | `devfs_rules { include_ruleset 4; unhide "pf" }` | the jail's own devfs ruleset, defined before creation and set as `devfs_ruleset`, see [`freebsd/devfs`](../devfs/README.md) |
+| `cpus "0-3"`, `cpus 2..3, domains: 0, policy: :first_touch` | not a parameter: the jail's cpuset, set right after creation, see [`freebsd/cpuset`](../cpuset/README.md) |
 
 ```crystal
 spec = FreeBSD::Jail.spec("db") do  # build without creating
