@@ -61,7 +61,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
       vm.stats(0).values.sum.should be > 0
 
       guest.poweroff
-      guest.wait.should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
+      finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
       guest.running?.should be_false
       FreeBSD::Bhyve.exists?(name).should be_true # the VM outlives bhyve
       vm.close
@@ -79,7 +79,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
     guest, _console = start_capturing(uefi_spec(name) { })
     begin
       guest.reset
-      guest.wait.should eq(FreeBSD::Bhyve::ExitReason::Rebooted)
+      finished(guest).should eq(FreeBSD::Bhyve::ExitReason::Rebooted)
     ensure
       guest.destroy
     end
@@ -87,7 +87,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
     name = test_vm("kill")
     guest, _console = start_capturing(uefi_spec(name) { })
     guest.kill
-    guest.wait.should eq(FreeBSD::Bhyve::ExitReason::Killed)
+    finished(guest).should eq(FreeBSD::Bhyve::ExitReason::Killed)
     FreeBSD::Bhyve.exists?(name).should be_true
     guest.destroy
     FreeBSD::Bhyve.exists?(name).should be_false
@@ -95,7 +95,7 @@ describe "FreeBSD::Bhyve::Guest (root)" do
     name = test_vm("dop")
     guest, _console = start_capturing(uefi_spec(name, &.destroy_on_poweroff))
     guest.poweroff
-    guest.wait.should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
+    finished(guest).should eq(FreeBSD::Bhyve::ExitReason::PoweredOff)
     FreeBSD::Bhyve.exists?(name).should be_false
   end
 

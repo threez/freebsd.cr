@@ -47,4 +47,7 @@ jobs:
             crystal build lib/ameba/src/cli.cr -o bin/ameba
             crystal tool format --check
             ./bin/ameba
-            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/bhyve spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
+            crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/privdrop spec/privsep spec/sandbox spec/spec_helper_spec.cr
+            # bhyve boots real guests (nested virtualization): run it on its own,
+            # verbosely and with a time limit, so a stuck guest shows by name.
+            timeout 900 crystal spec -D without_mt --verbose spec/bhyve

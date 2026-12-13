@@ -24,3 +24,12 @@ def bhyve_dump(args : Array(String)) : Hash(String, String)
   raise "bhyve config.dump failed: #{error}" if output.empty?
   output.to_s.lines.to_h { |line| key, _, value = line.partition('='); {key, value} }.reject("config.dump")
 end
+
+# Waits for a guest's bhyve to exit, failing (instead of hanging the suite)
+# after `timeout`.
+def finished(guest : FreeBSD::Bhyve::Guest, timeout : Time::Span = 60.seconds) : FreeBSD::Bhyve::ExitReason
+  guest.wait(timeout) || begin
+    guest.kill rescue nil
+    fail "bhyve #{guest.name} still runs after #{timeout}: #{guest.error_output}"
+  end
+end
