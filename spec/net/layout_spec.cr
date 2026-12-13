@@ -1,0 +1,65 @@
+require "./spec_helper"
+
+# Checks the mirrored structs and ioctl numbers against the system headers.
+describe "FreeBSD::Net kernel interface layout" do
+  it "matches <net/if.h> and <net/if_bridgevar.h>" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    cc = ["/usr/bin/cc", "/usr/bin/clang"].find { |path| File::Info.executable?(path) }
+    pending!("no C compiler") unless cc
+    dir = File.tempname("crnet_layout")
+    Dir.mkdir_p(dir)
+    begin
+      source = File.join(dir, "probe.c")
+      binary = File.join(dir, "probe")
+      File.write(source, <<-'C')
+        #include <sys/types.h>
+        #include <sys/ioctl.h>
+        #include <sys/socket.h>
+        #include <sys/sockio.h>
+        #include <net/if.h>
+        #include <net/ethernet.h>
+        #include <net/if_bridgevar.h>
+        #include <net/if_vlan_var.h>
+        #include <stdio.h>
+        #include <stddef.h>
+        #define S(n, t) printf("%s %zu\n", n, sizeof(struct t))
+        #define O(n, t, f) printf("%s %zu\n", n, offsetof(struct t, f))
+        #define I(x) printf("%s %lu\n", #x, (unsigned long)(x))
+        int main(void) {
+          S("Ifreq", ifreq); S("Ifdrv", ifdrv); S("Ifbreq", ifbreq); S("Ifbifconf", ifbifconf);
+          O("Ifreq.data", ifreq, ifr_ifru); O("Ifdrv.data", ifdrv, ifd_data); O("Ifbreq.pvid", ifbreq, ifbr_pvid);
+          O("Ifbifconf.buf", ifbifconf, ifbic_ifbicu);
+          I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC); I(SIOCGETVLAN); S("Vlanreq", vlanreq);
+          I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
+          return 0;
+        }
+        C
+      Process.run(cc, [source, "-o", binary], error: STDERR).success?.should be_true
+      lines = `#{binary}`.lines.to_h { |line| key, value = line.split(' ', 2); {key, value.to_u64} }
+      lines["Ifreq"].should eq(sizeof(LibNet::Ifreq))
+      lines["Ifreq"].should eq(sizeof(LibNet::IfreqJid))
+      lines["Ifdrv"].should eq(sizeof(LibNet::Ifdrv))
+      lines["Ifbreq"].should eq(sizeof(LibNet::Ifbreq))
+      lines["Ifbifconf"].should eq(sizeof(LibNet::Ifbifconf))
+      lines["Ifreq.data"].should eq(offsetof(LibNet::Ifreq, @data))
+      lines["Ifreq.data"].should eq(offsetof(LibNet::IfreqJid, @jid))
+      lines["Ifdrv.data"].should eq(offsetof(LibNet::Ifdrv, @data))
+      lines["Ifbreq.pvid"].should eq(offsetof(LibNet::Ifbreq, @pvid))
+      lines["Ifbifconf.buf"].should eq(offsetof(LibNet::Ifbifconf, @buf))
+      lines["SIOCSIFNAME"].should eq(FreeBSD::Net::IOC::SIOCSIFNAME)
+      lines["SIOCSIFVNET"].should eq(FreeBSD::Net::IOC::SIOCSIFVNET)
+      lines["SIOCSIFRVNET"].should eq(FreeBSD::Net::IOC::SIOCSIFRVNET)
+      lines["SIOCSDRVSPEC"].should eq(FreeBSD::Net::IOC::SIOCSDRVSPEC)
+      lines["SIOCGDRVSPEC"].should eq(FreeBSD::Net::IOC::SIOCGDRVSPEC)
+      lines["SIOCGETVLAN"].should eq(FreeBSD::Net::IOC::SIOCGETVLAN)
+      lines["Vlanreq"].should eq(sizeof(LibNet::Vlanreq))
+      lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
+      lines["BRDGDEL"].should eq(FreeBSD::Net::IOC::BRDGDEL)
+      lines["BRDGGIFS"].should eq(FreeBSD::Net::IOC::BRDGGIFS)
+    ensure
+      FileUtils.rm_rf(dir) if dir
+    end
+  end
+end
