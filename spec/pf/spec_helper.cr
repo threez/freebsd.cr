@@ -31,7 +31,9 @@ if PF_ROOT
   Process.run("/sbin/kldload", ["-n", "pf"])
   Spec.after_suite do
     next unless Process.pid == PF_SPEC_PID
-    FreeBSD::PF.anchor_paths(PF_TEST_ANCHOR).reverse.each do |path|
+    # The anchor may be gone already when every spec cleaned up after itself.
+    paths = FreeBSD::PF.anchor?(PF_TEST_ANCHOR) ? FreeBSD::PF.anchor_paths(PF_TEST_ANCHOR) : [] of String
+    paths.reverse_each do |path|
       FreeBSD::PF.flush(path, tables: true) rescue nil
     end
     FreeBSD::PF.flush(PF_TEST_ANCHOR, tables: true) rescue nil
