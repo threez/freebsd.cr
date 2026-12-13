@@ -66,7 +66,7 @@ fs = FreeBSD::ZFS.filesystem("tank/www")
 fs.children                              # direct child filesystems/volumes
 fs.descendants                           # all of them, in name order
 fs.snapshots                             # oldest first
-fs.parent                                # => #<Filesystem tank>
+fs.parent                                # => #<FreeBSD::ZFS::Filesystem tank>
 fs.pool                                  # => #<FreeBSD::ZFS::Pool tank>
 ```
 
@@ -155,7 +155,7 @@ FreeBSD::ZFS.snapshot("tank/www@manual") { user "com.example:why", "upgrade" }
 snap.dataset_name                             # => "tank/www"
 snap.created_at
 
-fs.rollback(snap)                             # to the latest snapshot
+fs.rollback(snap)                             # latest snapshot only (BusyError otherwise)
 fs.rollback("weekly", destroy_newer: true)    # zfs rollback -r
 
 clone = snap.clone("tank/www-test") { mountpoint "/www-test" }
