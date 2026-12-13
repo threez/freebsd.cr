@@ -15,6 +15,7 @@ require "freebsd/privsep"   # privilege-separated process graphs with typed RPC
 require "freebsd/nvlist"    # libnv — named-value lists
 require "freebsd/privdrop"  # setuid/setgid/chroot helpers
 require "freebsd/jail"      # libjail — create, inspect and remove jails
+require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -60,6 +61,11 @@ Mix and match only what your application needs.
   update and remove jails using jail(8) parameter names, with kernel type
   checking of every parameter and the kernel's own error messages.
 
+- **`freebsd/zfs`** — [libzfs] ZFS management. Create, inspect, update and
+  destroy filesystems, volumes and snapshots with a property DSL; rollback,
+  clone, promote, holds, send/receive and jail delegation; pool status, vdev
+  tree, scrub, and pool create / export / import / destroy with a layout DSL.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -75,6 +81,7 @@ Mix and match only what your application needs.
 [OpenBSM]: https://github.com/openbsm/openbsm
 [OCSF]: https://schema.ocsf.io
 [libjail]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
+[libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -112,6 +119,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/nvlist`](src/freebsd/nvlist/README.md)
 - [`freebsd/privdrop`](src/freebsd/privdrop/README.md)
 - [`freebsd/jail`](src/freebsd/jail/README.md)
+- [`freebsd/zfs`](src/freebsd/zfs/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development
