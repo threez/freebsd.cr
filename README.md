@@ -27,6 +27,7 @@ require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount 
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
 require "freebsd/sysctl"    # sysctl(3) — typed kernel state and tunables
 require "freebsd/devd"      # devd(8) events — device, interface, ZFS and rctl notifications
+require "freebsd/mac"       # MAC policies — ugidfw rules, portacl, mac_do
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
 
@@ -131,6 +132,11 @@ Mix and match only what your application needs.
   ZFS events, …) with filters, a fiber channel, and rctl's `devctl`
   action decoded into the matched rule, process and jail.
 
+- **`freebsd/mac`** — [MAC] policies next to Capsicum and jails:
+  mac_bsdextended file system rules (ugidfw, via libugidfw, with a DSL),
+  mac_portacl low-port rules and mac_do credential rules for mdo(1);
+  loading the modules; jail specs take `mac_do` rules.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -156,6 +162,7 @@ Mix and match only what your application needs.
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
 [sysctl]: https://man.freebsd.org/cgi/man.cgi?query=sysctl&sektion=3
 [devd]: https://man.freebsd.org/cgi/man.cgi?query=devd&sektion=8
+[MAC]: https://man.freebsd.org/cgi/man.cgi?query=mac&sektion=4
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -204,6 +211,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
 - [`freebsd/sysctl`](src/freebsd/sysctl/README.md)
 - [`freebsd/devd`](src/freebsd/devd/README.md)
+- [`freebsd/mac`](src/freebsd/mac/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

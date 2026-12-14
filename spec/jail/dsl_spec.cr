@@ -69,6 +69,17 @@ describe FreeBSD::Jail::Spec do
     spec.has_key?("vnet").should be_false
   end
 
+  it "records mac_do rules and mode" do
+    spec = FreeBSD::Jail.spec("mdo") do
+      mac_do " uid=1001 > uid=0 ; gid=0>uid=0,gid=*"
+    end
+    spec["mac.do.rules"].should eq("uid=1001>uid=0;gid=0>uid=0,gid=*")
+    built = FreeBSD::Jail.spec { mac_do FreeBSD::MAC::Do.build { allow uid: 7, to: :any }; mac_do :inherit }
+    built["mac.do.rules"].should eq("uid=7>any")
+    built["mac.do"].should eq("inherit")
+    expect_raises(FreeBSD::MAC::InvalidError) { FreeBSD::Jail.spec { mac_do "uid=root>uid=0" } }
+  end
+
   it "lets a later directive replace an earlier one" do
     spec = FreeBSD::Jail.spec do
       hostname "a"

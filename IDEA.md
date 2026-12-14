@@ -52,8 +52,9 @@ event writer.
 
 ## Security
 
-13. **MAC framework** — mac_bsdextended (ugidfw rules), mac_portacl and
-    mac_do policies alongside Capsicum and jails.
+13. ~~**MAC framework**~~ — done: `FreeBSD::MAC` with mac_bsdextended
+    (ugidfw rules via libugidfw), mac_portacl and mac_do rules, and
+    `mac_do` in jail specs.
 
 ## Less central
 
