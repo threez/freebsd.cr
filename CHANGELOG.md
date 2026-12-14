@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.34] - 2026-12-14
+
+### Added
+
+- Reading audit records in `FreeBSD::Audit`: `Audit::Trail` parses BSM
+  records and tokens in Crystal (header, subject/process incl. `_ex` and
+  64-bit, path, attribute, argument, return with BSM→local `Errno`, text,
+  exec args/env, IP addresses and ports, sockets, sequence, exit, groups,
+  IPC, rights, privilege, zonename → `Record#jail`, opaque/data, trailer)
+  with praudit-style `to_s` / `to_line`; `Trail.each_record` / `records` /
+  `parse` / `files` / `current`, `Trail::Reader` for any IO (with
+  auditd's file tokens) and `Trail::Filter` (events, classes, auid, euid,
+  ruid, pid, jail, success, time range). `Audit::Pipe` reads auditpipe(4)
+  with local preselection (`classes:`, `non_attributable:`,
+  `preselect_auid`), queue limits, flush and stats, fiber-friendly.
+  `Audit.event_info`, `event_classes`, `class_mask` and `class_names` read
+  audit_event(5) and audit_class(5).
+
 ## [15.1.33] - 2026-12-14
 
 ### Added

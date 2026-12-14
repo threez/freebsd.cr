@@ -2,7 +2,8 @@
 
 BSM audit helpers for Crystal on FreeBSD: write structured audit events to the
 FreeBSD audit subsystem using `libbsm`, with event types mapped from the
-[OCSF schema](https://schema.ocsf.io).
+[OCSF schema](https://schema.ocsf.io), and read them back: BSM trail files
+and live records from auditpipe(4) (see [Reading audit records](#reading-audit-records)).
 
 ```crystal
 require "freebsd/audit"
@@ -187,18 +188,97 @@ flags:aa
 - The writing process needs access to the audit pipe; typically root or the
   `audit` group
 
-## Reading the audit trail
+## Reading audit records
+
+`FreeBSD::Audit::Trail` parses BSM records in Crystal (no libbsm parsing
+calls): headers, subjects and processes (`_ex` with IPv6 terminals, 64-bit
+forms), paths, attributes, arguments, returns, text, exec arguments and
+environment, IP addresses and ports, sockets (inet, inet6, unix, extended),
+sequence, exit, groups, IPC, capability rights, privilege use, jail names
+(`zonename`), opaque/data and the trailer. Tokens it does not know end the
+record's decoding instead of guessing a size.
+
+```crystal
+require "freebsd/audit"
+
+FreeBSD::Audit::Trail.each_record("/var/audit/current") do |record|
+  record.event_name  # => "AUE_EXECVE" (audit_event(5); the number if unknown)
+  record.description # => "execve(2)"
+  record.classes     # => ["pc", "ex"]
+  record.time        # => 2026-12-13 22:00:00.144 UTC
+  record.subject     # => Trail::Subject (auid, euid, egid, ruid, rgid, pid, session, terminal)
+  record.process     # => the target process token, if any
+  record.paths       # => ["/usr/bin/true"]
+  record.exec_args   # => ["/usr/bin/true", "-x"]
+  record.jail        # => "web" (nil on the host)
+  record.success?    # => false
+  record.error       # => Errno::EACCES (BSM error numbers converted)
+  puts record        # praudit -n style, one token per line; record.to_line for praudit -l
+end
+```
+
+Every token is a `Trail::Token` subclass (`Header`, `Subject`, `PathToken`,
+`Attribute`, `Argument`, `Return`, `Text`, `ExecStrings`, `InAddr`,
+`IPort`, `SocketToken`, `Sequence`, `Exit`, `Groups`, `IPCToken`,
+`Rights`, `Privilege`, `ZoneName`, `Opaque`); `record.all(Trail::Argument)`
+and `record.first?(Trail::Exit)` pick tokens by kind.
+
+Files and filters:
+
+```crystal
+FreeBSD::Audit::Trail.files                # /var/audit trails, oldest first
+FreeBSD::Audit::Trail.current              # the file auditd is writing
+FreeBSD::Audit::Trail.records(path)        # all at once
+FreeBSD::Audit::Trail.parse(bytes)         # records from memory
+FreeBSD::Audit::Trail::Reader.new(STDIN)   # any IO, e.g. `auditreduce ... |`
+
+failures = FreeBSD::Audit::Trail::Filter.new(classes: ["lo", "aa"], success: false,
+  jail: "web", since: Time.utc - 1.hour)   # also events:, auid:, euid:, ruid:, pid:
+FreeBSD::Audit::Trail.each_record(path, failures) { |record| puts record.to_line }
+```
+
+`events:` takes numbers or names (`"execve"`, `"AUE_execve"`); `jail: ""`
+keeps host records only. The file tokens auditd writes at both ends of a
+trail are collected in `reader.file_tokens`.
+
+### Live records: auditpipe(4)
+
+`FreeBSD::Audit::Pipe` reads `/dev/auditpipe`. Each open pipe gets its own
+copy of committed records and, with `classes:`, its own preselection
+(audit_control(5) flags: `"lo,ex"`, `"+fw"` success only, `"-fr"` failure
+only, `"^ex"` remove). `classes:` also covers processes outside an audit
+session (auid -1: daemons, anything not started through a login) unless
+`non_attributable:` selects other classes for them. Needs root and auditing enabled (auditd running).
+Reading waits in the calling fiber only.
+
+```crystal
+FreeBSD::Audit::Pipe.open(classes: "ex,lo") do |pipe|
+  pipe.preselect_auid 1001, "all"       # everything one user does
+  pipe.each(FreeBSD::Audit::Trail::Filter.new(jail: "web")) do |record|
+    puts record.to_line
+  end
+end
+```
+
+`pipe.read` returns one record; `queue_length`, `queue_limit` (and
+`queue_limit_range`), `flush`, `stats` (inserts, reads, drops, truncates),
+`mode` and `preselection` expose the pipe's state. Records written with
+`Event.write` reach every pipe whatever its preselection.
+
+Events and classes come from audit_event(5) and audit_class(5):
+
+```crystal
+FreeBSD::Audit.event_info(23)          # => EventInfo(number: 23, name: "AUE_EXECVE", description: "execve(2)", classes: ["pc", "ex"])
+FreeBSD::Audit.event_info?("execve")   # by name, AUE_ prefix optional
+FreeBSD::Audit.event_classes           # => [EventClass(mask: 0x1, name: "fr", …), …]
+FreeBSD::Audit.class_mask("lo,+ex")    # => {success, failure} masks
+FreeBSD::Audit.class_names(0x40001000) # => ["lo", "ex"]
+```
+
+The command-line equivalents:
 
 ```sh
-# Human-readable output:
 praudit /var/audit/current
-
-# Filter to authentication events only:
 auditreduce -e 43002 /var/audit/current | praudit
-
-# Filter to all OCSF events (41001–47004):
-auditreduce -e 41001,43002,44001,46003 /var/audit/current | praudit
-
-# Follow in real time:
 praudit -f /dev/auditpipe
 ```

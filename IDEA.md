@@ -44,8 +44,9 @@ event writer.
    (`RctlEvent`).
 10. **libprocstat** — per-process open files, memory maps, threads and
     resource usage (what procstat(1) shows); pairs with rctl usage.
-11. **Reading audit trails** — auditpipe(4) and BSM record parsing; only
-    the writer exists today.
+11. ~~**Reading audit trails**~~ — done: `Audit::Trail` (BSM record and
+    token parser, trail files, filters) and `Audit::Pipe` (auditpipe(4)
+    with preselection).
 12. ~~**Generic sysctl**~~ — done: `FreeBSD::Sysctl` (typed get/set,
     OID metadata, subtree walking, common structs); rctl, bhyve, ZFS,
     net and cpuset use it.
