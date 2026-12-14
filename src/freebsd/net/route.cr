@@ -243,12 +243,11 @@ module FreeBSD::Net
   # Raise it with the `net.fibs` loader tunable (or sysctl, since 13.0).
   def self.fibs : Int32
     {% if flag?(:freebsd) %}
-      value = 0_i32
-      size = LibC::SizeT.new(sizeof(Int32))
-      if LibC.sysctlbyname("net.fibs", pointerof(value).as(Void*), pointerof(size), nil, 0) != 0
-        raise Error.from_errno("sysctl net.fibs")
+      begin
+        Sysctl.get_i64("net.fibs").to_i32
+      rescue ex : Sysctl::Error
+        raise Error.from_errno("sysctl net.fibs", ex.errno || Errno::EINVAL)
       end
-      value
     {% else %}
       raise UnsupportedPlatformError.new
     {% end %}

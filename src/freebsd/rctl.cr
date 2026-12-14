@@ -31,6 +31,7 @@ module FreeBSD::Rctl
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./sysctl"
 require "./rctl/errors"
 require "./rctl/lib_rctl"
 require "./rctl/resource"

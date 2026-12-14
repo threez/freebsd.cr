@@ -193,9 +193,8 @@
 
     $libzfs_config_ops : PoolConfigOps
 
-    # libc: libzfs_core reads vfs.zfs.version.ioctl and errx(3)s when it
-    # does not know the value, so it is checked up front.
-    fun sysctlbyname(name : LibC::Char*, oldp : Void*, oldlenp : LibC::SizeT*, newp : Void*, newlen : LibC::SizeT) : Int32
+    # libzfs_core reads vfs.zfs.version.ioctl and errx(3)s when it does not
+    # know the value, so it is checked up front (`Library.ioctl_version_known?`).
     ZFS_IOCVER_OZFS = 15
 
     # library

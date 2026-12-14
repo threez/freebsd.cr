@@ -26,6 +26,7 @@ module FreeBSD::Net
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./sysctl"
 require "./netlink"
 require "./net/errors"
 require "./net/lib_net"
