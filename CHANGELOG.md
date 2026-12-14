@@ -21,7 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `guest_memory_in_core`, `strict_io`, `verbose_msr`, `mptable`,
   `virtio_msix`, `enable_pci_bars`, `keyboard_layout`, `pc_testdev`.
 - `Bhyve::VM#vcpu` / `#vcpus` return a `Bhyve::Vcpu`: registers
-  (`vcpu[:rip]`, `vcpu[:rax] = …`, `#registers`), segment descriptors,
+  (`vcpu[:rip]`, `vcpu[:rax] = …`, `vcpu[:pdpte0]?`, `#registers` with those
+  the CPU offers), segment descriptors,
   capabilities (`#capabilities`, `#set_capability`), x2APIC mode, NMI
   injection, and suspending / resuming one vCPU for a debugger (like
   bhyvectl `--cpu`).

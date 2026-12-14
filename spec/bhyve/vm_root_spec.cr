@@ -51,6 +51,8 @@ describe "FreeBSD::Bhyve::VM (root)" do
       cpu[:rax] = 0xdead_beef
       cpu[:rip].should eq(0x1234)
       cpu.registers[FreeBSD::Bhyve::Register::Rax].should eq(0xdead_beef)
+      cpu.registers.size.should be > 30
+      cpu[:rip]?.should eq(0x1234)
       bhyvectl = IO::Memory.new
       Process.run("/usr/sbin/bhyvectl", ["--vm=#{name}", "--cpu=0", "--get-rip"], output: bhyvectl).success?.should be_true
       bhyvectl.to_s.should contain("0x0000000000001234")

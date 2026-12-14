@@ -128,9 +128,23 @@ module FreeBSD::Bhyve
       value
     end
 
-    # Every register (bhyvectl `--get-all`).
+    # The register, or nil when this CPU's hypervisor does not offer it
+    # (AMD SVM has no PDPTEs or entry instruction length, for one).
+    def []?(register : Register) : UInt64?
+      self[register]
+    rescue InvalidError
+      nil
+    end
+
+    # Every register this CPU offers (bhyvectl `--get-all`).
     def registers : Hash(Register, UInt64)
-      Register.values.to_h { |register| {register, self[register]} }
+      result = {} of Register => UInt64
+      Register.each do |register|
+        if value = self[register]?
+          result[register] = value
+        end
+      end
+      result
     end
 
     # The descriptor of a segment or descriptor table register.
