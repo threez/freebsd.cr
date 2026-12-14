@@ -19,6 +19,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Jail::Handle#processes` lists the processes in a jail.
 - `Capsicum::Capability::Rights#to_a` lists the named rights in a set.
 
+## [15.1.34] - 2026-12-14
+
+### Added
+
+- Reading audit records in `FreeBSD::Audit`: `Audit::Trail` parses BSM
+  records and tokens in Crystal (header, subject/process incl. `_ex` and
+  64-bit, path, attribute, argument, return with BSM→local `Errno`, text,
+  exec args/env, IP addresses and ports, sockets, sequence, exit, groups,
+  IPC, rights, privilege, zonename → `Record#jail`, opaque/data, trailer)
+  with praudit-style `to_s` / `to_line`; `Trail.each_record` / `records` /
+  `parse` / `files` / `current`, `Trail::Reader` for any IO (with
+  auditd's file tokens) and `Trail::Filter` (events, classes, auid, euid,
+  ruid, pid, jail, success, time range). `Audit::Pipe` reads auditpipe(4)
+  with local preselection (`classes:`, `non_attributable:`,
+  `preselect_auid`), queue limits, flush and stats, fiber-friendly.
+  `Audit.event_info`, `event_classes`, `class_mask` and `class_names` read
+  audit_event(5) and audit_class(5).
+
+## [15.1.33] - 2026-12-14
+
+### Added
+
+- `FreeBSD::MAC` (`require "freebsd/mac"`) for MAC framework policies:
+  `MAC::BSDExtended` — mac_bsdextended / ugidfw(8) rules through
+  libugidfw: `Rule.parse` / `#to_s` in ugidfw syntax, a `Rule.build` DSL
+  (`subject uid:/gid:/jail:`, `object uid:/gid:/filesys:/suid:/sgid:/
+  uid_of_subject:/gid_of_subject:/type:`, `negate:`, `not:`, `mode`),
+  typed readers, and the kernel list (`rules`, `rule?`, `add`, `set`,
+  `delete`, `clear`, `count`, `slots`, `enabled?`, `first_match`,
+  `logging`); `MAC::PortACL` — mac_portacl rules (`build` DSL with user
+  and group names, `parse` / `format`, `rules=`, `add`, `delete`) and its
+  sysctls; `MAC::Do` — mac_do rules for mdo(1) with a full parser of the
+  15.1 grammar (`from>to`, target flags, `*` / `.`), a `build` DSL and
+  `rules=`; `MAC.loaded?` / `MAC.load` for the policy modules.
+- Jail specs: `mac_do "uid=1001>uid=0"` (`mac.do.rules`, validated) and
+  `mac_do :inherit` / `:disable`.
+- `FreeBSD::MAC` reads and writes its sysctls through `FreeBSD::Sysctl`,
+  so writes are checked against the OID's kind and range first.
+
+## [15.1.32] - 2026-12-14
+
+### Added
+
+- `FreeBSD::Devd`: devd(8) events from its client socket
+  (`/var/run/devd.seqpacket.pipe`, or the `/var/run/devd.pipe` stream).
+  `Devd.open` / `Devd.listen` / `Devd.running?`; `Connection#receive`
+  (with timeout), `#wait_for`, `#each` (filtered by system / subsystem /
+  type, strings or regexes) and `#channel` for fibers. `Devd::Event.parse`
+  reads notifications (`!system=… subsystem=… type=…` with quoted data)
+  and device attach / detach / nomatch lines (`+`, `-`, `?`, with device,
+  parent, location and pnpinfo). `Devd::RctlEvent` decodes rctl's
+  `devctl` action (rule, pid, ruid, jail) via `Event#rctl`,
+  `Connection#each_rctl` and `#receive_rctl`.
+
 ## [15.1.31] - 2026-12-14
 
 ### Added

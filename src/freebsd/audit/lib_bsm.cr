@@ -80,6 +80,15 @@ require "socket"
     fun au_to_in_addr_ex(addr : LibC::In6Addr*) : AuToken
 
     # -------------------------------------------------------------------------
+    # BSM to local number conversions (for reading records)
+    # -------------------------------------------------------------------------
+
+    # BSM error number to local errno. Returns 0 on success, -1 if unknown.
+    fun au_bsm_to_errno(bsm_error : UInt8, errorp : Int32*) : Int32
+    fun au_bsm_to_domain(bsm_domain : UInt16, local_domainp : Int32*) : Int32
+    fun au_bsm_to_socket_type(bsm_socket_type : UInt16, local_socket_typep : Int32*) : Int32
+
+    # -------------------------------------------------------------------------
     # Helpers (libc functions not exposed by Crystal's stdlib on FreeBSD)
     # -------------------------------------------------------------------------
 

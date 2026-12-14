@@ -68,6 +68,7 @@ of the surrounding code stay reachable inside the block.
 | `allow :raw_sockets, :mount, :mount_devfs, "mount.zfs"` | `allow.raw_sockets`, `allow.mount`, `allow.mount.devfs`, `allow.mount.zfs` |
 | `deny :set_hostname` | `allow.noset_hostname` |
 | `sysvshm` / `sysvsem` / `sysvmsg` (`:new`, `:inherit`, `:disable`) | the same names |
+| `mac_do "uid=1001>uid=0"` (rules, validated), `mac_do :inherit` | `mac.do.rules`, `mac.do` (needs mac_do, see [`freebsd/mac`](../mac/README.md)) |
 | `persist` / `persist false` | `persist` / `nopersist` |
 | `meta "key", "value"` / `env "key", "value"` (`nil` removes) | `meta.key` / `env.key` (FreeBSD 15) |
 | `jid 42`, `osrelease "14.3-RELEASE"`, `osreldate 1403000` | the same names (create-only) |
