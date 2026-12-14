@@ -22,8 +22,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rules=`; `MAC.loaded?` / `MAC.load` for the policy modules.
 - Jail specs: `mac_do "uid=1001>uid=0"` (`mac.do.rules`, validated) and
   `mac_do :inherit` / `:disable`.
-  Its sysctls go through `FreeBSD::Sysctl`, so writes are checked
-  against the OID's kind and range first.
+- `FreeBSD::MAC` reads and writes its sysctls through `FreeBSD::Sysctl`,
+  so writes are checked against the OID's kind and range first.
+
+## [15.1.32] - 2026-12-14
+
+### Added
+
+- `FreeBSD::Devd`: devd(8) events from its client socket
+  (`/var/run/devd.seqpacket.pipe`, or the `/var/run/devd.pipe` stream).
+  `Devd.open` / `Devd.listen` / `Devd.running?`; `Connection#receive`
+  (with timeout), `#wait_for`, `#each` (filtered by system / subsystem /
+  type, strings or regexes) and `#channel` for fibers. `Devd::Event.parse`
+  reads notifications (`!system=… subsystem=… type=…` with quoted data)
+  and device attach / detach / nomatch lines (`+`, `-`, `?`, with device,
+  parent, location and pnpinfo). `Devd::RctlEvent` decodes rctl's
+  `devctl` action (rule, pid, ruid, jail) via `Event#rctl`,
+  `Connection#each_rctl` and `#receive_rctl`.
 
 ## [15.1.31] - 2026-12-14
 
