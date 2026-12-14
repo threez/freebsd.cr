@@ -17,6 +17,9 @@ require "freebsd/mac"
 
 ## Policy modules
 
+`loaded?` and `load` go through `FreeBSD::Kld`, so a policy compiled
+into the kernel counts as loaded.
+
 ```crystal
 FreeBSD::MAC.loaded?(:bsdextended)  # => false
 FreeBSD::MAC.load(:bsdextended)     # kldload mac_bsdextended (no-op when loaded)

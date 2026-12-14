@@ -27,6 +27,7 @@ module FreeBSD::Net
 end
 
 require "./sysctl"
+require "./kld"
 require "./netlink"
 require "./net/errors"
 require "./net/lib_net"

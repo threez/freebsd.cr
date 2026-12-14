@@ -1,9 +1,3 @@
-{% if flag?(:freebsd) %}
-  lib LibNetgraph
-    fun kldload(file : LibC::Char*) : LibC::Int
-  end
-{% end %}
-
 module FreeBSD::Netgraph
   # A netgraph Ethernet bridge (`ng_bridge`) with virtual interfaces
   # (`ng_eiface`) and NIC uplinks (`ng_ether`): the netgraph alternative to
@@ -216,7 +210,10 @@ module FreeBSD::Netgraph
   # The ng_ether node of a NIC (loads ng_ether.ko first).
   def self.ether(interface : String) : Node
     {% if flag?(:freebsd) %}
-      LibNetgraph.kldload("ng_ether")
+      begin
+        Kld.ensure_loaded("ng_ether")
+      rescue Kld::Error
+      end
     {% end %}
     node = node?("#{interface}:") || raise NotFoundError.new("ether", "no ng_ether node for #{interface}")
     raise InvalidError.new("ether", "#{interface}: is a #{node.type} node, not ether") unless node.type == "ether"

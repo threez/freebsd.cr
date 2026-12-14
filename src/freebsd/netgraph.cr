@@ -20,6 +20,7 @@ module FreeBSD::Netgraph
 end
 
 require "./net"
+require "./kld"
 require "./netgraph/errors"
 require "./netgraph/lib_netgraph"
 require "./netgraph/node"

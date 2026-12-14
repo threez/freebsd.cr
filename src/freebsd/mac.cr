@@ -24,6 +24,7 @@ module FreeBSD::MAC
 end
 
 require "./sysctl"
+require "./kld"
 require "./mac/errors"
 require "./mac/lib_mac"
 require "./mac/policy"

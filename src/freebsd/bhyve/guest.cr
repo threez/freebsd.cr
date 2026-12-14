@@ -295,11 +295,10 @@ module FreeBSD::Bhyve
     VM.exists?(name)
   end
 
-  # True when vmm.ko is loaded (`kldload vmm`): the kernel then has the
-  # `hw.vmm` sysctl tree.
+  # True when vmm.ko is loaded (`kldload vmm`) or built into the kernel.
   def self.available? : Bool
     {% if flag?(:freebsd) %}
-      !Sysctl.get_bytes?("hw.vmm.halt_detection").nil? rescue false
+      Kld.loaded?("vmm") rescue false
     {% else %}
       false
     {% end %}

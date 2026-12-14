@@ -6,8 +6,12 @@ module FreeBSD::MAC
   # True when the policy's module is loaded (or built into the kernel):
   # `:bsdextended`, `:portacl` or `:do`.
   def self.loaded?(policy : Symbol) : Bool
-    module_name(policy)
-    sysctl_exists?("security.mac.#{policy}.enabled")
+    name = module_name(policy)
+    {% if flag?(:freebsd) %}
+      Kld.loaded?(name)
+    {% else %}
+      false
+    {% end %}
   end
 
   # Loads the policy's kernel module (`kldload mac_<policy>`); does
@@ -16,10 +20,10 @@ module FreeBSD::MAC
     name = module_name(policy)
     return if loaded?(policy)
     {% if flag?(:freebsd) %}
-      # kldload(2) returns the new file id on success.
-      if LibMAC.kldload(name) < 0
-        errno = Errno.value
-        raise Error.build("kldload", "kldload #{name}: #{errno.message}", errno) unless errno.eexist?
+      begin
+        Kld.ensure_loaded(name)
+      rescue error : Kld::Error
+        raise Error.build("kldload", error.message.to_s, error.errno)
       end
     {% else %}
       raise UnsupportedPlatformError.new
@@ -28,15 +32,6 @@ module FreeBSD::MAC
 
   private def self.module_name(policy : Symbol) : String
     MODULES[policy]? || raise InvalidError.new("mac", "unknown policy #{policy.inspect} (#{MODULES.keys.join(", ")})")
-  end
-
-  # :nodoc:
-  def self.sysctl_exists?(name : String) : Bool
-    {% if flag?(:freebsd) %}
-      Sysctl.exists?(name)
-    {% else %}
-      false
-    {% end %}
   end
 
   # :nodoc:
