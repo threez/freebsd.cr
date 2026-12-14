@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.32] - 2026-12-14
+
+### Added
+
+- `FreeBSD::Devd`: devd(8) events from its client socket
+  (`/var/run/devd.seqpacket.pipe`, or the `/var/run/devd.pipe` stream).
+  `Devd.open` / `Devd.listen` / `Devd.running?`; `Connection#receive`
+  (with timeout), `#wait_for`, `#each` (filtered by system / subsystem /
+  type, strings or regexes) and `#channel` for fibers. `Devd::Event.parse`
+  reads notifications (`!system=… subsystem=… type=…` with quoted data)
+  and device attach / detach / nomatch lines (`+`, `-`, `?`, with device,
+  parent, location and pnpinfo). `Devd::RctlEvent` decodes rctl's
+  `devctl` action (rule, pid, ruid, jail) via `Event#rctl`,
+  `Connection#each_rctl` and `#receive_rctl`.
+
 ## [15.1.31] - 2026-12-14
 
 ### Added
