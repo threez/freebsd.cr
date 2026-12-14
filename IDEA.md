@@ -3,8 +3,9 @@
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
 sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
-netgraph, rctl, mount, devfs, cpuset, routes, WireGuard and the audit
-event writer.
+netgraph, rctl, mount, devfs, cpuset, routes, WireGuard, sysctl, devd
+events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
+(writer, trail and auditpipe reader).
 
 ## Completing jails and VMs
 
@@ -42,8 +43,10 @@ event writer.
    socket into typed events (notifications, attach/detach/nomatch) with
    filters and a fiber channel, and decodes rctl's `devctl` action
    (`RctlEvent`).
-10. **libprocstat** — per-process open files, memory maps, threads and
-    resource usage (what procstat(1) shows); pairs with rctl usage.
+10. ~~**libprocstat**~~ — done: `FreeBSD::Procstat` (processes, threads,
+    open files with sockets and rights, memory maps, argv/env, limits),
+    `Jail::Handle#processes` and `Process#rctl`. Still open: kernel
+    stacks, advisory locks, kqueue contents.
 11. ~~**Reading audit trails**~~ — done: `Audit::Trail` (BSM record and
     token parser, trail files, filters) and `Audit::Pipe` (auditpipe(4)
     with preselection).
@@ -67,7 +70,8 @@ event writer.
 
 ## Suggested order
 
-With mounts, devfs rulesets, cpusets, vnet routing and WireGuard done,
-the jail DSL is self-contained. Next: **devd events** (9), which also
-gives rctl's `devctl` action somewhere to go, or **lagg and carp** (6) to
-round off networking.
+The jail DSL is self-contained, and events (devd, audit), process
+introspection and MAC policies are covered. What is left is mostly
+networking and storage: **lagg and carp** (6) to round off networking,
+**ipfw and dummynet** (7) for shaping, then **GEOM** (8) for disks,
+memory disks and GELI.

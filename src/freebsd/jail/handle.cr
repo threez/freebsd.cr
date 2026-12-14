@@ -139,6 +139,12 @@ module FreeBSD::Jail
       Cpuset.jail(@jid)
     end
 
+    # The processes running in this jail (`ps -J`). See
+    # `FreeBSD::Procstat`.
+    def processes : Array(Procstat::Process)
+      Procstat.processes(jail: @jid)
+    end
+
     # Runs the block with every `FreeBSD::Net` call going to this vnet
     # jail's network stack: `jail.in_vnet { FreeBSD::Net.routes }`. See
     # `FreeBSD::Net::Vnet`.
