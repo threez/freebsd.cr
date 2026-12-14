@@ -46,8 +46,9 @@ event writer.
     resource usage (what procstat(1) shows); pairs with rctl usage.
 11. **Reading audit trails** — auditpipe(4) and BSM record parsing; only
     the writer exists today.
-12. **Generic sysctl** — typed read, write and tree walking, replacing the
-    one-off `sysctlbyname` calls in rctl, bhyve and ZFS.
+12. ~~**Generic sysctl**~~ — done: `FreeBSD::Sysctl` (typed get/set,
+    OID metadata, subtree walking, common structs); rctl, bhyve, ZFS,
+    net and cpuset use it.
 
 ## Security
 

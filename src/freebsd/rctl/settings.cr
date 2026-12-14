@@ -143,19 +143,12 @@ module FreeBSD::Rctl
   # Reads an unsigned integer sysctl of 1, 2, 4 or 8 bytes.
   private def self.sysctl_uint(name : String) : UInt32
     {% if flag?(:freebsd) %}
-      value = 0_u64
-      size = LibC::SizeT.new(sizeof(UInt64))
-      if LibC.sysctlbyname(name, pointerof(value).as(Void*), pointerof(size), nil, 0) != 0
-        errno = Errno.value
-        raise NotEnabledError.new("sysctl", "sysctl #{name}: #{errno.message} (no RACCT in this kernel?)", errno) if errno.enoent?
-        raise SystemError.new("sysctl", "sysctl #{name}: #{errno.message}", errno)
-      end
-      bytes = pointerof(value).as(UInt8*)
-      case size
-      when 1 then bytes.value.to_u32
-      when 2 then bytes.as(UInt16*).value.to_u32
-      when 4 then bytes.as(UInt32*).value
-      else        value.to_u32!
+      begin
+        Sysctl.get_u64(name).to_u32!
+      rescue ex : Sysctl::NotFoundError
+        raise NotEnabledError.new("sysctl", "sysctl #{name}: #{ex.errno.try(&.message) || "not found"} (no RACCT in this kernel?)", ex.errno)
+      rescue ex : Sysctl::Error
+        raise SystemError.new("sysctl", ex.message || "sysctl #{name}", ex.errno)
       end
     {% else %}
       raise UnsupportedPlatformError.new
@@ -164,12 +157,15 @@ module FreeBSD::Rctl
 
   private def self.sysctl_set_uint(name : String, value : UInt32) : Nil
     {% if flag?(:freebsd) %}
-      if LibC.sysctlbyname(name, nil, nil, pointerof(value).as(Void*), sizeof(UInt32)) != 0
-        errno = Errno.value
-        message = "sysctl #{name}=#{value}: #{errno.message}"
-        raise PermissionError.new("sysctl", message, errno) if errno.eperm?
-        raise InvalidRuleError.new("sysctl", message, errno) if errno.einval?
-        raise SystemError.new("sysctl", message, errno)
+      begin
+        Sysctl.set(name, value)
+      rescue ex : Sysctl::Error
+        message = "sysctl #{name}=#{value}: #{ex.errno.try(&.message) || ex.message}"
+        case ex
+        when Sysctl::PermissionError then raise PermissionError.new("sysctl", message, ex.errno)
+        when Sysctl::InvalidError    then raise InvalidRuleError.new("sysctl", message, ex.errno)
+        else                              raise SystemError.new("sysctl", message, ex.errno)
+        end
       end
     {% else %}
       raise UnsupportedPlatformError.new
