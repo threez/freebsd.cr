@@ -116,6 +116,108 @@ describe FreeBSD::Bhyve::Spec do
     ours.should eq(theirs)
   end
 
+  it "says what bhyve(8) makes of NUMA, TPM, SMBIOS and the other devices" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    pending!("no bhyve(8)") unless File::Info.executable?(FreeBSD::Bhyve::BHYVE)
+    spec = FreeBSD::Bhyve.spec("oracle2") do
+      cpus 4
+      memory "2G"
+      uefi
+      numa 0, cpus: 0..1, size: "1G"
+      numa 1, cpus: [2, 3], size: "1G", policy: "prefer:0"
+      tpm "/var/run/swtpm.sock"
+      pc_testdev
+      fw_cfg_interface :qemu
+      guest_memory_in_core
+      strict_io
+      mptable false
+      virtio_msix false
+      keyboard_layout "de_noacc"
+      smbios :system, manufacturer: "ACME", serial_number: "S-42"
+      smbios :bios, vendor: "ACME BIOS"
+      ahci do
+        disk "/vm/a.img", serial: "A1", model: "ACME SSD", revision: "1.0", rpm: 1
+        cdrom "/iso/x.iso"
+      end
+      disk "/vm/b.img", serial: "B2"
+      memory_disk 1024, serial: "NV1"
+      network "tap0", mtu: 9000
+      virtio_console({"org.qemu.guest_agent.0" => "/tmp/qga.sock", "port2" => "/tmp/p2.sock"})
+      input "/dev/input/event0"
+      scsi "/dev/cam/ctl", initiator: 2
+      audio play: "/dev/dsp0", record: "/dev/dsp1"
+      passthru "ppt0", rom: "/vm/gpu.rom"
+    end
+    argv = ["-c", "4", "-m", "2G", "-l", "bootrom,#{FreeBSD::Bhyve::UEFI_FIRMWARE}",
+            "-n", "id=0,size=1G,cpus=0-1", "-n", "id=1,size=1G,cpus=2-3,domain_policy=prefer:0",
+            "-l", "tpm,swtpm,/var/run/swtpm.sock", "-l", "pc-testdev", "-o", "lpc.fwcfg=qemu",
+            "-C", "-e", "-Y", "-W", "-K", "de_noacc",
+            "-o", "system.manufacturer=ACME", "-o", "system.serial_number=S-42", "-o", "bios.vendor=ACME BIOS",
+            "-s", "0,hostbridge", "-s", "31,lpc",
+            "-s", "1,ahci,hd:/vm/a.img,ser=A1,model=ACME SSD,rev=1.0,nmrr=1,cd:/iso/x.iso",
+            "-s", "2,virtio-blk,/vm/b.img,ser=B2", "-s", "3,nvme,ram=1024,ser=NV1",
+            "-s", "4,virtio-net,tap0,mtu=9000",
+            "-s", "5,virtio-console,org.qemu.guest_agent.0=/tmp/qga.sock,port2=/tmp/p2.sock",
+            "-s", "6,virtio-input,/dev/input/event0", "-s", "7,virtio-scsi,/dev/cam/ctl,iid=2",
+            "-s", "8,hda,play=/dev/dsp0,rec=/dev/dsp1", "-s", "9,passthru,ppt0,rom=/vm/gpu.rom", "oracle2"]
+    bhyve_dump(spec.to_args).should eq(bhyve_dump(argv))
+    spec.numa_domains.should eq([0, 1])
+  end
+
+  it "passes fw_cfg items on the command line" do
+    spec = FreeBSD::Bhyve.spec("fwcfg") do
+      fw_cfg "opt/com.example/role", string: "web"
+      fw_cfg "opt/com.example/conf", file: "/vm/conf.json"
+    end
+    spec.to_config["lpc.fwcfg"].should eq("qemu")
+    spec.to_config.keys.none?(&.includes?("com.example")).should be_true
+    spec.to_args.last(5).should eq(["-f", "opt/com.example/role,string=web", "-f", "opt/com.example/conf,file=/vm/conf.json", "fwcfg"])
+    {% if flag?(:freebsd) %}
+      if File::Info.executable?(FreeBSD::Bhyve::BHYVE)
+        # bhyve(8) accepts them (config.dump stops after parsing)
+        bhyve_dump(FreeBSD::Bhyve.spec("fwcfg2", &.fw_cfg("opt/x", string: "y")).to_args)["lpc.fwcfg"].should eq("qemu")
+      end
+    {% end %}
+  end
+
+  it "finds the first AHCI hard disk for bhyveload" do
+    spec = FreeBSD::Bhyve.spec("ahci") do
+      ahci do
+        cdrom "/iso/x.iso"
+        disk "/vm/root.img"
+      end
+    end
+    spec.disks.should eq(["/vm/root.img"])
+  end
+
+  it "refuses bad values of the newer directives" do
+    spec = FreeBSD::Bhyve::Spec.new("bad2")
+    expect_raises(FreeBSD::Bhyve::InvalidError, /NUMA domain must/) { spec.numa(8, cpus: 0) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /needs at least one vCPU/) { spec.numa(0, cpus: [] of Int32) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /NUMA policy/) { spec.numa(0, cpus: 0, policy: "nearest") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /TPM type/) { spec.tpm("/dev/tpm0", type: :software) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /exactly one/) { spec.fw_cfg("opt/x") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /fw_cfg name/) { spec.fw_cfg("opt/x,y", string: "z") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /fw_cfg interface/) { spec.fw_cfg_interface(:acpi) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /no SMBIOS field/) { spec.smbios(:system, colour: "red") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /SMBIOS section/) { spec.smbios(:cpu, vendor: "x") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /serial must be/) { spec.disk("/x", serial: "S" * 21) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /serial must be/) { spec.disk("/x", serial: "a,b") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /for AHCI disks/) { spec.disk("/x", rpm: 1) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /rpm must/) { spec.disk("/x", type: :ahci, rpm: 7) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /needs at least one drive/) { spec.ahci { } }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /mtu: is for virtio-net/) { spec.network("tap0", type: :e1000, mtu: 9000) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /mtu must/) { spec.network("tap0", mtu: 10) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /1..16 ports/) { spec.virtio_console({} of String => String) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /port name/) { spec.virtio_console({"a b" => "/tmp/s"}) }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /play: or record:/) { spec.audio }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /passthru address/) { spec.passthru("gpu0") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /keyboard layout/) { spec.keyboard_layout("../x") }
+    expect_raises(FreeBSD::Bhyve::InvalidError, /memory_disk/) { spec.memory_disk(0) }
+  end
+
   it "records bhyveload settings" do
     spec = FreeBSD::Bhyve.spec("fbsd") do
       memory "512M"
