@@ -24,6 +24,7 @@ module FreeBSD::Cpuset
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./sysctl"
 require "./cpuset/errors"
 require "./cpuset/lib_cpuset"
 require "./cpuset/cpu_list"
