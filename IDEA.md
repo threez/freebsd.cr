@@ -31,11 +31,26 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
    the net README's not-covered list.
 7. **ipfw and dummynet** — the other firewall, and the usual tool for
    bandwidth shaping and latency simulation (pipes, queues).
+14. **VXLAN and interface groups** — overlay networks between hosts for
+    jails and VMs (vxlan(4), `VXLAN_CMD_*` in net/if_vxlan.h), and
+    interface groups for group-based pf rules (`SIOCAIFGROUP`,
+    `SIOCGIFGMEMB`); both on the net README's not-covered list.
+15. **pfsync** — state synchronisation for a redundant firewall pair,
+    together with carp (6); pfsync(4), net/if_pfsync.h.
+16. **if_ovpn** — the kernel OpenVPN data channel (ovpn(4), nvlist
+    ioctls in net/if_ovpn.h), next to WireGuard.
 
 ## Storage
 
 8. **GEOM** — libgeom for disks and providers, gpart partitions, md(4)
    memory disks and GELI encryption.
+17. **Boot environments** — create, activate, mount and destroy ZFS boot
+    environments like bectl(8), the safety net for host upgrades
+    (libbe(3), be.h; /lib/libbe.so.1 is in base).
+18. **ACLs, extended attributes and file flags** — NFSv4 ACLs on ZFS
+    datasets, metadata in extattrs, immutable (`schg`) base templates for
+    thin jails; acl(3), extattr(2), chflags(2) / lchflags(2).
+19. **fstab** — getfsent(3) parsing, still open from mount (1).
 
 ## Events and introspection
 
@@ -53,12 +68,37 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 12. ~~**Generic sysctl**~~ — done: `FreeBSD::Sysctl` (typed get/set,
     OID metadata, subtree walking, common structs); rctl, bhyve, ZFS,
     net and cpuset use it.
+20. **kqueue event source** — one event loop for a supervisor:
+    `EVFILT_PROC` (exit, fork, track), `EVFILT_SIGNAL`, `EVFILT_VNODE`,
+    `EVFILT_TIMER`, and 15's `EVFILT_JAIL` / `EVFILT_JAILDESC` (jail
+    set, attach, remove, child). Today only `EVFILT_PROCDESC` is used, in
+    capsicum's process descriptors. See https://reviews.freebsd.org/D51940.
+21. **inotify** — new in 15: watch files and directories without
+    polling, relative to a directory fd so it also works in capability
+    mode (inotify(2), `inotify_init1`, `inotify_add_watch_at`).
+22. **procctl supervision** — the reaper (`PROC_REAP_ACQUIRE`, `GETPIDS`,
+    `KILL`) for init-style cleanup in jails, `PROC_PDEATHSIG_CTL`,
+    `PROC_NO_NEW_PRIVS_CTL`, `PROC_ASLR_CTL`; procctl(2). Only
+    `PROC_TRACE_CTL` is used today.
+23. **Host metrics** — per-disk I/O (libdevstat(3)), kernel memory zones
+    (libmemstat(3)) and swap (kvm_getswapinfo(3)) for dashboards.
 
 ## Security
 
 13. ~~**MAC framework**~~ — done: `FreeBSD::MAC` with mac_bsdextended
     (ugidfw rules via libugidfw), mac_portacl and mac_do rules, and
     `mac_do` in jail specs.
+24. **Users, groups and login classes** — provisioning without `pw`:
+    libutil `pw_*` / `gr_*`, getpwent(3), login_cap(3),
+    setusercontext(3), setloginclass(2).
+
+## Configuration and containers
+
+25. **rc.conf and kenv** — read and write rc.conf files (host and jail)
+    with sysrc(8) semantics, and loader tunables with kenv(2).
+26. **OCI runtime spec** — turn an OCI `config.json` into a `Jail::Spec`
+    with mounts, devfs rules and rctl limits, to work with podman on
+    FreeBSD (sysutils/ocijail, Handbook "Containers" chapter).
 
 ## Less central
 
@@ -67,6 +107,22 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 - Wireless (net80211, wlan interfaces)
 - CAM / SMART disk health
 - iSCSI targets (ctld) and NFS exports
+- libucl configuration (no header in base), libxo output, ktrace(2),
+  hwpmc (libpmc), labeled MAC policies (mac(3))
+
+## Gaps in covered areas
+
+- **Jail:** owning descriptors (`JAIL_OWN_DESC`, `JAIL_GET_DESC`) as
+  lifetime handles, and watching them with `EVFILT_JAILDESC` (20).
+- **ZFS:** channel programs (`lzc_channel_program`), bookmarks
+  (`lzc_bookmark`), pool event streaming (`zpool_events_next`, like
+  `zpool events`).
+- **Net:** bridge VLAN filtering (new in 15), ARP/NDP tables, nexthop
+  objects, route change events over rtnetlink multicast groups.
+- **pf:** NAT and redirect rules (`nat-to`, `rdr-to`), NAT64 (`af-to`),
+  source nodes, Ethernet layer-2 rules (to check: whether 15.1's pf
+  netlink interface carries the address pools).
+- **Netgraph:** data hooks, typed ng_nat, ng_vlan and ng_ksocket nodes.
 
 ## Suggested order
 
@@ -75,3 +131,9 @@ introspection and MAC policies are covered. What is left is mostly
 networking and storage: **lagg and carp** (6) to round off networking,
 **ipfw and dummynet** (7) for shaping, then **GEOM** (8) for disks,
 memory disks and GELI.
+
+After those, for host and jail management: **boot environments** (17)
+before upgrades, a **kqueue event source** (20) with **procctl**
+supervision (22) for running services and jails, **users and groups**
+(24) and **rc.conf** (25) for provisioning, then **VXLAN** (14) and
+**pfsync** (15) for multi-host setups.
