@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.31] - 2026-12-14
+
 ### Added
 
 - `FreeBSD::Sysctl` (sysctl(3), like sysctl(8)): `get` / `get?` decode by
