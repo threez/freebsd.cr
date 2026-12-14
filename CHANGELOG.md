@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.36] - 2026-12-14
+
 ### Added
 
 - `FreeBSD::Kld` (`require "freebsd/kld"`) for the kernel linker (kld(4)),

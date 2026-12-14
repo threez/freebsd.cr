@@ -1,5 +1,5 @@
 name: freebsd
-version: 15.1.35
+version: 15.1.36
 
 authors:
   - Vincent Landgraf <vincent@landgrafx.de>
