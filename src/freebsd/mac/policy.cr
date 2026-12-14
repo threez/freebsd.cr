@@ -33,68 +33,49 @@ module FreeBSD::MAC
   # :nodoc:
   def self.sysctl_exists?(name : String) : Bool
     {% if flag?(:freebsd) %}
-      size = LibC::SizeT.new(0)
-      LibC.sysctlbyname(name, nil, pointerof(size), nil, 0) == 0
+      Sysctl.exists?(name)
     {% else %}
       false
     {% end %}
   end
 
   # :nodoc:
-  # Reads an integer sysctl (int or u_int).
+  # Reads an integer sysctl.
   def self.sysctl_int(name : String) : Int64
-    {% if flag?(:freebsd) %}
-      value = 0_i64
-      size = LibC::SizeT.new(sizeof(Int64))
-      check("sysctl", name, LibC.sysctlbyname(name, pointerof(value).as(Void*), pointerof(size), nil, 0))
-      size == 4 ? pointerof(value).as(Int32*).value.to_i64 : value
-    {% else %}
-      raise UnsupportedPlatformError.new
-    {% end %}
+    sysctl { Sysctl.get_i64(name) }
   end
 
   # :nodoc:
   def self.sysctl_set_int(name : String, value : Int) : Nil
-    {% if flag?(:freebsd) %}
-      int = value.to_i32
-      check("sysctl", "#{name}=#{value}", LibC.sysctlbyname(name, nil, nil, pointerof(int).as(Void*), sizeof(Int32)))
-    {% else %}
-      raise UnsupportedPlatformError.new
-    {% end %}
+    sysctl { Sysctl.set(name, value) }
   end
 
   # :nodoc:
   def self.sysctl_string(name : String) : String
-    {% if flag?(:freebsd) %}
-      loop do
-        size = LibC::SizeT.new(0)
-        check("sysctl", name, LibC.sysctlbyname(name, nil, pointerof(size), nil, 0))
-        buffer = Bytes.new(size + 1)
-        size = LibC::SizeT.new(buffer.size)
-        if LibC.sysctlbyname(name, buffer.to_unsafe.as(Void*), pointerof(size), nil, 0) != 0
-          next if Errno.value.enomem? # grew in between
-          check("sysctl", name, -1)
-        end
-        return String.new(buffer.to_unsafe)
-      end
-    {% else %}
-      raise UnsupportedPlatformError.new
-    {% end %}
+    sysctl { Sysctl.get_string(name) }
   end
 
   # :nodoc:
   def self.sysctl_set_string(name : String, value : String) : Nil
+    sysctl { Sysctl.set(name, value) }
+  end
+
+  # Runs a `FreeBSD::Sysctl` call and raises its failures as MAC errors,
+  # pointing at the policy module when the OID is missing.
+  private def self.sysctl(&)
     {% if flag?(:freebsd) %}
-      check("sysctl", "#{name}=#{value.inspect}", LibC.sysctlbyname(name, nil, nil, value.to_unsafe.as(Void*), value.bytesize + 1))
+      yield
     {% else %}
       raise UnsupportedPlatformError.new
     {% end %}
-  end
-
-  private def self.check(op : String, subject : String, result : Int32) : Nil
-    return if result == 0
-    errno = Errno.value
-    hint = errno.enoent? ? " (is the policy module loaded?)" : ""
-    raise Error.build(op, "#{op} #{subject}: #{errno.message}#{hint}", errno)
+  rescue error : Sysctl::Error
+    text = error.message.to_s
+    text += " (is the policy module loaded?)" if error.is_a?(Sysctl::NotFoundError)
+    raise case error
+    when Sysctl::NotFoundError   then NotFoundError.new("sysctl", text, error.errno)
+    when Sysctl::PermissionError then PermissionError.new("sysctl", text, error.errno)
+    when Sysctl::InvalidError    then InvalidError.new("sysctl", text, error.errno)
+    else                              SystemError.new("sysctl", text, error.errno)
+    end
   end
 end

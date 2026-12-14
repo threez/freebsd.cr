@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `rules=`; `MAC.loaded?` / `MAC.load` for the policy modules.
 - Jail specs: `mac_do "uid=1001>uid=0"` (`mac.do.rules`, validated) and
   `mac_do :inherit` / `:disable`.
+  Its sysctls go through `FreeBSD::Sysctl`, so writes are checked
+  against the OID's kind and range first.
 
 ## [15.1.31] - 2026-12-14
 

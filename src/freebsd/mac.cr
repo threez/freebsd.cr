@@ -23,6 +23,7 @@ module FreeBSD::MAC
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./sysctl"
 require "./mac/errors"
 require "./mac/lib_mac"
 require "./mac/policy"
