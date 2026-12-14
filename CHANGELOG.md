@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.32] - 2026-12-14
+
 ### Added
 
 - `FreeBSD::Devd`: devd(8) events from its client socket
