@@ -87,9 +87,11 @@ Mix and match only what your application needs.
   limits and interfaces.
 
 - **`freebsd/bhyve`** — [bhyve] virtual machines: declare a VM with a DSL
-  (cpus, memory, UEFI or bhyveload, disks, network, consoles, framebuffer,
-  9p shares, pass-through) and run it with bhyve(8); inspect, power off,
-  reset and destroy the kernel's VMs through libvmmapi.
+  (cpus, NUMA, memory, UEFI or bhyveload, disks, network, consoles,
+  framebuffer, TPM, SMBIOS, fw_cfg, 9p shares, pass-through) and run it
+  with bhyve(8), restarting on reboot; inspect vCPU registers, guest
+  memory and capabilities, power off, reset and destroy the kernel's VMs
+  through libvmmapi.
 
 - **`freebsd/net`** — network interfaces without a C library (libifconfig
   is not installed): create and destroy bridges, taps, epairs, vlans and

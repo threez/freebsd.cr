@@ -58,22 +58,32 @@ misspelled directive is a compile error and a bad value raises
 | Directive | Variables / device |
 |---|---|
 | `cpus 4`, `topology sockets: 1, cores: 2, threads: 2` | `cpus`, `sockets`, `cores`, `threads` |
-| `memory "2G"`, `wire_memory` | `memory.size`, `memory.wired` |
+| `memory "2G"`, `wire_memory`, `guest_memory_in_core` | `memory.size`, `memory.wired`, `memory.guest_in_core` |
+| `numa 0, cpus: 0..1, size: "2G", policy: "prefer:0"` | guest NUMA domains (`-n`, `domains.N.*`; up to 8, needs `uefi`) |
 | `uefi` / `uefi vars: "/vm/web.vars"` | `bootrom` (bhyve-firmware), `bootvars` |
 | `bootrom "/path/fw.fd", vars: …` | `bootrom`, `bootvars` |
 | `bhyveload disk: …, console: …, host_root: …, env: {…}` | loads a FreeBSD kernel with bhyveload(8) first (no firmware) |
 | `console :stdio` / `"/dev/nmdm0A"` / `tcp: "127.0.0.1:4444"` | `lpc.com1.*` |
 | `serial 2, "/dev/nmdm1A"` | `lpc.com2.*` (1..4) |
-| `disk "/vm/a.img", type: :virtio \| :nvme \| :ahci, readonly:, nocache:, sync:, nodelete:, sectorsize:` | virtio-blk / nvme / ahci hd |
+| `disk "/vm/a.img", type: :virtio \| :nvme \| :ahci, readonly:, nocache:, sync:, nodelete:, sectorsize:, serial:` | virtio-blk / nvme / ahci hd; AHCI also `model:`, `revision:`, `rpm:` (1 = SSD) |
 | `cdrom "/iso/x.iso"` | ahci cd |
-| `network "tap0", type: :virtio \| :e1000, mac:` | virtio-net / e1000 with a tap, netgraph or netmap backend |
+| `ahci { disk "/a.img"; cdrom "/x.iso" }` | several drives on one AHCI controller (ports 0, 1, …) |
+| `memory_disk 1024` | nvme backed by 1024 MB of host memory |
+| `network "tap0", type: :virtio \| :e1000, mac:, mtu:` | virtio-net / e1000 with a tap, netgraph or netmap backend |
 | `network :slirp, hostfwd: ["tcp::2222-:22"]` | user space networking, host port forwards |
 | `framebuffer vnc: "127.0.0.1:5900", width:, height:, wait:, password:` | fbuf, plus an xhci tablet |
 | `random` | virtio-rnd |
 | `share "src", "/usr/src", readonly: true` | virtio-9p |
-| `passthru "2/0/0"` | ppt(4) pass-through |
-| `pci "virtio-console", {"port1" => "/tmp/vm.sock"}` | any device model |
-| `acpi false`, `destroy_on_poweroff`, `uuid`, `utc_clock`, `vmexit_on_hlt`, `vmexit_on_pause`, `strict_msr false`, `x2apic`, `gdb port: 1234` | the global variables |
+| `passthru "2/0/0"` / `passthru "ppt0", rom: "/vm/gpu.rom"` | ppt(4) pass-through, optionally with an option ROM |
+| `virtio_console({"org.qemu.guest_agent.0" => "/var/run/web.qga"})` | virtio-console, named ports on host UNIX sockets |
+| `input "/dev/input/event0"` | virtio-input |
+| `scsi "/dev/cam/ctl", initiator: 0` | virtio-scsi on a ctl(4) port |
+| `audio play: "/dev/dsp0", record: "/dev/dsp0"` | hda |
+| `tpm "/var/run/swtpm.sock"` / `tpm "/dev/tpm0", type: :passthru` | TPM 2.0 (`tpm.*`) |
+| `smbios :system, manufacturer: "ACME", serial_number: "42"` | `bios.*`, `system.*`, `board.*`, `chassis.*` |
+| `fw_cfg "opt/x", string: "…"` / `file: "/path"`, `fw_cfg_interface :qemu` | fw_cfg items (`-f`, command line only), `lpc.fwcfg` |
+| `pci "virtio-console", {"port.0.name" => "agent", "port.0.path" => "/tmp/a.sock"}` | any device model, with its bhyve_config(5) settings |
+| `acpi false`, `destroy_on_poweroff`, `uuid`, `utc_clock`, `vmexit_on_hlt`, `vmexit_on_pause`, `strict_msr false`, `strict_io`, `verbose_msr`, `x2apic`, `mptable false`, `virtio_msix false`, `enable_pci_bars`, `keyboard_layout "de"`, `pc_testdev`, `gdb port: 1234` | the global variables |
 | `set "any.variable", value` | anything else |
 
 PCI slots are assigned in order. Slot 0 is the host bridge and slot 31 the
@@ -110,6 +120,16 @@ end
 `Bhyve.start` returns once the VM's vCPUs run. If bhyve exits before that
 (a missing disk or firmware, vmm.ko not loaded), it raises `GuestError`
 with bhyve's error output.
+
+`Bhyve.run` keeps a guest going the way vm-bhyve does: it starts the
+spec, yields the guest of every start, and starts it again on the same VM
+whenever the guest reboots. It returns the reason of the last exit and
+destroys the VM then (`destroy: false` keeps it).
+
+```crystal
+FreeBSD::Bhyve.run(spec) { |guest| log.info { "started #{guest.pid}" } }
+# => FreeBSD::Bhyve::ExitReason::PoweredOff
+```
 
 `ExitReason` is bhyve's exit status:
 
@@ -155,6 +175,49 @@ vm.close                                   # release the handle; the VM stays
 FreeBSD::Bhyve::VM.create("scratch")       # an empty VM, like bhyvectl --create
 ```
 
+### vCPUs
+
+`vm.vcpu(n)` (or `vm.vcpus`, the running ones) reaches one vCPU, like
+bhyvectl `--cpu=n`:
+
+```crystal
+cpu = vm.vcpu(0)
+cpu[:rip]                                  # registers (Bhyve::Register)
+cpu[:rax] = 42
+cpu.registers                              # all of them (bhyvectl --get-all)
+cpu.descriptor(:cs)                        # => Descriptor(base, limit, access)
+cpu.set_descriptor(:ds, FreeBSD::Bhyve::Descriptor.new(0, 0xffff, 0x93))
+cpu.capabilities                           # => {HaltExit => true, PauseExit => false, …} (--getcap)
+cpu.set_capability(:halt_exit, true)       # --setcap
+cpu.x2apic?; cpu.x2apic = true
+cpu.inject_nmi                             # e.g. to make a guest kernel panic and dump
+cpu.suspend; cpu.resume                    # stop one vCPU for a debugger
+vm.suspend_cpus; vm.debug_cpus; vm.resume_cpus
+```
+
+Register reads of a running vCPU are snapshots; write registers of a
+stopped vCPU.
+
+### Memory
+
+```crystal
+vm.memory_segments   # => [MemorySegment(id: 0, name: "", size: …), MemorySegment(id: 8, name: "bootrom", …)]
+vm.memory_map        # => [MemoryMapping(address: 0x0, size: …, segment: 0, …), …] (--get-memmap)
+vm.read_memory(0x1000, 64)            # guest physical memory => Bytes
+vm.write_memory(0x1000, bytes)
+vm.wired?
+
+scratch = FreeBSD::Bhyve::VM.create("scratch")
+scratch.setup_memory(64 * 1024 * 1024)   # what bhyveload/bhyve do first
+```
+
+Guest memory is read and written by mapping `/dev/vmm/<name>` (system
+memory only, not the boot ROM or framebuffer).
+
+`vm.rtc_nvram(0x40)` / `vm.set_rtc_nvram(0x40, 1)` read and write the
+CMOS NVRAM; `vm.unassign_pptdev("2/0/0")` releases a pass-through device
+left assigned; `vm.reinit` resets a stopped VM to power-on state.
+
 ## Errors
 
 All errors are `FreeBSD::Bhyve::Error`, with `op` and the `errno`:
@@ -171,5 +234,5 @@ All errors are `FreeBSD::Bhyve::Error`, with `op` and the `errno`:
 
 ## Not covered
 
-Snapshots (`bhyvectl --checkpoint`), NUMA domains,
-TPM, and reading or writing guest registers and memory.
+Snapshots (`bhyvectl --checkpoint`, `bhyve -r`): the bhyve and bhyvectl of
+FreeBSD 15.1 are built without `BHYVE_SNAPSHOT`.

@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.37] - 2026-12-14
+
+### Added
+
+- bhyve spec directives: `numa` (guest NUMA domains, `-n`, with a host
+  domainset policy), `tpm` (swtpm or pass-through TPM 2.0), `fw_cfg`
+  items (`-f`) and `fw_cfg_interface`, `smbios` (bios / system / board /
+  chassis identity), `ahci` (several drives on one controller), disk
+  `serial:` (and `model:`, `revision:`, `rpm:` for AHCI), `memory_disk`
+  (RAM-backed NVMe), network `mtu:`, `virtio_console` (named ports on
+  UNIX sockets), `input` (virtio-input), `scsi` (virtio-scsi on ctl(4)),
+  `audio` (hda), `passthru` by ppt(4) name with `rom:`, and the switches
+  `guest_memory_in_core`, `strict_io`, `verbose_msr`, `mptable`,
+  `virtio_msix`, `enable_pci_bars`, `keyboard_layout`, `pc_testdev`.
+- `Bhyve::VM#vcpu` / `#vcpus` return a `Bhyve::Vcpu`: registers
+  (`vcpu[:rip]`, `vcpu[:rax] = …`, `vcpu[:pdpte0]?`, `#registers` with those
+  the CPU offers), segment descriptors,
+  capabilities (`#capabilities`, `#set_capability`), x2APIC mode, NMI
+  injection, and suspending / resuming one vCPU for a debugger (like
+  bhyvectl `--cpu`).
+- `Bhyve::VM#memory_segments` and `#memory_map` (bhyvectl `--get-memseg`
+  / `--get-memmap`), `#read_memory` / `#write_memory` (guest physical
+  memory), `#setup_memory`, `#wired?`, `#debug_cpus`, `#suspend_cpus` /
+  `#resume_cpus`, `#rtc_nvram` / `#set_rtc_nvram`, `#unassign_pptdev`
+  and `#reinit`.
+- `Bhyve.run` starts a spec and starts it again whenever the guest
+  reboots (like vm-bhyve), returning why it stopped for good.
+
+### Fixed
+
+- The bhyve README's `pci "virtio-console"` example used settings bhyve
+  ignores; `pci` takes bhyve_config(5) names (`port.0.name`), and
+  `virtio_console` builds them.
+
 ## [15.1.36] - 2026-12-14
 
 ### Added

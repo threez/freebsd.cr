@@ -52,10 +52,27 @@ module FreeBSD::Bhyve
     # `timeout`.
     def self.start(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
                    output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds) : Guest
+      launch(spec, input, output, timeout, reuse: false)
+    end
+
+    # :nodoc:
+    # `reuse`: start again on the VM of a guest that rebooted (bhyve
+    # reinitializes it), see `Bhyve.run`.
+    def self.launch(spec : Spec, input : Process::Stdio, output : Process::Stdio, timeout : Time::Span,
+                    reuse : Bool) : Guest
       {% unless flag?(:freebsd) %}
         raise UnsupportedPlatformError.new
       {% end %}
-      raise ExistsError.new("bhyve", "VM #{spec.name} exists (destroy it first)") if VM.exists?(spec.name) && spec.loader.nil?
+      if reuse
+        # Back to power-on state first, so `wait_until_started` sees the
+        # vCPUs of the new run, not those left from the last one.
+        if handle = VM.open?(spec.name)
+          handle.reinit rescue nil
+          handle.close
+        end
+      elsif VM.exists?(spec.name) && spec.loader.nil?
+        raise ExistsError.new("bhyve", "VM #{spec.name} exists (destroy it first)")
+      end
       run_bhyveload(spec) if spec.loader
       process = Process.new(BHYVE, spec.to_args, input: input, output: output, error: Process::Redirect::Pipe)
       guest = new(spec, process)
@@ -81,6 +98,9 @@ module FreeBSD::Bhyve
     private def self.run_bhyveload(spec : Spec) : Nil
       settings = spec.loader
       return unless settings
+      unless spec.numa_domains.empty?
+        raise InvalidError.new("bhyveload", "#{spec.name}: NUMA domains need a boot ROM (uefi), not bhyveload")
+      end
       disk = settings.disk || spec.disks.first? ||
              raise InvalidError.new("bhyveload", "#{spec.name}: bhyveload needs a disk")
       args = ["-m", spec.memory_size, "-d", disk]
@@ -279,6 +299,46 @@ module FreeBSD::Bhyve
     ensure
       guest.destroy
     end
+  end
+
+  # Runs `spec` the way vm-bhyve does: starts it, yields the guest of every
+  # start, and starts it again (on the same VM) whenever the guest reboots.
+  # Returns why the guest stopped for good; the VM is destroyed then unless
+  # `destroy: false`. If the block raises, the guest is destroyed.
+  #
+  # ```
+  # reason = FreeBSD::Bhyve.run(spec) do |guest|
+  #   puts "started #{guest.name} (pid #{guest.pid})"
+  # end
+  # reason # => FreeBSD::Bhyve::ExitReason::PoweredOff
+  # ```
+  def self.run(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
+               output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds,
+               destroy : Bool = true, & : Guest ->) : ExitReason
+    reuse = false
+    loop do
+      guest = Guest.launch(spec, input, output, timeout, reuse: reuse)
+      begin
+        yield guest
+        reason = guest.wait
+      rescue ex
+        guest.destroy rescue nil
+        raise ex
+      end
+      unless reason.rebooted?
+        guest.destroy if destroy
+        return reason
+      end
+      reuse = true
+    end
+  end
+
+  # Runs `spec`, restarting it on every reboot, until it stops for good
+  # (see the block form).
+  def self.run(spec : Spec, input : Process::Stdio = Process::Redirect::Pipe,
+               output : Process::Stdio = Process::Redirect::Inherit, timeout : Time::Span = 10.seconds,
+               destroy : Bool = true) : ExitReason
+    run(spec, input, output, timeout, destroy) { }
   end
 
   # Every VM.

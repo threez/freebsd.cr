@@ -26,6 +26,10 @@ module FreeBSD::Bhyve
     # rctl(8) limits for the bhyve process (`limit` / `limits`).
     getter limits = [] of Rctl::Limit
 
+    # fw_cfg(5) items (`-f name,string=…` / `file=…`): not configuration
+    # variables, so they go on the command line (`#to_args`).
+    getter fw_cfg_items = [] of String
+
     @globals = {} of String => String
     @devices = {} of Int32 => Hash(String, String)
 
@@ -56,9 +60,49 @@ module FreeBSD::Bhyve
 
     # Guest memory: bytes or a size like `"2G"`, `"512M"` (expand_number(3)).
     def memory(size : String | Int) : Nil
+      @globals["memory.size"] = check_size(size)
+    end
+
+    private def check_size(size : String | Int) : String
       text = size.to_s
       invalid("bad memory size #{size.inspect}") unless text =~ /\A\d+[kKmMgGtT]?[bB]?\z/
-      @globals["memory.size"] = text
+      text
+    end
+
+    # A guest NUMA domain (`-n`, bhyve_config `domains.N.*`): domain `id`
+    # (0..7) holds vCPUs `cpus` and `size` of the guest memory (default: the
+    # memory split evenly over the domains). `policy` is the domainset(9)
+    # policy for the host memory behind it, as for `cpuset -n`
+    # (`"prefer:0"`, `"round-robin:0-1"`). Needs a boot ROM (`uefi`), not
+    # bhyveload.
+    #
+    # ```
+    # cpus 4
+    # memory "4G"
+    # uefi
+    # numa 0, cpus: 0..1, size: "2G"
+    # numa 1, cpus: 2..3, size: "2G", policy: "prefer:1"
+    # ```
+    def numa(id : Int, cpus : Cpuset::CPUs, size : String | Int? = nil, policy : String? = nil) : Nil
+      invalid("NUMA domain must be 0..7") unless 0 <= id < 8
+      list = Cpuset.list(cpus)
+      invalid("NUMA domain #{id} needs at least one vCPU") if list.empty?
+      prefix = "domains.#{id}"
+      # as bhyve's -n writes it: runs as ranges ("0-1", not "0,1")
+      @globals["#{prefix}.cpus"] = list.chunk_while { |a, b| b == a + 1 }
+        .join(',') { |run| run.size == 1 ? run[0].to_s : "#{run[0]}-#{run[-1]}" }
+      size ? (@globals["#{prefix}.size"] = check_size(size)) : @globals.delete("#{prefix}.size")
+      if policy
+        invalid("bad NUMA policy #{policy.inspect}") unless policy =~ /\A(first-touch|round-robin|prefer|interleave)(:[0-9,\-]+|:all)?\z/
+        @globals["#{prefix}.domain_policy"] = policy
+      else
+        @globals.delete("#{prefix}.domain_policy")
+      end
+    end
+
+    # The NUMA domain ids declared with `numa`.
+    def numa_domains : Array(Int32)
+      @globals.keys.compact_map { |key| key.match(/\Adomains\.(\d+)\.cpus\z/).try(&.[1].to_i) }.sort!
     end
 
     # Adds an rctl(8) limit for the bhyve process, applied as soon as it
@@ -171,6 +215,105 @@ module FreeBSD::Bhyve
       flag("gdb.wait", wait)
     end
 
+    # Includes guest memory in bhyve's core files (`-C`).
+    def guest_memory_in_core(value : Bool = true) : Nil
+      flag("memory.guest_in_core", value)
+    end
+
+    # Exits when the guest touches an I/O port bhyve does not emulate (`-e`).
+    def strict_io(value : Bool = true) : Nil
+      flag("x86.strictio", value)
+    end
+
+    # Logs every access to an unknown MSR.
+    def verbose_msr(value : Bool = true) : Nil
+      flag("x86.verbosemsr", value)
+    end
+
+    # Generates the MPTable (default); `mptable false` is `-Y`.
+    def mptable(value : Bool = true) : Nil
+      flag("x86.mptable", value)
+    end
+
+    # MSI-X interrupts for virtio devices (default); `virtio_msix false`
+    # uses MSI (`-W`).
+    def virtio_msix(value : Bool = true) : Nil
+      flag("virtio_msix", value)
+    end
+
+    # Enables and maps PCI BARs before the guest runs (`pci.enable_bars`).
+    def enable_pci_bars(value : Bool = true) : Nil
+      flag("pci.enable_bars", value)
+    end
+
+    # The VNC keyboard layout (`-K`), a file name in
+    # /usr/share/bhyve/kbdlayout (`"de_noacc"`, `"fr_dvorak"`).
+    def keyboard_layout(name : String) : Nil
+      invalid("bad keyboard layout #{name.inspect}") unless name =~ /\A[A-Za-z0-9_\-]+\z/
+      @globals["keyboard.layout"] = name
+    end
+
+    # The PC debug/test device (`-l pc-testdev`).
+    def pc_testdev(value : Bool = true) : Nil
+      flag("lpc.pc-testdev", value)
+    end
+
+    # The firmware configuration interface: `:bhyve` (fwctl, the default)
+    # or `:qemu` (QEMU's fw_cfg, which `fw_cfg` items need).
+    def fw_cfg_interface(type : Symbol) : Nil
+      invalid("fw_cfg interface must be :bhyve or :qemu") unless type.in?(:bhyve, :qemu)
+      @globals["lpc.fwcfg"] = type.to_s
+    end
+
+    # Adds a fw_cfg file `name` (`-f`) with `string` or the contents of the
+    # host `file`. Switches the fw_cfg interface to `:qemu`.
+    #
+    # ```
+    # fw_cfg "opt/com.example/role", string: "web"
+    # fw_cfg "opt/com.example/config", file: "/vm/web/config.json"
+    # ```
+    def fw_cfg(name : String, string : String? = nil, file : String? = nil) : Nil
+      invalid("bad fw_cfg name #{name.inspect}") unless name =~ /\A[A-Za-z0-9_.\/\-]+\z/ && name.bytesize <= 55
+      invalid("fw_cfg needs exactly one of string: and file:") unless string.nil? ^ file.nil?
+      @globals["lpc.fwcfg"] = "qemu"
+      @fw_cfg_items << (string ? "#{name},string=#{string}" : "#{name},file=#{file}")
+    end
+
+    # A TPM 2.0 device (`-l tpm`): `:swtpm` with the UNIX socket of a
+    # running swtpm(8), or `:passthru` with the host's TPM (`"/dev/tpm0"`).
+    # Windows 11 guests need one.
+    def tpm(path : String, type : Symbol = :swtpm, version : String = "2.0") : Nil
+      invalid("TPM type must be :swtpm or :passthru") unless type.in?(:swtpm, :passthru)
+      @globals["tpm.type"] = type.to_s
+      @globals["tpm.path"] = path
+      @globals["tpm.version"] = version
+    end
+
+    # SMBIOS fields fixed by bhyve_config(5), per section.
+    SMBIOS_FIELDS = {
+      bios:    %w[vendor version release_date],
+      system:  %w[family_name manufacturer product_name serial_number sku version],
+      board:   %w[manufacturer product_name version serial_number asset_tag location],
+      chassis: %w[manufacturer version serial_number asset_tag sku],
+    }
+
+    # SMBIOS identity the guest sees (dmidecode, `kenv smbios.*`):
+    # `smbios :system, manufacturer: "ACME", serial_number: "42"`. Sections
+    # and fields are those of `SMBIOS_FIELDS`.
+    def smbios(section : Symbol, **fields) : Nil
+      known = case section
+              when :bios    then SMBIOS_FIELDS[:bios]
+              when :system  then SMBIOS_FIELDS[:system]
+              when :board   then SMBIOS_FIELDS[:board]
+              when :chassis then SMBIOS_FIELDS[:chassis]
+              else               invalid("SMBIOS section must be one of #{SMBIOS_FIELDS.keys.join(", ")}")
+              end
+      fields.each do |field, value|
+        invalid("no SMBIOS field #{section}.#{field} (#{known.join(", ")})") unless known.includes?(field.to_s)
+        @globals["#{section}.#{field}"] = value.to_s
+      end
+    end
+
     # Any bhyve_config(5) variable.
     def set(key : String, value) : Nil
       invalid("bad variable name #{key.inspect}") unless key =~ /\A[A-Za-z0-9_.\-]+\z/
@@ -210,30 +353,120 @@ module FreeBSD::Bhyve
     # --- PCI devices ---------------------------------------------------------
 
     # A disk: `type` is `:virtio` (virtio-blk, default), `:nvme` or `:ahci`.
+    #
+    # `serial:` is the drive's serial number (up to 20 characters; guests
+    # name disks by it, e.g. /dev/disk/by-id). AHCI drives also take
+    # `model:` (40), `revision:` (8) and `rpm:` (1 = SSD).
     def disk(path : String, type : Symbol = :virtio, readonly : Bool = false, nocache : Bool = false,
              sync : Bool = false, nodelete : Bool = false, sectorsize : String | Int? = nil,
+             serial : String? = nil, model : String? = nil, revision : String? = nil, rpm : Int? = nil,
              slot : Int? = nil) : Nil
-      options = {} of String => String
-      options["ro"] = "true" if readonly
-      options["nocache"] = "true" if nocache
-      options["sync"] = "true" if sync
-      options["nodelete"] = "true" if nodelete
-      options["sectorsize"] = sectorsize.to_s if sectorsize
       case type
       when :virtio, :nvme
-        device(slot, type == :nvme ? "nvme" : "virtio-blk", {"path" => path}.merge(options))
+        invalid("model:, revision: and rpm: are for AHCI disks") if model || revision || rpm
+        options = {"path" => path}.merge(Spec.block_options(readonly, nocache, sync, nodelete, sectorsize))
+        options["ser"] = Spec.identity(@name, "serial", serial, 20) if serial
+        device(slot, type == :nvme ? "nvme" : "virtio-blk", options)
       when :ahci
-        port = {"port.0.type" => "hd", "port.0.path" => path}
-        options.each { |key, value| port["port.0.#{key}"] = value }
-        device(slot, "ahci", port)
+        ahci(slot: slot) do |ports|
+          ports.disk(path, readonly: readonly, nocache: nocache, sync: sync, nodelete: nodelete,
+            sectorsize: sectorsize, serial: serial, model: model, revision: revision, rpm: rpm)
+        end
       else
         invalid("disk type must be :virtio, :nvme or :ahci")
       end
     end
 
     # A CD-ROM image (an AHCI CD drive).
-    def cdrom(path : String, slot : Int? = nil) : Nil
-      device(slot, "ahci", {"port.0.type" => "cd", "port.0.path" => path})
+    def cdrom(path : String, serial : String? = nil, model : String? = nil, revision : String? = nil,
+              slot : Int? = nil) : Nil
+      ahci(slot: slot, &.cdrom(path, serial: serial, model: model, revision: revision))
+    end
+
+    # One AHCI controller with several drives (ports 0, 1, … in order), as
+    # one PCI slot:
+    #
+    # ```
+    # ahci do
+    #   disk "/vm/a.img", serial: "A1"
+    #   disk "/vm/b.img", rpm: 1
+    #   cdrom "/iso/install.iso"
+    # end
+    # ```
+    def ahci(slot : Int? = nil, &) : Nil
+      ports = AhciPorts.new(@name)
+      with ports yield ports
+      invalid("an AHCI controller needs at least one drive") if ports.settings.empty?
+      device(slot, "ahci", ports.settings)
+    end
+
+    # The drives of `Spec#ahci`.
+    class AhciPorts
+      # The port settings (`port.N.*`).
+      getter settings = {} of String => String
+      @count = 0
+
+      def initialize(@vm : String)
+      end
+
+      # A hard disk on the next port.
+      def disk(path : String, readonly : Bool = false, nocache : Bool = false, sync : Bool = false,
+               nodelete : Bool = false, sectorsize : String | Int? = nil, serial : String? = nil,
+               model : String? = nil, revision : String? = nil, rpm : Int? = nil) : Nil
+        options = Spec.block_options(readonly, nocache, sync, nodelete, sectorsize)
+        if rpm
+          raise InvalidError.new("spec", "#{@vm}: rpm must be 0, 1 (SSD) or 1025..65534") unless rpm.in?(0, 1) || 1025 <= rpm <= 65534
+          options["nmrr"] = rpm.to_s
+        end
+        port("hd", path, options, serial, model, revision)
+      end
+
+      # A CD drive on the next port.
+      def cdrom(path : String, serial : String? = nil, model : String? = nil, revision : String? = nil) : Nil
+        port("cd", path, {} of String => String, serial, model, revision)
+      end
+
+      private def port(type : String, path : String, options : Hash(String, String),
+                       serial : String?, model : String?, revision : String?) : Nil
+        raise InvalidError.new("spec", "#{@vm}: an AHCI controller has 32 ports") if @count == 32
+        options["ser"] = Spec.identity(@vm, "serial", serial, 20) if serial
+        options["model"] = Spec.identity(@vm, "model", model, 40) if model
+        options["rev"] = Spec.identity(@vm, "revision", revision, 8) if revision
+        prefix = "port.#{@count}"
+        @settings["#{prefix}.type"] = type
+        @settings["#{prefix}.path"] = path
+        options.each { |key, value| @settings["#{prefix}.#{key}"] = value }
+        @count += 1
+      end
+    end
+
+    # :nodoc:
+    def self.block_options(readonly : Bool, nocache : Bool, sync : Bool, nodelete : Bool,
+                           sectorsize : String | Int?) : Hash(String, String)
+      options = {} of String => String
+      options["ro"] = "true" if readonly
+      options["nocache"] = "true" if nocache
+      options["sync"] = "true" if sync
+      options["nodelete"] = "true" if nodelete
+      options["sectorsize"] = sectorsize.to_s if sectorsize
+      options
+    end
+
+    # :nodoc:
+    def self.identity(vm : String, what : String, value : String, max : Int32) : String
+      if value.empty? || value.bytesize > max || value.each_char.any? { |char| !char.ascii? || char.ascii_control? || char == ',' }
+        raise InvalidError.new("spec", "#{vm}: #{what} must be 1..#{max} printable ASCII characters without ','")
+      end
+      value
+    end
+
+    # An NVMe drive backed by `megabytes` of host memory (a scratch disk,
+    # gone when bhyve exits).
+    def memory_disk(megabytes : Int, serial : String? = nil, slot : Int? = nil) : Nil
+      invalid("memory_disk size must be positive") unless megabytes > 0
+      options = {"ram" => megabytes.to_s}
+      options["ser"] = Spec.identity(@name, "serial", serial, 20) if serial
+      device(slot, "nvme", options)
     end
 
     # A network interface: `backend` is a tap(4) / vmnet interface name
@@ -245,9 +478,11 @@ module FreeBSD::Bhyve
     # `path` (`"vmswitch:"`) and `peerhook` (a free hook there, e.g.
     # `FreeBSD::Netgraph::Bridge#free_link`), optionally naming bhyve's own
     # socket node and hook (`socket`, `hook`).
+    #
+    # `mtu:` is the largest MTU a virtio-net interface offers the guest.
     def network(backend : String | Symbol = :slirp, type : Symbol = :virtio, mac : String? = nil, # ameba:disable Metrics/CyclomaticComplexity
                 hostfwd : (Array(String) | String)? = nil, path : String? = nil, peerhook : String? = nil,
-                socket : String? = nil, hook : String? = nil, slot : Int? = nil) : Nil
+                socket : String? = nil, hook : String? = nil, mtu : Int? = nil, slot : Int? = nil) : Nil
       model = case type
               when :virtio then "virtio-net"
               when :e1000  then "e1000"
@@ -270,6 +505,11 @@ module FreeBSD::Bhyve
         options["hook"] = hook if hook
       elsif path || peerhook || socket || hook
         invalid("path:, peerhook:, socket: and hook: are for the netgraph backend")
+      end
+      if mtu
+        invalid("mtu: is for virtio-net") unless type == :virtio
+        invalid("mtu must be 68..65535") unless 68 <= mtu <= 65535
+        options["mtu"] = mtu.to_s
       end
       device(slot, model, options)
     end
@@ -297,15 +537,64 @@ module FreeBSD::Bhyve
       device(slot, "virtio-9p", options)
     end
 
-    # A host PCI device passed through (`"2/0/0"` = bus/slot/function; the
-    # device must be reserved for ppt(4)).
-    def passthru(address : String, slot : Int? = nil) : Nil
-      parts = address.split('/')
-      invalid("passthru address must be bus/slot/function") unless parts.size == 3 && parts.all?(&.to_i?)
-      device(slot, "passthru", {"bus" => parts[0], "slot" => parts[1], "func" => parts[2]})
+    # A host PCI device passed through: `"2/0/0"` (bus/slot/function) or a
+    # ppt(4) device name (`"ppt0"`); the device must be reserved for ppt(4).
+    # `rom:` is an option ROM the UEFI firmware runs to set it up (GPUs).
+    def passthru(address : String, rom : String? = nil, slot : Int? = nil) : Nil
+      options = if address =~ /\Appt\d+\z/
+                  {"pptdev" => address}
+                else
+                  parts = address.split('/')
+                  invalid("passthru address must be bus/slot/function or a ppt(4) name") unless parts.size == 3 && parts.all?(&.to_i?)
+                  {"bus" => parts[0], "slot" => parts[1], "func" => parts[2]}
+                end
+      options["rom"] = rom if rom
+      device(slot, "passthru", options)
     end
 
-    # Any PCI device model with its settings.
+    # A virtio console with named ports, each connected to a UNIX socket
+    # bhyve creates on the host (`{"org.qemu.guest_agent.0" =>
+    # "/var/run/vm/web.qga"}`); guests see /dev/vport* or
+    # /dev/virtio-ports/<name>.
+    def virtio_console(ports : Hash(String, String), slot : Int? = nil) : Nil
+      invalid("a virtio console has 1..16 ports") unless 1 <= ports.size <= 16
+      options = {} of String => String
+      ports.each_with_index do |(port, path), index|
+        invalid("bad virtio console port name #{port.inspect}") unless port =~ /\A[A-Za-z0-9_.\-]+\z/
+        options["port.#{index}.name"] = port
+        options["port.#{index}.path"] = path
+      end
+      device(slot, "virtio-console", options)
+    end
+
+    # A host input event device (evdev(4), `"/dev/input/event0"`) passed to
+    # the guest (virtio-input).
+    def input(path : String, slot : Int? = nil) : Nil
+      device(slot, "virtio-input", {"path" => path})
+    end
+
+    # A virtio SCSI controller backed by a CAM target layer port (ctl(4),
+    # `"/dev/cam/ctl"` or `"/dev/cam/ctl<pp>.<vp>"`), with `initiator` as
+    # the initiator id.
+    def scsi(device path : String = "/dev/cam/ctl", initiator : Int? = nil, slot : Int? = nil) : Nil
+      options = {"dev" => path}
+      options["iid"] = initiator.to_s if initiator
+      device(slot, "virtio-scsi", options)
+    end
+
+    # An Intel HD Audio controller playing to and recording from sound(4)
+    # devices (`"/dev/dsp0"`).
+    def audio(play : String? = nil, record : String? = nil, slot : Int? = nil) : Nil
+      invalid("audio needs play: or record:") unless play || record
+      options = {} of String => String
+      options["play"] = play if play
+      options["rec"] = record if record
+      device(slot, "hda", options)
+    end
+
+    # Any PCI device model with its bhyve_config(5) settings, as they are
+    # named in the configuration (`pci "virtio-console",
+    # {"port.0.name" => "agent", "port.0.path" => "/tmp/agent.sock"}`).
     def pci(model : String, options : Hash(String, String) = {} of String => String, slot : Int? = nil) : Nil
       device(slot, model, options)
     end
@@ -329,7 +618,9 @@ module FreeBSD::Bhyve
         device = @devices[slot]
         case device["device"]
         when "virtio-blk", "nvme" then device["path"]?
-        when "ahci"               then device["port.0.type"]? == "hd" ? device["port.0.path"]? : nil
+        when "ahci"
+          port = (0...32).find { |index| device["port.#{index}.type"]? == "hd" }
+          port.try { |index| device["port.#{index}.path"] }
         end
       end
     end
@@ -360,6 +651,7 @@ module FreeBSD::Bhyve
     def to_args : Array(String)
       args = [] of String
       to_config.each { |key, value| args << "-o" << "#{key}=#{value}" }
+      @fw_cfg_items.each { |item| args << "-f" << item }
       args << @name
       args
     end
