@@ -25,6 +25,7 @@ require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
+require "freebsd/sysctl"    # sysctl(3) — typed kernel state and tunables
 require "freebsd/audit"     # libbsm — BSM audit event writer and trail/auditpipe reader
 ```
 
@@ -119,6 +120,11 @@ Mix and match only what your application needs.
   processes, threads, jails, sets and IRQs; jail specs take `cpus`, bhyve
   specs pin vCPUs (`pin`) and the bhyve process (`host_cpus`).
 
+- **`freebsd/sysctl`** — [sysctl] typed reads and writes (values decoded by
+  the OID's kind, writes checked against it), OID metadata and
+  descriptions, walking subtrees like sysctl(8), and common structs
+  (boot time, load average, clock rates).
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -144,6 +150,7 @@ Mix and match only what your application needs.
 [nmount]: https://man.freebsd.org/cgi/man.cgi?query=nmount&sektion=2
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
+[sysctl]: https://man.freebsd.org/cgi/man.cgi?query=sysctl&sektion=3
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -190,6 +197,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/mount`](src/freebsd/mount/README.md)
 - [`freebsd/devfs`](src/freebsd/devfs/README.md)
 - [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
+- [`freebsd/sysctl`](src/freebsd/sysctl/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development

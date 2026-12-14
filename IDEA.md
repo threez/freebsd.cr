@@ -46,8 +46,9 @@ event writer.
 11. ~~**Reading audit trails**~~ — done: `Audit::Trail` (BSM record and
     token parser, trail files, filters) and `Audit::Pipe` (auditpipe(4)
     with preselection).
-12. **Generic sysctl** — typed read, write and tree walking, replacing the
-    one-off `sysctlbyname` calls in rctl, bhyve and ZFS.
+12. ~~**Generic sysctl**~~ — done: `FreeBSD::Sysctl` (typed get/set,
+    OID metadata, subtree walking, common structs); rctl, bhyve, ZFS,
+    net and cpuset use it.
 
 ## Security
 

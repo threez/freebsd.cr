@@ -299,9 +299,7 @@ module FreeBSD::Bhyve
   # `hw.vmm` sysctl tree.
   def self.available? : Bool
     {% if flag?(:freebsd) %}
-      value = 0
-      size = LibC::SizeT.new(sizeof(Int32))
-      LibC.sysctlbyname("hw.vmm.halt_detection", pointerof(value).as(Void*), pointerof(size), nil, 0) == 0
+      !Sysctl.get_bytes?("hw.vmm.halt_detection").nil? rescue false
     {% else %}
       false
     {% end %}
