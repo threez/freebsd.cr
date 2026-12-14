@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.34] - 2026-12-14
+
 ### Added
 
 - Reading audit records in `FreeBSD::Audit`: `Audit::Trail` parses BSM
