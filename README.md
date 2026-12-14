@@ -25,6 +25,7 @@ require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
+require "freebsd/sysctl"    # sysctl(3) — typed kernel state and tunables
 require "freebsd/mac"       # MAC policies — ugidfw rules, portacl, mac_do
 require "freebsd/audit"     # libbsm — BSM audit event writer
 ```
@@ -120,6 +121,11 @@ Mix and match only what your application needs.
   processes, threads, jails, sets and IRQs; jail specs take `cpus`, bhyve
   specs pin vCPUs (`pin`) and the bhyve process (`host_cpus`).
 
+- **`freebsd/sysctl`** — [sysctl] typed reads and writes (values decoded by
+  the OID's kind, writes checked against it), OID metadata and
+  descriptions, walking subtrees like sysctl(8), and common structs
+  (boot time, load average, clock rates).
+
 - **`freebsd/mac`** — [MAC] policies next to Capsicum and jails:
   mac_bsdextended file system rules (ugidfw, via libugidfw, with a DSL),
   mac_portacl low-port rules and mac_do credential rules for mdo(1);
@@ -148,6 +154,7 @@ Mix and match only what your application needs.
 [nmount]: https://man.freebsd.org/cgi/man.cgi?query=nmount&sektion=2
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
+[sysctl]: https://man.freebsd.org/cgi/man.cgi?query=sysctl&sektion=3
 [MAC]: https://man.freebsd.org/cgi/man.cgi?query=mac&sektion=4
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
@@ -195,6 +202,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/mount`](src/freebsd/mount/README.md)
 - [`freebsd/devfs`](src/freebsd/devfs/README.md)
 - [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
+- [`freebsd/sysctl`](src/freebsd/sysctl/README.md)
 - [`freebsd/mac`](src/freebsd/mac/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 

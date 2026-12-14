@@ -38,10 +38,7 @@ module FreeBSD::Cpuset
   # The number of NUMA memory domains (`vm.ndomains`).
   def self.domain_count : Int32
     {% if flag?(:freebsd) %}
-      value = 0
-      size = LibC::SizeT.new(sizeof(Int32))
-      return 1 unless LibC.sysctlbyname("vm.ndomains", pointerof(value).as(Void*), pointerof(size), nil, 0) == 0
-      value
+      Sysctl.get_i64("vm.ndomains").to_i32 rescue 1
     {% else %}
       raise UnsupportedPlatformError.new
     {% end %}
