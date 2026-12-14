@@ -1,3 +1,3 @@
 module FreeBSD
-  VERSION = "15.1.35"
+  VERSION = "15.1.36"
 end

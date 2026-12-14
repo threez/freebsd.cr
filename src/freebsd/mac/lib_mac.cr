@@ -44,7 +44,3 @@ end
     fun bsde_add_rule(rulenum : Int32*, rule : Rule*, buflen : LibC::SizeT, errstr : LibC::Char*) : Int32
   end
 {% end %}
-
-lib LibMAC
-  fun kldload(file : LibC::Char*) : LibC::Int
-end

@@ -80,7 +80,6 @@ lib LibNet
 
   fun socket(domain : LibC::Int, type : LibC::Int, protocol : LibC::Int) : LibC::Int
   fun ioctl(fd : LibC::Int, request : LibC::ULong, ...) : LibC::Int
-  fun kldload(file : LibC::Char*) : LibC::Int
   fun inet_pton(af : LibC::Int, src : LibC::Char*, dst : Void*) : LibC::Int
   fun inet_ntop(af : LibC::Int, src : Void*, dst : LibC::Char*, size : UInt32) : LibC::Char*
 end

@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.1.36] - 2026-12-14
+
+### Added
+
+- `FreeBSD::Kld` (`require "freebsd/kld"`) for the kernel linker (kld(4)),
+  like kldstat(8) / kldload(8) / kldunload(8): `files` / `each_file`,
+  `find` / `find?` by name and `file` / `file?` by id (`LinkerFile` with
+  id, name, path, refs, address, size and kldstat-style `to_s`);
+  `modules`, `module` / `module?` and `LinkerFile#modules`
+  (`KernelModule` with its file); `loaded?` (a loaded file or a module of
+  that name, so built-in drivers count); `load`, `ensure_loaded`
+  (`kldload -n`) and `unload` (`force:` for `kldunload -f`); `symbol` /
+  `symbol?` (kldsym(2)). Errors: `NotFoundError`, `AlreadyLoadedError`,
+  `PermissionError`, `BusyError`, `InvalidError`.
+
+### Changed
+
+- `Net.create`, `Netgraph.ether`, `MAC.load` / `MAC.loaded?` and
+  `Bhyve.available?` use `FreeBSD::Kld` instead of their own `kldload`
+  bindings and sysctl probes. `MAC.loaded?` now asks the kernel linker,
+  so a policy built into the kernel counts as loaded.
+
 ## [15.1.35] - 2026-12-14
 
 ### Added

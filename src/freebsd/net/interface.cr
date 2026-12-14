@@ -438,7 +438,12 @@ module FreeBSD::Net
       raise InvalidError.new("create", "invalid interface kind #{kind.inspect}")
     end
     {% if flag?(:freebsd) %}
-      LibNet.kldload("if_#{kind}") # fails harmlessly when loaded or built in
+      # Not every kind has a module (some are built in), and without root
+      # the module must be there already: creating then reports the error.
+      begin
+        Kld.ensure_loaded("if_#{kind}")
+      rescue Kld::Error
+      end
     {% end %}
     # A vlan's parent goes in the header's ifi_index (if_vlan.c).
     payload = RT.link_header(vlan ? vlan[1] : 0)

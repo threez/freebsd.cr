@@ -3,7 +3,7 @@
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
 sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
-netgraph, rctl, mount, devfs, cpuset, routes, WireGuard, sysctl, devd
+netgraph, rctl, mount, devfs, cpuset, routes, WireGuard, sysctl, kld, devd
 events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 (writer, trail and auditpipe reader).
 
