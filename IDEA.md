@@ -38,9 +38,10 @@ event writer.
 
 ## Events and introspection
 
-9. **devd / devctl events** — a reader for `/var/run/devd.seqpacket.pipe`
-   (device attach/detach, link state, ZFS events). It would also deliver
-   rctl's `devctl` action, which can be configured today but not received.
+9. ~~**devd / devctl events**~~ — done: `FreeBSD::Devd` reads devd's
+   socket into typed events (notifications, attach/detach/nomatch) with
+   filters and a fiber channel, and decodes rctl's `devctl` action
+   (`RctlEvent`).
 10. **libprocstat** — per-process open files, memory maps, threads and
     resource usage (what procstat(1) shows); pairs with rctl usage.
 11. ~~**Reading audit trails**~~ — done: `Audit::Trail` (BSM record and
@@ -52,8 +53,9 @@ event writer.
 
 ## Security
 
-13. **MAC framework** — mac_bsdextended (ugidfw rules), mac_portacl and
-    mac_do policies alongside Capsicum and jails.
+13. ~~**MAC framework**~~ — done: `FreeBSD::MAC` with mac_bsdextended
+    (ugidfw rules via libugidfw), mac_portacl and mac_do rules, and
+    `mac_do` in jail specs.
 
 ## Less central
 

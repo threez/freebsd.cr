@@ -26,6 +26,8 @@ require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount l
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows
 require "freebsd/cpuset"    # cpuset(2) — CPU affinity and NUMA policy
 require "freebsd/sysctl"    # sysctl(3) — typed kernel state and tunables
+require "freebsd/devd"      # devd(8) events — device, interface, ZFS and rctl notifications
+require "freebsd/mac"       # MAC policies — ugidfw rules, portacl, mac_do
 require "freebsd/audit"     # libbsm — BSM audit event writer and trail/auditpipe reader
 ```
 
@@ -125,6 +127,16 @@ Mix and match only what your application needs.
   descriptions, walking subtrees like sysctl(8), and common structs
   (boot time, load average, clock rates).
 
+- **`freebsd/devd`** — [devd] events: read devd's client socket and get
+  typed events (devices attaching and detaching, interface link changes,
+  ZFS events, …) with filters, a fiber channel, and rctl's `devctl`
+  action decoded into the matched rule, process and jail.
+
+- **`freebsd/mac`** — [MAC] policies next to Capsicum and jails:
+  mac_bsdextended file system rules (ugidfw, via libugidfw, with a DSL),
+  mac_portacl low-port rules and mac_do credential rules for mdo(1);
+  loading the modules; jail specs take `mac_do` rules.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -151,6 +163,8 @@ Mix and match only what your application needs.
 [devfs]: https://man.freebsd.org/cgi/man.cgi?query=devfs&sektion=8
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
 [sysctl]: https://man.freebsd.org/cgi/man.cgi?query=sysctl&sektion=3
+[devd]: https://man.freebsd.org/cgi/man.cgi?query=devd&sektion=8
+[MAC]: https://man.freebsd.org/cgi/man.cgi?query=mac&sektion=4
 
 > **Platform:** FreeBSD primary, DragonFlyBSD best-effort. On other platforms
 > the shard compiles cleanly but any call raises `UnsupportedPlatformError`.
@@ -198,6 +212,8 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/devfs`](src/freebsd/devfs/README.md)
 - [`freebsd/cpuset`](src/freebsd/cpuset/README.md)
 - [`freebsd/sysctl`](src/freebsd/sysctl/README.md)
+- [`freebsd/devd`](src/freebsd/devd/README.md)
+- [`freebsd/mac`](src/freebsd/mac/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
 
 ## Development
