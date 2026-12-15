@@ -345,30 +345,6 @@ module FreeBSD::PF
     end
 
     # :nodoc:
-    # Reads a kernel `pf_addr_wrap` nvlist; `family` is the rule's.
-    def self.from_wrap_nv(pull : NVList::PullParser, family : Family, negated : Bool = false) : Address # ameba:disable Metrics/CyclomaticComplexity
-      type = pull.read_number?("type") || 0_u64
-      iflags = InterfaceFlags.new((pull.read_number?("iflags") || 0_u64).to_u8)
-      bytes = pull.read_nvlist?("addr").try(&.read_binary?("addr")) || ZERO
-      mask = pull.read_nvlist?("mask").try(&.read_binary?("addr")) || ZERO
-      case type
-      when K::PF_ADDR_DYNIFTL
-        new(Kind::Interface, name: pull.read_string?("ifname") || "", interface_flags: iflags, negated: negated)
-      when K::PF_ADDR_TABLE
-        new(Kind::Table, name: pull.read_string?("tblname") || "", negated: negated)
-      when K::PF_ADDR_NOROUTE
-        new(Kind::NoRoute, negated: negated)
-      when K::PF_ADDR_URPFFAILED
-        new(Kind::UrpfFailed, negated: negated)
-      when K::PF_ADDR_RANGE
-        new(Kind::Range, family, bytes, mask, negated: negated)
-      else
-        zero = bytes.all?(&.zero?) && mask.all?(&.zero?)
-        new(Kind::Network, zero ? Family::Unspec : family, bytes, mask, negated: negated)
-      end
-    end
-
-    # :nodoc:
     # Reads a `pf_addr_wrap` from pf's netlink attributes (PF_AT_*).
     def self.from_nl(attrs : Array(Netlink::Attr), family : Family) : Address # ameba:disable Metrics/CyclomaticComplexity
       get = ->(type : Int32) { attrs.find { |attr| attr.type == type } }

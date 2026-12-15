@@ -185,6 +185,16 @@ module FreeBSD::PF
       if r.action.nat? || r.action.binat? || r.action.rdr?
         io << " -> "
         print_pool(io, r.action)
+      else
+        afto = !r.af_to.unspec?
+        unless r.nat_pool.empty?
+          io << (afto ? " af-to #{r.af_to.inet? ? "inet" : "inet6"} from " : " nat-to ")
+          print_pool(io, Action::Nat, r.nat_pool, afto ? r.af_to : r.family)
+        end
+        unless r.rdr_pool.empty?
+          io << (afto ? " to " : " rdr-to ")
+          print_pool(io, Action::Rdr, r.rdr_pool, afto ? r.af_to : r.family)
+        end
       end
     end
 
@@ -270,14 +280,12 @@ module FreeBSD::PF
       io << ')'
     end
 
-    private def print_pool(io : IO, kind : Action) : Nil # ameba:disable Metrics/CyclomaticComplexity
-      r = @rule
-      pool = r.pool
+    private def print_pool(io : IO, kind : Action, pool : Pool = @rule.pool, family : Family = @rule.family) : Nil # ameba:disable Metrics/CyclomaticComplexity
       route = kind.pass?
       multiple = pool.addresses.size > 1
       io << "{ " if multiple
       pool.addresses.each_with_index do |entry, index|
-        entry.format(io, r.family, route)
+        entry.format(io, family, route)
         if index < pool.addresses.size - 1
           io << ", "
         elsif multiple

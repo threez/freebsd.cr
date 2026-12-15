@@ -92,42 +92,43 @@ module FreeBSD::PF
   end
 
   private def self.read_ruleset(anchor : String, ruleset : Ruleset, clear_counters : Bool) : Array(Rule)
-    request = LibPF::PfiocRule.new
-    copy_name(request.anchor.to_unsafe, LibPF::MAXPATHLEN, anchor, "anchor")
-    request.rule_action = ruleset.action.value
-    errno = ioctl("DIOCGETRULES", IOC::DIOCGETRULES, pointerof(request), {Errno::EINVAL})
-    if errno
-      raise NotFoundError.new("DIOCGETRULES", "no anchor #{anchor.inspect}", errno) unless anchor.empty?
-      raise Error.from_errno("DIOCGETRULES", errno)
-    end
-    ticket = request.ticket
-    Array(Rule).new(request.nr) do |index|
-      input = NVList::Builder.new
-      begin
-        input.string("anchor", anchor)
-        input.number("ruleset", ruleset.action.value.to_u64)
-        input.number("ticket", ticket.to_u64)
-        input.number("nr", index.to_u64)
-        input.bool("clear_counter", true) if clear_counters
-        rule = nv_ioctl("DIOCGETRULENV", IOC::DIOCGETRULENV, input) do |reply|
-          call = reply.read_string?("anchor_call")
-          Rule.from_nv(reply.read_nvlist("rule"), call)
-        end
-        read_pool(rule, anchor, ticket, index.to_u32) if rule.action.nat? || rule.action.rdr? || rule.action.binat? || !rule.route.none?
-        rule
-      ensure
-        input.close
+    family_id = Netlink.family_id("pfctl")
+    body = IO::Memory.new
+    Netlink.attr_string(body, Netlink::PF_GR_ANCHOR, anchor)
+    Netlink.attr_u8(body, Netlink::PF_GR_ACTION, ruleset.action.value)
+    count = ticket = 0_u32
+    begin
+      Netlink.request(family_id, Netlink::PFNL_CMD_GETRULES, 0, body.to_slice) do |attrs|
+        count = Netlink.find(attrs, Netlink::PF_GR_NR).try(&.u32) || 0_u32
+        ticket = Netlink.find(attrs, Netlink::PF_GR_TICKET).try(&.u32) || 0_u32
       end
+    rescue ex : InvalidError | NotFoundError
+      raise NotFoundError.new("PFNL_CMD_GETRULES", "no anchor #{anchor.inspect}", ex.errno) unless anchor.empty?
+      raise ex
+    end
+    Array(Rule).new(count) do |index|
+      request = IO::Memory.new
+      Netlink.attr_string(request, Netlink::PF_GR_ANCHOR, anchor)
+      Netlink.attr_u8(request, Netlink::PF_GR_ACTION, ruleset.action.value)
+      Netlink.attr_u32(request, Netlink::PF_GR_NR, index.to_u32)
+      Netlink.attr_u32(request, Netlink::PF_GR_TICKET, ticket)
+      Netlink.attr_u8(request, Netlink::PF_GR_CLEAR, 1_u8) if clear_counters
+      rule = nil
+      Netlink.request(family_id, Netlink::PFNL_CMD_GETRULE, 0, request.to_slice) do |attrs|
+        rule = Rule.from_nl(attrs)
+      end
+      rule = rule || raise SystemError.new("PFNL_CMD_GETRULE", "no reply for rule #{index} of #{anchor.inspect}")
+      rule.kernel_read_pools.each do |(which, pool)|
+        pool.addresses = read_pool(family_id, rule, anchor, ticket, index.to_u32, which)
+      end
+      rule
     end
   end
 
-  # Reads the addresses of a rule's pools through pf's netlink family,
-  # which (unlike the ioctls) can select the pool: the redirection pool
-  # holds the targets of nat, rdr and binat rules, the route pool those of
-  # route-to, reply-to and dup-to.
-  private def self.read_pool(rule : Rule, anchor : String, ticket : UInt32, nr : UInt32) : Nil
-    which = rule.route.none? ? K::PF_RDR : K::PF_RT
-    family_id = Netlink.family_id("pfctl")
+  # Reads the addresses of one of a rule's pools (`which`: `PF_RDR`,
+  # `PF_NAT` or `PF_RT`) through pf's netlink family.
+  private def self.read_pool(family_id : UInt16, rule : Rule, anchor : String, ticket : UInt32, nr : UInt32,
+                             which : Int32) : Array(PoolAddress)
     request = ->(index : UInt32?) do
       body = IO::Memory.new
       Netlink.attr_string(body, Netlink::PF_AA_ANCHOR, anchor)
@@ -157,7 +158,7 @@ module FreeBSD::PF
         addresses << PoolAddress.new(address, ifname.empty? ? nil : ifname)
       end
     end
-    rule.pool.addresses = addresses
+    addresses
   end
 
   # :nodoc:
@@ -236,36 +237,40 @@ module FreeBSD::PF
     end
 
     private def add_rule(path : String, rule : Rule) : Nil
-      begin_addrs = LibPF::PfiocPooladdr.new
-      PF.ioctl("DIOCBEGINADDRS", IOC::DIOCBEGINADDRS, pointerof(begin_addrs))
-      pool_ticket = begin_addrs.ticket
-      rule.pool.addresses.each do |entry|
-        request = LibPF::PfiocPooladdr.new
-        request.ticket = pool_ticket
-        family = entry.address.family
-        family = rule.family if family.unspec? && entry.address.kind.network?
-        request.af = family.value
-        PF.copy_name(request.anchor.to_unsafe, LibPF::MAXPATHLEN, path, "anchor")
-        pooladdr = LibPF::PfPooladdr.new
-        pooladdr.addr = entry.address.to_c_wrap(rule.family)
-        PF.copy_name(pooladdr.ifname.to_unsafe, LibPF::IFNAMSIZ, entry.interface || "", "interface")
-        request.addr = pooladdr
-        PF.ioctl("DIOCADDADDR", IOC::DIOCADDADDR, pointerof(request))
+      family_id = Netlink.family_id("pfctl")
+      pool_ticket = 0_u32
+      Netlink.request(family_id, Netlink::PFNL_CMD_BEGIN_ADDRS, FreeBSD::Netlink::NLM_F_ACK, Bytes.empty) do |attrs|
+        pool_ticket = Netlink.find(attrs, Netlink::PF_BA_TICKET).try(&.u32) || 0_u32
       end
-      input = NVList::Builder.new
+      rule.kernel_pools.each do |(which, pool)|
+        pool.addresses.each do |entry|
+          family = entry.address.family
+          family = rule.family if family.unspec? && entry.address.kind.network?
+          family = rule.af_to if which == K::PF_NAT && !rule.af_to.unspec? && family.unspec?
+          body = IO::Memory.new
+          Netlink.attr_u32(body, Netlink::PF_AA_TICKET, pool_ticket)
+          Netlink.attr_u8(body, Netlink::PF_AA_AF, family.value)
+          Netlink.attr_string(body, Netlink::PF_AA_ANCHOR, path)
+          Netlink.nested(body, Netlink::PF_AA_ADDR) do |pooladdr|
+            entry.address.to_nl(pooladdr, Netlink::PF_PA_ADDR, family)
+            Netlink.attr_string(pooladdr, Netlink::PF_PA_IFNAME, entry.interface || "")
+          end
+          Netlink.attr_u32(body, Netlink::PF_AA_WHICH, which.to_u32)
+          Netlink.request(family_id, Netlink::PFNL_CMD_ADD_ADDR, FreeBSD::Netlink::NLM_F_ACK, body.to_slice) { }
+        end
+      end
+      body = IO::Memory.new
+      Netlink.attr_u32(body, Netlink::PF_ART_TICKET, ticket(rule.ruleset.value.to_i32, path))
+      Netlink.attr_u32(body, Netlink::PF_ART_POOL_TICKET, pool_ticket)
+      Netlink.attr_string(body, Netlink::PF_ART_ANCHOR, path)
+      Netlink.attr_string(body, Netlink::PF_ART_ANCHOR_CALL, rule.anchor_call || "")
+      Netlink.nested(body, Netlink::PF_ART_RULE) { |child| rule.to_nl(child) }
       begin
-        input.number("ticket", ticket(rule.ruleset.value.to_i32, path).to_u64)
-        input.number("pool_ticket", pool_ticket.to_u64)
-        input.string("anchor", path)
-        input.string("anchor_call", rule.anchor_call || "")
-        input.nvlist("rule") { |child| rule.to_nv(child) }
-        PF.nv_ioctl("DIOCADDRULENV", IOC::DIOCADDRULENV, input)
+        Netlink.request(family_id, Netlink::PFNL_CMD_ADDRULE, FreeBSD::Netlink::NLM_F_ACK, body.to_slice) { }
       rescue ex : Error
         errno = ex.errno
         raise ex unless errno
-        raise Error.from_errno("DIOCADDRULENV", errno, rule.to_s)
-      ensure
-        input.close
+        raise Error.from_errno("PFNL_CMD_ADDRULE", errno, rule.to_s)
       end
     end
   end

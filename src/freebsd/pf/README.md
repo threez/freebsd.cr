@@ -204,7 +204,7 @@ FreeBSD::PF.clear_status; FreeBSD::PF.clear_rule_counters; FreeBSD::PF.clear_sou
 ## Errors
 
 All errors are `FreeBSD::PF::Error`, with the failing `op` (for example
-`"DIOCADDRULENV"`) and the kernel's `errno`:
+`"PFNL_CMD_ADDRULE"`) and the kernel's `errno`:
 
 | Class | When |
 |---|---|

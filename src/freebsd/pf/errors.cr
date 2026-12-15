@@ -1,7 +1,7 @@
 module FreeBSD::PF
   # Base class for all pf failures.
   class Error < Exception
-    # The kernel operation that failed (`"DIOCADDRULENV"`, `"open /dev/pf"`,
+    # The kernel operation that failed (`"PFNL_CMD_ADDRULE"`, `"open /dev/pf"`,
     # …), or `"rule"` for rules the DSL refuses before talking to the kernel.
     getter op : String
     # The errno the kernel returned, if any.
