@@ -127,7 +127,12 @@ describe "FreeBSD::PF traffic (root)" do
         rule.to_s.should contain("rdr-to 127.0.0.1 port #{port}")
 
         client = TCPSocket.new("127.0.0.1", redirected_port, connect_timeout: 2.seconds)
-        peer = accepted.receive
+        peer = select
+        when connection = accepted.receive
+          connection
+        when timeout(5.seconds)
+          fail "the redirected connection did not reach the server"
+        end
         state = FreeBSD::PF.states(proto: :tcp).find! { |s| s.stack_destination.port == redirected_port || s.destination.port == redirected_port }
         state.translated?.should be_true
 

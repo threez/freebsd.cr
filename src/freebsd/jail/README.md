@@ -156,8 +156,8 @@ FreeBSD::Jail.watch(0)         # the jail this process runs in
 
 - The removal is always reported and ends the watch (`#each`, the block
   form).
-- A descriptor watch ends silently when the descriptor is closed, so remove
-  an owning jail with `#remove`, not `#close`, while watching it.
+- A descriptor watch ends silently when the descriptor is closed, which
+  `#remove` and `#close` both do; watch by jid to see such a removal.
 - `wait` runs on its own thread (`Fiber.syscall`), so other fibers keep
   running.
 

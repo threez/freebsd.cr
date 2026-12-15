@@ -50,17 +50,26 @@ describe FreeBSD::Jail::Watcher do
     end
   end
 
-  it "watches through an owning descriptor until the jail is removed" do
+  it "watches through a jail descriptor until the jail is removed" do
     pending!("requires root") unless JAIL_ROOT
-    jail = FreeBSD::Jail.create({"name" => test_jail_name("watchdesc"), "path" => "/"}, owning: true)
-    seen = [] of FreeBSD::Jail::Event
-    watcher = jail.watch
-    jail.update("host.hostname": "desc.test")
-    jail.remove
-    watcher.each { |note| seen << note.events } # ends with the removal
-    watcher.close
-    seen.last.remove?.should be_true
-    seen.any?(&.set?).should be_true
+    with_test_jail("watchdesc") do |jail|
+      handle = FreeBSD::Jail.open(jail.jid) || fail "cannot open a descriptor for #{jail.jid}"
+      watcher = handle.watch
+      seen = [] of FreeBSD::Jail::Event
+      begin
+        handle.update("host.hostname": "desc.test")
+        FreeBSD::Jail.remove(jail.jid) # by jid: the descriptor stays open
+        while note = watcher.wait(5.seconds)
+          seen << note.events
+          break if note.removed?
+        end
+      ensure
+        watcher.close
+        handle.close
+      end
+      seen.any?(&.set?).should be_true
+      seen.last.remove?.should be_true
+    end
   end
 
   it "raises NotFoundError for an unknown jid" do

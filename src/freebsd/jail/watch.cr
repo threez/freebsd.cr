@@ -155,8 +155,9 @@ module FreeBSD::Jail
     # (through the jail descriptor when the handle has one). See `Watcher`.
     #
     # A descriptor watch ends when the descriptor is closed: the kernel
-    # drops its registration with the descriptor, and no removal is
-    # reported for an owning descriptor closed with `#close` (use `#remove`).
+    # drops its registration, and with it events not read yet. `#remove`
+    # and `#close` close the descriptor, so to see the removal of a jail
+    # removed through this handle, watch it by jid (`Jail.watch(jid)`).
     def watch(events : Event = Event::All) : Watcher
       if desc = @descriptor
         desc.check_open!
