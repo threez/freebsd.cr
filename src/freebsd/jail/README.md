@@ -133,6 +133,34 @@ owner.try &.close         # removes "svc"
 - Creating owning descriptors needs root. A plain descriptor for an
   existing jail does not.
 
+## Watching jails
+
+`Handle#watch` and `Jail.watch` report parameter changes, attached
+processes, new child jails and removal through kqueue (`EVFILT_JAILDESC`
+on a handle's descriptor, `EVFILT_JAIL` on a jid). Events that arrive
+between two waits are merged into one `Notification`.
+
+```crystal
+watcher = jail.watch(:attach | :child)
+note = watcher.wait(5.seconds) # nil on timeout
+note.try &.attached_pid        # nil when several processes attached
+watcher.close
+
+# Block until the jail goes away, seeing every change on the way.
+jail.watch do |note|
+  puts note.events             # Set, Attach, Child, Remove
+end
+
+FreeBSD::Jail.watch(0)         # the jail this process runs in
+```
+
+- The removal is always reported and ends the watch (`#each`, the block
+  form).
+- A descriptor watch ends silently when the descriptor is closed, so remove
+  an owning jail with `#remove`, not `#close`, while watching it.
+- `wait` runs on its own thread (`Fiber.syscall`), so other fibers keep
+  running.
+
 ## Entering a jail from a sandboxed program
 
 `Jail.enter(name) { … }` creates a jail from the DSL with an owning

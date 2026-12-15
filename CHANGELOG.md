@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Jail events: `Handle#watch` and `Jail.watch` return a `Watcher`
+  (kqueue `EVFILT_JAILDESC` / `EVFILT_JAIL`) that reports parameter
+  changes, attached processes (pid), new child jails (jid) and removal.
+
 ## [15.1.37] - 2026-12-14
 
 ### Added
