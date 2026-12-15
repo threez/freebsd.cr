@@ -174,6 +174,7 @@ module FreeBSD::PF
       collect(anchor, definition, plan)
       plan.each do |(path, d)|
         RULESETS.each { |set| element(set.value.to_i32, path) }
+        element(K::PF_RULESET_ETH, path)
         element(K::PF_RULESET_TABLE, path) unless d.tables.empty?
       end
       PF.ioctl("DIOCXBEGIN", IOC::DIOCXBEGIN, trans_pointer)
@@ -222,6 +223,24 @@ module FreeBSD::PF
       table_ticket = definition.tables.empty? ? 0_u32 : ticket(K::PF_RULESET_TABLE, path)
       definition.tables.each { |table| define_table(path, table, table_ticket) }
       definition.rules.each { |rule| add_rule(path, rule) }
+      definition.ether_rules.each { |rule| add_ether_rule(path, rule) }
+    end
+
+    private def add_ether_rule(path : String, rule : EtherRule) : Nil
+      input = NVList::Builder.new
+      begin
+        input.number("ticket", ticket(K::PF_RULESET_ETH, path).to_u64)
+        input.string("anchor", path)
+        input.string("anchor_call", rule.anchor_call || "")
+        rule.to_nv(input)
+        PF.nv_ioctl("DIOCADDETHRULE", IOC::DIOCADDETHRULE, input)
+      rescue ex : Error
+        errno = ex.errno
+        raise ex unless errno
+        raise Error.from_errno("DIOCADDETHRULE", errno, rule.to_s)
+      ensure
+        input.close
+      end
     end
 
     private def define_table(path : String, table : TableSpec, ticket : UInt32) : Nil

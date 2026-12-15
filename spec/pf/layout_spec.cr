@@ -28,6 +28,8 @@ describe "FreeBSD::PF kernel interface layout" do
         #define O(n, t, f) printf("%s %zu\n", n, offsetof(struct t, f))
         #define I(x) printf("%s %lu\n", #x, (unsigned long)(x))
         int main(void) {
+          S("PfRuleAddr", pf_rule_addr); S("PfiocSrcNodeKill", pfioc_src_node_kill);
+          O("PfiocSrcNodeKill.killed", pfioc_src_node_kill, psnk_killed); I(DIOCKILLSRCNODES);
           S("PfiocNv", pfioc_nv); S("PfAddrWrap", pf_addr_wrap); S("PfPooladdr", pf_pooladdr);
           S("PfiocPooladdr", pfioc_pooladdr); S("PfiocRule", pfioc_rule); S("PfiocRuleset", pfioc_ruleset);
           S("PfiocTransE", pfioc_trans_e); S("PfiocTrans", pfioc_trans); S("PfrTable", pfr_table);
@@ -65,6 +67,10 @@ describe "FreeBSD::PF kernel interface layout" do
       lines = `#{binary}`.lines.to_h { |line| k, v = line.split(' ', 2); {k, v.to_u64} }
 
       lines["PfiocNv"].should eq(sizeof(LibPF::PfiocNv))
+      lines["PfRuleAddr"].should eq(sizeof(LibPF::PfRuleAddr))
+      lines["PfiocSrcNodeKill"].should eq(sizeof(LibPF::PfiocSrcNodeKill))
+      lines["PfiocSrcNodeKill.killed"].should eq(offsetof(LibPF::PfiocSrcNodeKill, @killed))
+      lines["DIOCKILLSRCNODES"].should eq(FreeBSD::PF::IOC::DIOCKILLSRCNODES)
       lines["PfAddrWrap"].should eq(sizeof(LibPF::PfAddrWrap))
       lines["PfPooladdr"].should eq(sizeof(LibPF::PfPooladdr))
       lines["PfiocPooladdr"].should eq(sizeof(LibPF::PfiocPooladdr))

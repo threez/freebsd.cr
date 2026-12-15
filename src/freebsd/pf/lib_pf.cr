@@ -26,6 +26,20 @@ lib LibPF
     iflags : UInt8
   end
 
+  struct PfRuleAddr
+    addr : PfAddrWrap
+    port : UInt16[2]
+    neg : UInt8
+    port_op : UInt8
+  end
+
+  struct PfiocSrcNodeKill
+    af : UInt8
+    src : PfRuleAddr
+    dst : PfRuleAddr
+    killed : UInt32
+  end
+
   struct PfPooladdr
     addr : PfAddrWrap
     entries : Void*[2]
@@ -216,6 +230,9 @@ module FreeBSD::PF
     DIOCGETLIMIT     = iowr(39, sizeof(LibPF::PfiocLimit))
     DIOCSETLIMIT     = iowr(40, sizeof(LibPF::PfiocLimit))
     DIOCKILLSTATESNV = iowr(41, NV_SIZE)
+    DIOCADDETHRULE   = iowr(97, NV_SIZE)
+    DIOCGETETHRULE   = iowr(98, NV_SIZE)
+    DIOCGETETHRULES  = iowr(99, NV_SIZE)
     DIOCBEGINADDRS   = iowr(51, sizeof(LibPF::PfiocPooladdr))
     DIOCADDADDR      = iowr(52, sizeof(LibPF::PfiocPooladdr))
     DIOCGETADDRS     = iowr(53, sizeof(LibPF::PfiocPooladdr))
@@ -242,6 +259,7 @@ module FreeBSD::PF
     DIOCXCOMMIT      = iowr(82, sizeof(LibPF::PfiocTrans))
     DIOCXROLLBACK    = iowr(83, sizeof(LibPF::PfiocTrans))
     DIOCCLRSRCNODES  = io(85)
+    DIOCKILLSRCNODES = iowr(91, sizeof(LibPF::PfiocSrcNodeKill))
     DIOCSETHOSTID    = iowr(86, sizeof(UInt32))
     DIOCIGETIFACES   = iowr(87, sizeof(LibPF::PfiocIface))
     DIOCSETIFFLAG    = iowr(89, sizeof(LibPF::PfiocIface))
@@ -272,6 +290,7 @@ module FreeBSD::PF
     PF_RULESET_BINAT  = 3
     PF_RULESET_RDR    = 4
     PF_RULESET_TABLE  = 6
+    PF_RULESET_ETH    = 7
 
     # address types
     PF_ADDR_ADDRMASK   = 0

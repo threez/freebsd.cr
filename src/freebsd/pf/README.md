@@ -64,6 +64,10 @@ Each pf.conf statement is a method:
 | `rdr on em0 proto tcp to 192.0.2.1 port 80 -> 10.0.0.5 port 8080` | `rdr on: "em0", proto: :tcp, to: "192.0.2.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080` |
 | `binat on em0 from 10.0.0.7 to any -> 192.0.2.7` | `binat on: "em0", from: "10.0.0.7", binat_to: "192.0.2.7"` |
 | `no nat on em0 from 10.9.9.9` | `no_nat on: "em0", from: "10.9.9.9"` |
+| `pass out on em0 inet from 10/8 nat-to 192.0.2.1` | `pass :out, on: "em0", family: :inet, from: "10.0.0.0/8", nat_to: "192.0.2.1"` |
+| `pass in on em0 proto tcp to 192.0.2.1 port 80 rdr-to 10.0.0.5 port 8080` | `pass :in, on: "em0", proto: :tcp, to: "192.0.2.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080` |
+| `pass in on em0 inet6 to 64:ff9b::/96 af-to inet from 192.0.2.1` | `pass :in, on: "em0", family: :inet6, to: "64:ff9b::/96", af_to: {:inet, "192.0.2.1"}` |
+| `ether block in on bridge0 proto 0x0806 from 02:00:00:00:00:01` | `ether :block, :in, on: "bridge0", proto: :arp, from: "02:00:00:00:00:01"` |
 | `anchor "web/*" in on em0` | `anchor "web/*", :in, on: "em0"` |
 | `anchor "inline" { … }` | `anchor("inline") { … }` |
 | `nat-anchor` / `rdr-anchor` / `binat-anchor "x"` | `nat_anchor "x"` / `rdr_anchor` / `binat_anchor` |
@@ -101,7 +105,9 @@ skipped, as pfctl skips them.
 - **Translation options:** `nat_to` / `rdr_to` / `binat_to` (one address or
   a list), `nat_port` / `rdr_port`, `static_port`, `pool`
   (`:round_robin`, `:random`, `:source_hash`, `:bitmask`), `sticky_address`,
-  `pass` (`nat pass`).
+  `pass` (`nat pass`). On `pass` and `match` rules, `nat_to` and `rdr_to`
+  are FreeBSD 15's `nat-to` / `rdr-to`; `af_to: {:inet, from, to}`
+  translates between IPv6 and IPv4 (NAT64 / NAT46, `pass in` only).
 
 The defaults are pfctl's:
 
@@ -118,6 +124,27 @@ port without tcp/udp, flags on non-TCP rules, translation rules with a
 direction, routing without a direction, and so on. All problems of a
 rule set are raised at once as one `RuleError`, whose `#problems` lists
 them.
+
+## Ethernet rules
+
+pf filters Ethernet frames before the IP rules (`ether` rules, also on
+bridges). They are loaded with the rest of an anchor and read back with
+`PF.ether_rules`:
+
+```crystal
+FreeBSD::PF.load(anchor: "l2") do
+  ether :block, :in, quick: true, on: "bridge0", proto: :arp, from: "! 02:00:00:00:00:01"
+  ether :pass, :out, proto: :ip, l3_to: "192.0.2.0/24", tag: "L2"     # l3: IP addresses of the frame
+  ether :match, to: "02:00:00:00:00:00/24", tagged: "!L2"
+  ether :pass, :in, on: "em0", bridge_to: "em1"                        # bridge-to
+end
+FreeBSD::PF.ether_rules("l2")       # pfctl -a l2 -se, with counters
+```
+
+Options: `on`, `quick`, `proto` (an EtherType, `:ip`, `:ip6`, `:arp`),
+`from`/`to` (MAC addresses, with `/bits` or `&mask`, `!` negates),
+`l3_from`/`l3_to` (hosts, networks or tables), `tag`, `tagged`, `label`,
+`bridge_to`, `ridentifier`.
 
 ## Reading rules
 
@@ -183,6 +210,17 @@ FreeBSD::PF.kill_states(label: "ssh")
 FreeBSD::PF.clear_states(interface: "em0")    # pfctl -F states
 ```
 
+Source tracking nodes (`max-src-*` limits, sticky addresses, route-to
+pools) are listed and removed like the states:
+
+```crystal
+FreeBSD::PF.source_nodes             # pfctl -sS
+node = FreeBSD::PF.source_nodes.first
+node.address; node.mapped_address; node.kind; node.states; node.connections; node.rule
+FreeBSD::PF.kill_source_nodes("192.0.2.7")    # pfctl -K 192.0.2.7
+FreeBSD::PF.clear_source_nodes                # pfctl -F Sources
+```
+
 States float by default (`set state-policy floating`): their interface is
 `all`, and `interface:` filters on that name. States of `if-bound` rules
 belong to their interface.
@@ -218,7 +256,9 @@ All errors are `FreeBSD::PF::Error`, with the failing `op` (for example
 
 ## Not covered
 
-ALTQ queues, Ethernet (layer 2) rules, `scrub` rules, `nat-to`/`rdr-to`
-options on filter rules (the ioctl interface cannot carry those pools),
-`af-to`, `divert-to`, OS fingerprints, `user`/`group`, `icmp-type`,
-source-node listing, and pfsync.
+ALTQ queues, `scrub` rules, `binat-to` on filter rules, Ethernet anchors,
+`divert-to`, OS fingerprints, `user`/`group`, `icmp-type`, and pfsync.
+
+Rules are loaded and read through pf's netlink interface
+(`PFNL_CMD_ADDRULE`, `PFNL_CMD_GETRULE`), the only one in 15.1 that
+carries every pool of a rule and `af-to`.

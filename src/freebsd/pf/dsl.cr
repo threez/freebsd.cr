@@ -959,6 +959,7 @@ module FreeBSD::PF
         io << " }\n"
       end
       @rules.each { |rule| io << rule << '\n' }
+      @ether_rules.each { |rule| io << rule << '\n' }
     end
   end
 

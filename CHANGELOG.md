@@ -34,6 +34,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `add_route(..., nexthop:)` with `Route#nexthop_id`.
 - `Net.monitor` watches route, ARP/NDP and nexthop changes (rtnetlink
   multicast groups, like `route monitor`).
+- pf: `nat-to`, `rdr-to` and `af-to` (NAT64 / NAT46) on pass and match
+  rules (`nat_to:`, `rdr_to:`, `af_to:` in the DSL; `Rule#nat_pool`,
+  `#rdr_pool`, `#af_to`).
+- pf Ethernet rules: `ether :pass|:block|:match` in `PF.load`
+  (`EtherRule`, MAC addresses with masks, l3 addresses, tags,
+  `bridge-to`), read back with `PF.ether_rules`.
+- pf source nodes: `PF.source_nodes` (`pfctl -sS`) and
+  `PF.kill_source_nodes` (`pfctl -K`).
+
+### Changed
+
+- pf rules are loaded and read through pf's netlink interface
+  (`PFNL_CMD_ADDRULE`, `PFNL_CMD_GETRULE`) instead of the nvlist ioctls,
+  which cannot carry the `nat-to` pool or `af-to`. Errors name
+  `PFNL_CMD_ADDRULE` instead of `DIOCADDRULENV`.
 
 ## [15.1.37] - 2026-12-14
 
