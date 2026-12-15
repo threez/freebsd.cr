@@ -26,3 +26,18 @@ describe FreeBSD::Jail::Notification do
     FreeBSD::Jail::Event::Remove.value.should eq(0x10000000_u32)
   end
 end
+
+{% if flag?(:freebsd) %}
+  describe FreeBSD::Jail::Watcher do
+    it "watches the jail this process runs in without privileges" do
+      watcher = FreeBSD::Jail.watch
+      begin
+        watcher.wait(10.milliseconds).should be_nil
+      ensure
+        watcher.close
+      end
+      watcher.closed?.should be_true
+      expect_raises(FreeBSD::Jail::Error, /closed/) { watcher.wait }
+    end
+  end
+{% end %}

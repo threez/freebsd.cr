@@ -49,7 +49,7 @@ module FreeBSD::Jail
     # :nodoc:
     def initialize(ident : Int, filter : Int16, events : Event)
       {% if flag?(:freebsd) %}
-        @kq = LibC.kqueue1(KQUEUE_CLOEXEC)
+        @kq = LibC.kqueue1(LibC::O_CLOEXEC)
         raise Error.from_errno("kqueue1", Errno.value) if @kq < 0
         change = LibC::Kevent.new
         change.ident = ident.to_u64
@@ -115,7 +115,6 @@ module FreeBSD::Jail
       close
     end
 
-    private KQUEUE_CLOEXEC     =              1
     private NOTE_JAIL_MULTI    = 0x08000000_u32
     private NOTE_JAIL_CTRLMASK = 0xf0000000_u32
     # :nodoc:
