@@ -42,6 +42,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `bridge-to`), read back with `PF.ether_rules`.
 - pf source nodes: `PF.source_nodes` (`pfctl -sS`) and
   `PF.kill_source_nodes` (`pfctl -K`).
+- Netgraph data hooks: `DataHook.connect` / `DataHook.mkpeer` give this
+  process its own socket node to send and receive packets through
+  (`NgSendData`, fiber-friendly receive with timeouts).
+- Netgraph typed nodes: `Vlan` (filters, eifaces per VLAN), `Nat`
+  (alias address, mode, port and address redirects, libalias info) and
+  `KSocket` (bind, connect, listen, addresses), plus `Netgraph.parse` for
+  any text reply.
 
 ### Changed
 
