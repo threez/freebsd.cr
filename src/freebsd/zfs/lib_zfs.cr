@@ -49,6 +49,57 @@
     fun nvpair_value_string(pair : Nvpair, value : LibC::Char**) : Int32
     fun nvpair_value_uint64(pair : Nvpair, value : UInt64*) : Int32
     fun nvpair_value_nvlist(pair : Nvpair, value : Nvlist*) : Int32
+
+    # Generic reading of any nvpair (channel program results, pool events).
+    DATA_TYPE_BYTE          =  2
+    DATA_TYPE_INT16         =  3
+    DATA_TYPE_UINT16        =  4
+    DATA_TYPE_INT32         =  5
+    DATA_TYPE_UINT32        =  6
+    DATA_TYPE_INT64         =  7
+    DATA_TYPE_BYTE_ARRAY    = 10
+    DATA_TYPE_INT16_ARRAY   = 11
+    DATA_TYPE_UINT16_ARRAY  = 12
+    DATA_TYPE_INT32_ARRAY   = 13
+    DATA_TYPE_UINT32_ARRAY  = 14
+    DATA_TYPE_INT64_ARRAY   = 15
+    DATA_TYPE_STRING_ARRAY  = 17
+    DATA_TYPE_HRTIME        = 18
+    DATA_TYPE_INT8          = 22
+    DATA_TYPE_UINT8         = 23
+    DATA_TYPE_BOOLEAN_ARRAY = 24
+    DATA_TYPE_INT8_ARRAY    = 25
+    DATA_TYPE_UINT8_ARRAY   = 26
+    DATA_TYPE_DOUBLE        = 27
+
+    fun nvpair_value_boolean_value(pair : Nvpair, value : Int32*) : Int32
+    fun nvpair_value_byte(pair : Nvpair, value : UInt8*) : Int32
+    fun nvpair_value_int8(pair : Nvpair, value : Int8*) : Int32
+    fun nvpair_value_uint8(pair : Nvpair, value : UInt8*) : Int32
+    fun nvpair_value_int16(pair : Nvpair, value : Int16*) : Int32
+    fun nvpair_value_uint16(pair : Nvpair, value : UInt16*) : Int32
+    fun nvpair_value_int32(pair : Nvpair, value : Int32*) : Int32
+    fun nvpair_value_uint32(pair : Nvpair, value : UInt32*) : Int32
+    fun nvpair_value_int64(pair : Nvpair, value : Int64*) : Int32
+    fun nvpair_value_hrtime(pair : Nvpair, value : Int64*) : Int32
+    fun nvpair_value_double(pair : Nvpair, value : Float64*) : Int32
+    fun nvpair_value_boolean_array(pair : Nvpair, value : Int32**, count : UInt32*) : Int32
+    fun nvpair_value_byte_array(pair : Nvpair, value : UInt8**, count : UInt32*) : Int32
+    fun nvpair_value_int8_array(pair : Nvpair, value : Int8**, count : UInt32*) : Int32
+    fun nvpair_value_uint8_array(pair : Nvpair, value : UInt8**, count : UInt32*) : Int32
+    fun nvpair_value_int16_array(pair : Nvpair, value : Int16**, count : UInt32*) : Int32
+    fun nvpair_value_uint16_array(pair : Nvpair, value : UInt16**, count : UInt32*) : Int32
+    fun nvpair_value_int32_array(pair : Nvpair, value : Int32**, count : UInt32*) : Int32
+    fun nvpair_value_uint32_array(pair : Nvpair, value : UInt32**, count : UInt32*) : Int32
+    fun nvpair_value_int64_array(pair : Nvpair, value : Int64**, count : UInt32*) : Int32
+    fun nvpair_value_uint64_array(pair : Nvpair, value : UInt64**, count : UInt32*) : Int32
+    fun nvpair_value_string_array(pair : Nvpair, value : LibC::Char***, count : UInt32*) : Int32
+    fun nvpair_value_nvlist_array(pair : Nvpair, value : Nvlist**, count : UInt32*) : Int32
+
+    fun nvlist_add_boolean(nvl : Nvlist, name : LibC::Char*) : Int32
+    fun nvlist_add_boolean_value(nvl : Nvlist, name : LibC::Char*, value : Int32) : Int32
+    fun nvlist_add_int64(nvl : Nvlist, name : LibC::Char*, value : Int64) : Int32
+    fun nvlist_add_string_array(nvl : Nvlist, name : LibC::Char*, value : LibC::Char**, count : UInt32) : Int32
   end
 
   @[Link("zfs")]
@@ -310,6 +361,27 @@
     fun zpool_scan(zhp : ZpoolHandle, func : Int32, cmd : Int32) : Int32
     fun zpool_prop_get_feature(zhp : ZpoolHandle, name : LibC::Char*, buf : LibC::Char*, len : LibC::SizeT) : Int32
     fun zpool_get_userprop(zhp : ZpoolHandle, name : LibC::Char*, buf : LibC::Char*, len : LibC::SizeT, src : Int32*) : Int32
+
+    # pool event stream (zpool events)
+    ZEVENT_NONBLOCK   = 0x1_u32
+    ZEVENT_SEEK_END   = UInt64::MAX
+    ZEVENT_SEEK_START = 0_u64
+    fun zpool_events_next(hdl : LibzfsHandle, nvp : LibNvpair::Nvlist*, dropped : Int32*, flags : UInt32, zevent_fd : Int32) : Int32
+    fun zpool_events_clear(hdl : LibzfsHandle, count : Int32*) : Int32
+    fun zpool_events_seek(hdl : LibzfsHandle, eid : UInt64, zevent_fd : Int32) : Int32
+  end
+
+  # libzfs_core (`-lzfs_core`): the thin ioctl layer under libzfs. It is
+  # initialized by `libzfs_init`, so calls go through `ZFS.with_handle`.
+  @[Link("zfs_core")]
+  lib LibZfsCore
+    fun lzc_bookmark(bookmarks : LibNvpair::Nvlist, errlist : LibNvpair::Nvlist*) : Int32
+    fun lzc_get_bookmarks(fsname : LibC::Char*, props : LibNvpair::Nvlist, bmarks : LibNvpair::Nvlist*) : Int32
+    fun lzc_destroy_bookmarks(bmarks : LibNvpair::Nvlist, errlist : LibNvpair::Nvlist*) : Int32
+    fun lzc_channel_program(pool : LibC::Char*, program : LibC::Char*, instrlimit : UInt64, memlimit : UInt64,
+                            argnvl : LibNvpair::Nvlist, outnvl : LibNvpair::Nvlist*) : Int32
+    fun lzc_channel_program_nosync(pool : LibC::Char*, program : LibC::Char*, instrlimit : UInt64, memlimit : UInt64,
+                                   argnvl : LibNvpair::Nvlist, outnvl : LibNvpair::Nvlist*) : Int32
   end
 
   @[Link("zutil")]

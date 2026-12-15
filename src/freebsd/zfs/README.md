@@ -184,6 +184,67 @@ streams that zfs(8) can read and write. Flags: `large_blocks`, `embed`,
 `compressed`, `raw` (send), and `force`, `mount`, `resumable`,
 `properties` (receive).
 
+### Bookmarks
+
+A bookmark keeps the point in time of a snapshot after the snapshot is
+gone, so it can still be the base of an incremental send.
+
+```crystal
+mark = snap.bookmark("daily")          # tank/www#daily
+snap.destroy
+File.open("/backup/incr.zfs", "w") { |f| newer.send(f, from: "#daily") }
+fs.bookmarks                           # => [#<FreeBSD::ZFS::Bookmark tank/www#daily>]
+FreeBSD::ZFS.bookmark("tank/www#copy", mark.name)
+mark.destroy
+```
+
+`ZFS.bookmark(hash)` and `ZFS.destroy_bookmarks` create and destroy
+several at once, atomically (`lzc_bookmark`, `lzc_destroy_bookmarks`).
+
+## Channel programs
+
+`ZFS.program` runs a Lua channel program in the kernel, atomically in one
+transaction group, like `zfs program`. Arguments arrive as `argv`; what the
+script returns comes back as `NvValue` (tables become hashes).
+
+```crystal
+FreeBSD::ZFS.program("tank", <<-LUA, ["tank/www"])
+  args = ...
+  for snap in zfs.list.snapshots(args["argv"][1]) do
+    zfs.sync.destroy(snap)
+  end
+  LUA
+
+FreeBSD::ZFS.program("tank", %(return zfs.get_prop("tank/www", "used")), sync: false)
+```
+
+`sync: false` runs read-only (`zfs program -n`). `instruction_limit` and
+`memory_limit` default to zfs(8)'s 10 million instructions and 10 MiB.
+Lua errors and exceeded limits raise `ProgramError`.
+
+## Pool events
+
+`ZFS.events` reads the kernel's event log, like `zpool events`: pool and
+dataset changes, checksum and I/O errors, scrubs, vdev state changes.
+
+```crystal
+FreeBSD::ZFS.events do |events|
+  events.to_a.each { |event| puts "#{event.time} #{event.event_class} #{event.pool}" }
+end
+
+FreeBSD::ZFS.events(from_end: true) do |events|
+  events.each(follow: true) do |event| # like zpool events -f
+    alert(event) if event.event_class.starts_with?("ereport.")
+  end
+end
+
+FreeBSD::ZFS.clear_events               # zpool events -c
+```
+
+Each stream has its own position and its own libzfs handle. Following
+polls without blocking other fibers; `Events#close` from another fiber
+ends it. `Event#attributes` holds every field of the event.
+
 ## Jails
 
 A filesystem with `jailed=on` can be handed to a jail, where it can then be

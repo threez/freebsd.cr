@@ -11,6 +11,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Jail events: `Handle#watch` and `Jail.watch` return a `Watcher`
   (kqueue `EVFILT_JAILDESC` / `EVFILT_JAIL`) that reports parameter
   changes, attached processes (pid), new child jails (jid) and removal.
+- ZFS bookmarks: `Snapshot#bookmark`, `Dataset#bookmarks`,
+  `ZFS.bookmark` (also several atomically, or copying a bookmark),
+  `ZFS.bookmark!`, `Bookmark#destroy`, `ZFS.destroy_bookmarks`
+  (libzfs_core).
+- ZFS channel programs: `ZFS.program` runs a Lua program in the kernel
+  (`zfs program`, `-n` with `sync: false`), with instruction and memory
+  limits; results come back as `ZFS::NvValue`, errors as `ProgramError`.
+- ZFS pool events: `ZFS.events` streams the kernel event log (`zpool
+  events`, following with `each(follow: true)`), `ZFS.clear_events`.
 
 ## [15.1.37] - 2026-12-14
 
