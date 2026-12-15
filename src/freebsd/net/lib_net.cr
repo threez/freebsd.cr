@@ -48,6 +48,13 @@ lib LibNet
     pad : UInt8[28]
   end
 
+  # struct ifbif_vlan_req: a member and a 4096-bit VLAN set.
+  struct IfbifVlanReq
+    ifname : UInt8[16]
+    op : UInt8
+    set : UInt64[64]
+  end
+
   struct Vlanreq
     parent : UInt8[16]
     tag : UInt16
@@ -127,6 +134,15 @@ module FreeBSD::Net
     BRDGSPROTO  = 28
     BRDGSTXHC   = 29
     BRDGSIFAMAX = 30
+    # VLAN filtering (FreeBSD 15)
+    BRDGSIFPVID      = 31
+    BRDGSIFVLANSET   = 32
+    BRDGGIFVLANSET   = 33
+    BRDGGFLAGS       = 34
+    BRDGSFLAGS       = 35
+    BRDGGDEFPVID     = 36
+    BRDGSDEFPVID     = 37
+    BRDGSIFVLANPROTO = 38
   end
 
   # :nodoc:

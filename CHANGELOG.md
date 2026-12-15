@@ -20,6 +20,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   limits; results come back as `ZFS::NvValue`, errors as `ProgramError`.
 - ZFS pool events: `ZFS.events` streams the kernel event log (`zpool
   events`, following with `each(follow: true)`), `ZFS.clear_events`.
+- Bridge VLAN filtering (FreeBSD 15): `configure_bridge_vlans`
+  (`vlanfilter`, `defuntagged`, `defqinq`), `configure_member_vlans`
+  (untagged PVID, tagged sets, Q-in-Q, tag protocol),
+  `bridge_member_vlans`, and `vlan_filtering` / `member_vlans` in the
+  interface DSL. `BridgeMember` gained `pvid` and `vlan_protocol`.
+- ARP and NDP tables: `Net.neighbors`, `Net.neighbor?`,
+  `Net.add_neighbor` (static, proxy) and `Net.delete_neighbor`
+  (rtnetlink `RTM_*NEIGH`).
+- Nexthop objects: `Net.add_nexthop` (gateway or blackhole),
+  `Net.add_nexthop_group` (weighted multipath), `Net.nexthops` (also the
+  kernel's own), `Net.nexthop?`, `Net.delete_nexthop`, and
+  `add_route(..., nexthop:)` with `Route#nexthop_id`.
+- `Net.monitor` watches route, ARP/NDP and nexthop changes (rtnetlink
+  multicast groups, like `route monitor`).
 
 ## [15.1.37] - 2026-12-14
 

@@ -352,7 +352,8 @@ module FreeBSD::Net
       bridge_ioctl(IOC::SIOCSDRVSPEC, command, pointerof(request), sizeof(LibNet::Ifbreq))
     end
 
-    private def bridge_ioctl(request : UInt64, command : Int, data : Pointer, size : Int) : Nil
+    # :nodoc:
+    def bridge_ioctl(request : UInt64, command : Int, data : Pointer, size : Int) : Nil
       drv = LibNet::Ifdrv.new
       Net.copy_name(drv.name.to_unsafe, @name)
       drv.cmd = command.to_u64

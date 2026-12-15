@@ -141,6 +141,31 @@ against bridgestp(4)'s limits before the kernel sees them:
 | `max_age` | 6..40 s |
 | `hold_count` | 1..10 |
 
+### VLAN filtering
+
+FreeBSD 15 bridges can filter by VLAN, like a managed switch: each member
+has an untagged VLAN (PVID) and a set of tagged VLANs.
+
+```crystal
+bridge = FreeBSD::Net.create(:bridge) do
+  member "em0"
+  member "tap0"
+  vlan_filtering default_pvid: 1                  # ifconfig bridge0 vlanfilter defuntagged 1
+  member_vlans "em0", tagged: [10, 20, 30]        # iftagged em0 10,20,30
+  member_vlans "tap0", untagged: 10               # ifuntagged tap0 10
+  up
+end
+
+bridge.bridge_vlan_filtering?                     # => true
+bridge.bridge_member_vlans("em0")                 # BridgeMemberVlans(untagged, tagged, qinq, protocol)
+bridge.configure_member_vlans("em0", add_tagged: 40..42, remove_tagged: [30])   # +iftagged / -iftagged
+bridge.configure_member_vlans("em0", qinq: true, protocol: :dot1ad)             # qinq em0, ifvlanproto
+bridge.configure_bridge_vlans(filtering: false)
+```
+
+VLAN ids are 1..4094 (0 clears the untagged VLAN); the kernel accepts
+tagged sets only while filtering is on.
+
 ## Routes
 
 Routes go through rtnetlink too (`RTM_NEWROUTE` / `RTM_DELROUTE` /
@@ -188,12 +213,64 @@ FreeBSD::Net.add_routes(fib: 1) do
 end
 ```
 
+### Nexthop objects
+
+Routes can point at a nexthop object instead of a gateway; changing the
+object changes every route that uses it. Groups make weighted multipath
+nexthops.
+
+```crystal
+FreeBSD::Net.add_nexthop("192.0.2.1", interface: "em0", id: 10)
+FreeBSD::Net.add_nexthop("192.0.2.2", interface: "em0", id: 11)
+FreeBSD::Net.add_nexthop_group({10 => 1, 11 => 3}, id: 20)
+FreeBSD::Net.add_nexthop(blackhole: true, id: 30)
+FreeBSD::Net.add_route("198.51.100.0/24", nexthop: 20)   # route.nexthop_id # => 20
+FreeBSD::Net.nexthops                                    # the objects added from userland
+FreeBSD::Net.nexthops(kernel: true, fib: 0)              # the kernel's own nexthops
+FreeBSD::Net.delete_nexthop(30)
+```
+
 ### FIBs
 
 FreeBSD has `Net.fibs` routing tables (the `net.fibs` tunable, 1 by
 default), numbered from 0. Every call takes `fib:`; processes pick a table
 with setfib(1), jails with the `exec.fib` setting of jail(8). Interface
 routes are added to FIB 0 only unless `net.add_addr_allfibs=1`.
+
+## ARP and NDP
+
+```crystal
+FreeBSD::Net.neighbors                                    # arp -an and ndp -an
+FreeBSD::Net.neighbors(family: :inet, interface: "em0")
+FreeBSD::Net.neighbor?("192.0.2.1", "em0")                # => #<Neighbor 192.0.2.1 at 58:9c:fc:00:00:01 on em0>
+FreeBSD::Net.add_neighbor("192.0.2.9", "02:00:00:00:00:09", "em0")              # arp -s (permanent)
+FreeBSD::Net.add_neighbor("2001:db8::9", "02:00:00:00:00:09", "em0", proxy: true) # ndp -s … proxy
+FreeBSD::Net.delete_neighbor("192.0.2.9", "em0")          # arp -d
+```
+
+A `Neighbor` has `address`, `mac` (nil while incomplete), `interface`,
+`state` (`Reachable`, `Stale`, `Permanent`, …), `permanent?`, `proxy?` and
+`router?`.
+
+## Watching changes
+
+`Net.monitor` subscribes to rtnetlink's multicast groups, like
+`route monitor`: routes, ARP/NDP entries and nexthop objects as they are
+added, changed and deleted.
+
+```crystal
+FreeBSD::Net.monitor(:routes, :neighbors) do |change, monitor|
+  puts change                # "add 198.51.100.0/24 via 192.0.2.254 dev em0"
+  change.route               # the Route, Neighbor or NexthopObject
+  monitor.close if done?
+end
+
+monitor = FreeBSD::Net.monitor(:inet6_routes)
+monitor.receive(5.seconds)   # one Change, or nil
+```
+
+Waiting does not block other fibers. `overflows` counts the times the
+kernel dropped changes because they were not read in time.
 
 ## WireGuard
 
@@ -336,7 +413,6 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 
 ## Not covered
 
-Bridge VLAN filtering, span ports and static address entries, interface
-groups, media/capabilities, wireless, carp, lagg, wg-quick's DNS,
-routing tables and hooks, nexthop objects
-(`RTM_NEWNEXTHOP`), ARP/NDP entries, and watching route changes.
+Span ports and static bridge address entries, interface groups,
+media/capabilities, wireless, carp, lagg, wg-quick's DNS, routing rules
+and hooks, and watching interface and address changes.

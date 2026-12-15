@@ -49,7 +49,7 @@ describe "FreeBSD::Net routes (reading)" do
   end
 
   it "rejects bad arguments before talking to the kernel" do
-    expect_raises(FreeBSD::Net::InvalidError, /gateway or an interface/) { FreeBSD::Net.add_route("192.0.2.0/24") }
+    expect_raises(FreeBSD::Net::InvalidError, /needs a gateway, an interface or a nexthop/) { FreeBSD::Net.add_route("192.0.2.0/24") }
     expect_raises(FreeBSD::Net::InvalidError, /route kind/) { FreeBSD::Net.add_route("192.0.2.0/24", "192.0.2.1", kind: :weird) }
     expect_raises(FreeBSD::Net::InvalidError, /family/) { FreeBSD::Net.routes(family: :ipx) }
     expect_raises(FreeBSD::Net::InvalidError, /fib/) { FreeBSD::Net.routes(fib: :some) }

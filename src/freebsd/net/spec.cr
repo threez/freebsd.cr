@@ -117,6 +117,7 @@ module FreeBSD::Net
       @remove_members.each { |member| iface.remove_member(member) }
       @add_members.each { |member| iface.add_member(member) }
       apply_bridge(iface)
+      apply_bridge_vlans(iface)
       @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }

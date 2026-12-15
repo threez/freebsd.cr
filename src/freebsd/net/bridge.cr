@@ -14,6 +14,7 @@ module FreeBSD::Net
     AdminEdge = 0x0200 # edge set by the administrator (read-only)
     AdminCost = 0x0400 # path cost set by the administrator (read-only)
     Private   = 0x0800 # private ports do not forward to each other
+    Qinq      = 0x1000 # allows 802.1ad Q-in-Q frames (VLAN filtering)
   end
 
   # STP port state of a member.
@@ -54,7 +55,11 @@ module FreeBSD::Net
     stp_role : StpRole,
     # learned addresses, and the limit (0: none, `ifmaxaddr`)
     addresses : UInt32,
-    max_addresses : UInt32 do
+    max_addresses : UInt32,
+    # the untagged VLAN (PVID, 0: none) and the tag protocol (0x8100
+    # 802.1Q, 0x88a8 802.1ad), used with VLAN filtering
+    pvid : UInt16 = 0_u16,
+    vlan_protocol : UInt16 = 0x8100_u16 do
     def stp? : Bool
       flags.stp?
     end
@@ -111,7 +116,7 @@ module FreeBSD::Net
       BridgeMember.new(Net.read_name(entry.ifsname.to_unsafe), MemberFlags.new(entry.ifsflags), entry.portno,
         entry.priority, entry.path_cost, StpProtocol.from_value?(entry.proto) || StpProtocol::Rstp,
         StpState.from_value?(entry.state) || StpState::Disabled, StpRole.from_value?(entry.role) || StpRole::Disabled,
-        entry.addrcnt, entry.addrmax)
+        entry.addrcnt, entry.addrmax, entry.pvid, entry.vlanproto)
     end
 
     # Changes a member's settings (`ifconfig bridge0 stp tap0 edge tap0
@@ -155,7 +160,8 @@ module FreeBSD::Net
       bridge_member(name)
     end
 
-    private def member_request(name : String | Interface) : LibNet::Ifbreq
+    # :nodoc:
+    def member_request(name : String | Interface) : LibNet::Ifbreq
       require_bridge!
       request = LibNet::Ifbreq.new
       Net.copy_name(request.ifsname.to_unsafe, name.is_a?(Interface) ? name.name : name)
@@ -197,13 +203,14 @@ module FreeBSD::Net
 
     # The kernel reads ifbrparam as a union of 8, 16 and 32 bit fields at
     # offset 0, so narrower values go in the first bytes.
-    private def set_bridge_param(command : Int, value : UInt32) : Nil
+    # :nodoc:
+    def set_bridge_param(command : Int, value : UInt32) : Nil
       param = LibNet::Ifbrparam.new
       bytes = Bytes.new(pointerof(param).as(UInt8*), sizeof(LibNet::Ifbrparam))
       case command
-      when IOC::BRDGSPRI
+      when IOC::BRDGSPRI, IOC::BRDGSDEFPVID
         IO::ByteFormat::SystemEndian.encode(value.to_u16, bytes[0, 2])
-      when IOC::BRDGSCACHE, IOC::BRDGSTO
+      when IOC::BRDGSCACHE, IOC::BRDGSTO, IOC::BRDGSFLAGS
         IO::ByteFormat::SystemEndian.encode(value, bytes)
       else
         bytes[0] = value.to_u8
@@ -211,7 +218,8 @@ module FreeBSD::Net
       bridge_ioctl(IOC::SIOCSDRVSPEC, command, pointerof(param), sizeof(LibNet::Ifbrparam))
     end
 
-    private def bridge_param(command : Int) : UInt32
+    # :nodoc:
+    def bridge_param(command : Int) : UInt32
       param = LibNet::Ifbrparam.new
       bridge_ioctl(IOC::SIOCGDRVSPEC, command, pointerof(param), sizeof(LibNet::Ifbrparam))
       param.value
