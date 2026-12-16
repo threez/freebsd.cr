@@ -55,7 +55,7 @@ spec = FreeBSD::Jail.spec("throttle_#{Process.pid}") do
   end
   if FreeBSD::Rctl.enabled?
     limits do
-      pcpu 50, action: :throttle        # half a core
+      pcpu 50 # half a core: for pcpu, deny slows the jail down (throttle is for I/O rates only)
       writebps "10m", action: :throttle # 10 MB/s of filesystem writes
     end
   end
