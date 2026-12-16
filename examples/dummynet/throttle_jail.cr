@@ -78,11 +78,8 @@ begin
     # One pipe per direction, numbered after the jail.
     down_pipe = 2 * (jail.jid % 30_000) + 1
     up_pipe = down_pipe + 1
-    # no_error: a full pipe drops the packet like a congested router would.
-    # By default the sending socket on the host gets ENOBUFS instead, and
-    # TCP backs off far below the pipe's rate.
-    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000, no_error: true)
-    FreeBSD::Dummynet.configure_pipe(up_pipe, bandwidth: upload_mbit * 1_000_000, no_error: true)
+    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000)
+    FreeBSD::Dummynet.configure_pipe(up_pipe, bandwidth: upload_mbit * 1_000_000)
 
     if FreeBSD::PF.rules("").empty?
       FreeBSD::PF.load { anchor "throttle/*" }
@@ -107,7 +104,7 @@ begin
     # Download: the host connects to an nc in the jail (the `pass out`
     # rule) and sends it data, which goes through the download pipe.
     size = download_mbit * 250_000 # ~2 s at the configured rate
-    receiver = jail.spawn("/usr/bin/nc", ["-l", "-d", port.to_s])
+    receiver = jail.spawn("/bin/sh", ["-c", "nc -l -d #{port} > /dev/null"])
     socket = connect(jail_ip, port)
     chunk = Bytes.new(64 * 1024)
     took = Time.measure do
@@ -124,6 +121,38 @@ begin
     receiver.wait
     puts "download #{size / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
     report(down_pipe)
+    # DEBUG (temporary): repeat the download with variations.
+    puts "debug: kern.hz=#{`sysctl -n kern.hz`.strip} jail pcpu=#{FreeBSD::Rctl.enabled? ? jail.rctl.usage[FreeBSD::Rctl::Resource::Pcpu]? : "-"}"
+    debug_download = ->(label : String, cmd : String) do
+      r = jail.spawn("/bin/sh", ["-c", cmd])
+      s = connect(jail_ip, port)
+      t = Time.measure do
+        sent = 0
+        while sent < size
+          n = Math.min(chunk.size, size - sent)
+          s.write(chunk[0, n])
+          sent += n
+        end
+        s.close_write
+        s.gets_to_end
+      end
+      s.close
+      r.wait
+      puts "debug #{label}: #{mbit(size, t)}"
+    end
+    debug_download.call("again", "nc -l -d #{port} > /dev/null")
+    if FreeBSD::Rctl.enabled?
+      jail.rctl.unlimit
+      debug_download.call("no rctl", "nc -l -d #{port} > /dev/null")
+    end
+    debug_download.call("no pf/pipe", "nc -l -d #{port} > /dev/null") if FreeBSD::PF.flush(anchor_path).nil?
+    FreeBSD::PF.load(anchor: anchor_path) do
+      pass :in, on: host_side.name, dnpipe: {up_pipe, down_pipe}
+      pass :out, on: host_side.name, dnpipe: {down_pipe, up_pipe}
+    end
+    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000, queue_size: 100)
+    debug_download.call("queue 100", "nc -l -d #{port} > /dev/null")
+    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000)
 
     # Upload: an nc in the jail connects to the host (the `pass in` rule)
     # and sends zeros, which go through the upload pipe.
