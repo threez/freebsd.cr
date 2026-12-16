@@ -134,6 +134,15 @@ end
 FreeBSD::PF.rules("shaping").first.dummynet # => DummynetTarget(number: 1, reply_number: 0, queue: false)
 ```
 
+The direction of a state's first packet picks the pipe. Packets in that
+direction go through the first number. Replies go through the second, and
+with only one number they are not shaped at all.
+
+[`examples/dummynet/throttle_jail.cr`](../../../examples/dummynet/throttle_jail.cr)
+throttles a VNET jail. It sets up a download and an upload pipe with pf
+rules on the jail's epair, adds rctl CPU and write limits, and measures a
+transfer in each direction.
+
 ## Errors
 
 Every error is a `FreeBSD::Dummynet::Error` with `op` and `errno`.
