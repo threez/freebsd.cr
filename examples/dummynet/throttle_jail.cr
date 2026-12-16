@@ -111,7 +111,7 @@ begin
     end
     socket.close
     receiver.wait
-    puts "download #{size // 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
+    puts "download #{size / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
 
     # Upload: an nc in the jail sends zeros to the host.
     size = upload_mbit * 250_000
@@ -125,7 +125,7 @@ begin
     end
     socket.close
     sender.wait
-    puts "upload   #{received // 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(received, took)} (pipe #{up_pipe}: #{upload_mbit} Mbit/s)"
+    puts "upload   #{received / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(received, took)} (pipe #{up_pipe}: #{upload_mbit} Mbit/s)"
     puts
 
     FreeBSD::Dummynet.pipes.select { |pipe| {down_pipe, up_pipe}.includes?(pipe.number) }.each do |pipe|
