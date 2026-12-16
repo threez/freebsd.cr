@@ -54,6 +54,9 @@ module FreeBSD::PF
     PF_RT_MAX_SRC_STATES          = 17
     PF_RT_MAX_SRC_CONN_RATE_LIMIT = 18
     PF_RT_MAX_SRC_CONN_RATE_SECS  = 19
+    PF_RT_DNPIPE                  = 20
+    PF_RT_DNRPIPE                 = 21
+    PF_RT_DNFLAGS                 = 22
     PF_RT_NR                      = 23
     PF_RT_PROB                    = 24
     PF_RT_RETURN_ICMP             = 27
@@ -179,6 +182,10 @@ module FreeBSD::PF
       Netlink.attr_u32(io, Netlink::PF_RT_MAX_SRC_CONN_RATE_LIMIT, @max_src_conn_rate[0])
       Netlink.attr_u32(io, Netlink::PF_RT_MAX_SRC_CONN_RATE_SECS, @max_src_conn_rate[1])
       Netlink.attr_u32(io, Netlink::PF_RT_PROB, @probability)
+      target = @dummynet
+      Netlink.attr_u16(io, Netlink::PF_RT_DNPIPE, target.try(&.number) || 0_u16)
+      Netlink.attr_u16(io, Netlink::PF_RT_DNRPIPE, target.try(&.reply_number) || 0_u16)
+      Netlink.attr_u32(io, Netlink::PF_RT_DNFLAGS, target.try(&.flags) || 0_u32)
       Netlink.attr_u16(io, Netlink::PF_RT_RETURN_ICMP, @return_icmp)
       Netlink.attr_u16(io, Netlink::PF_RT_RETURN_ICMP6, @return_icmp6)
       Netlink.attr_u16(io, Netlink::PF_RT_SCRUB_FLAGS, (@set_prio ? K::PFSTATE_SETPRIO : 0).to_u16)
@@ -319,6 +326,8 @@ module FreeBSD::PF
       end
       @rtable = u32.call(Netlink::PF_RT_RTABLEID).to_i32!
       @probability = u32.call(Netlink::PF_RT_PROB)
+      @dummynet = DummynetTarget.from_kernel(u16.call(Netlink::PF_RT_DNPIPE), u16.call(Netlink::PF_RT_DNRPIPE),
+        u32.call(Netlink::PF_RT_DNFLAGS))
       @allow_opts = u8.call(Netlink::PF_RT_ALLOW_OPTS) != 0
       @pass_through = u8.call(Netlink::PF_RT_NATPASS) != 0
       @route = RouteType.from_value?(u8.call(Netlink::PF_RT_RT)) || RouteType::None

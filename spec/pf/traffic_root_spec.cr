@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../../src/freebsd/dummynet"
 
 # Root-only (CI): real packets. pf is enabled with a main rule set that
 # only calls this run's anchors; the test rules there match TCP to
@@ -151,6 +152,41 @@ describe "FreeBSD::PF traffic (root)" do
     ensure
       server.close
       FreeBSD::PF.flush(anchor) rescue nil
+    end
+  end
+
+  it "shapes traffic with a dummynet pipe (dnpipe)" do
+    pending!("requires root") unless PF_ROOT
+    Process.run("/sbin/kldload", ["-n", "dummynet"])
+    pending!("dummynet.ko did not load") unless FreeBSD::Dummynet.available?
+    number = 60100 + Random.rand(100)
+    FreeBSD::Dummynet.configure_pipe(number, delay: 300.milliseconds)
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.local_address.port
+    spawn do
+      while client = server.accept?
+        client.close
+      end
+    end
+    anchor = test_anchor("dnpipe")
+    begin
+      with_pf_running do
+        FreeBSD::PF.load(anchor: anchor) do
+          pass :in, quick: true, on: "lo0", proto: :tcp, to: "127.0.0.1", port: port, dnpipe: number, label: "crpf-dn"
+        end
+        FreeBSD::PF.rules(anchor).first.dummynet.should eq(FreeBSD::PF::DummynetTarget.pipe(number))
+        started = Time.instant
+        TCPSocket.new("127.0.0.1", port, connect_timeout: 5.seconds).close
+        # The SYN waits in the pipe for its delay.
+        (Time.instant - started).should be >= 250.milliseconds
+        pipe = FreeBSD::Dummynet.pipe(number)
+        pipe.flows.sum(&.packets).should be > 0
+        pipe.flows.sum(&.bytes).should be > 0
+      end
+    ensure
+      server.close
+      FreeBSD::PF.flush(anchor) rescue nil
+      FreeBSD::Dummynet.delete_pipe(number) rescue nil
     end
   end
 end

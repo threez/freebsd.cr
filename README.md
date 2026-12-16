@@ -17,6 +17,7 @@ require "freebsd/privdrop"  # setuid/setgid/chroot helpers
 require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/pf"        # pf — firewall rules, tables and states
+require "freebsd/dummynet"  # dummynet(4) — traffic shaping: pipes, queues, schedulers
 require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
 require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans, routes, WireGuard
 require "freebsd/netlink"   # netlink(4) client used by net and pf
@@ -87,7 +88,13 @@ Mix and match only what your application needs.
   pfctl's defaults (including `nat-to`, `rdr-to`, `af-to` and Ethernet
   rules), rules read back with counters and printed like `pfctl -sr`,
   tables, the state table and source nodes (list and kill), status,
-  timeouts, limits and interfaces.
+  timeouts, limits and interfaces; `dnpipe` / `dnqueue` send traffic to
+  dummynet.
+
+- **`freebsd/dummynet`** — [dummynet] traffic shaping and network
+  emulation like dnctl(8): pipes (bandwidth, delay, loss), queues with
+  weights and masks, schedulers (WF2Q+, QFQ, RR, PRIO, FQ-CoDel, FQ-PIE),
+  RED and CoDel/PIE, read back with per-flow counters.
 
 - **`freebsd/bhyve`** — [bhyve] virtual machines: declare a VM with a DSL
   (cpus, NUMA, memory, UEFI or bhyveload, disks, network, consoles,
@@ -175,6 +182,7 @@ Mix and match only what your application needs.
 [libjail]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
 [libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
 [pf]: https://man.freebsd.org/cgi/man.cgi?query=pf&sektion=4
+[dummynet]: https://man.freebsd.org/cgi/man.cgi?query=dummynet&sektion=4
 [bhyve]: https://man.freebsd.org/cgi/man.cgi?query=bhyve&sektion=8
 [libnetgraph]: https://man.freebsd.org/cgi/man.cgi?query=netgraph&sektion=3
 [rctl]: https://man.freebsd.org/cgi/man.cgi?query=rctl&sektion=8
@@ -225,6 +233,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/jail`](src/freebsd/jail/README.md)
 - [`freebsd/zfs`](src/freebsd/zfs/README.md)
 - [`freebsd/pf`](src/freebsd/pf/README.md)
+- [`freebsd/dummynet`](src/freebsd/dummynet/README.md)
 - [`freebsd/bhyve`](src/freebsd/bhyve/README.md)
 - [`freebsd/net`](src/freebsd/net/README.md)
 - [`freebsd/netgraph`](src/freebsd/netgraph/README.md)

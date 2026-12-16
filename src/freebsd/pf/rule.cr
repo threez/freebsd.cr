@@ -246,6 +246,9 @@ module FreeBSD::PF
     property af_to : Family = Family::Unspec
     # Name of the anchor this rule calls (anchor rules only).
     property anchor_call : String? = nil
+    # Sends matching packets through a dummynet pipe or queue (`dnpipe 1`,
+    # `dnqueue (1, 2)`; see `FreeBSD::Dummynet`).
+    property dummynet : DummynetTarget? = nil
 
     # Rule number in its rule set (from the kernel).
     getter nr : UInt32 = 0_u32
@@ -364,7 +367,7 @@ module FreeBSD::PF
        @overload_flush_global, @timeouts, @labels.first?, @tag, @tagged, @tagged_negated, @prio,
        @set_prio, @rtable, @probability, @allow_opts, @pass_through, @route,
        @pool.addresses.map(&.address), @pool.addresses.map(&.interface), @pool.type,
-       @pool.sticky_address?, @pool.proxy_port, @anchor_call, @af_to, pool_print(@nat_pool), pool_print(@rdr_pool)}
+       @pool.sticky_address?, @pool.proxy_port, @anchor_call, @af_to, pool_print(@nat_pool), pool_print(@rdr_pool), @dummynet}
     end
 
     private def pool_print(pool : Pool)

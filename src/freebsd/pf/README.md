@@ -99,6 +99,8 @@ skipped, as pfctl skips them.
     `timeout name, seconds`
   - `label`, `tag`, `tagged` (`"!name"` negates), `prio`, `set_prio`
     (`3` or `{1, 6}`), `rtable`, `probability` (percent), `allow_opts`
+  - `dnpipe` / `dnqueue`: a dummynet pipe or queue (`1`, or `{1, 2}` with
+    a second one for the replies; see `FreeBSD::Dummynet`)
   - `policy` (`:drop`, `:return`, `:return_rst`, `:return_icmp`), and
     `route_to` / `reply_to` / `dup_to` (one `"(em1 192.0.2.1)"` target; a
     rule without `family` takes the target's)
@@ -144,7 +146,8 @@ FreeBSD::PF.ether_rules("l2")       # pfctl -a l2 -se, with counters
 Options: `on`, `quick`, `proto` (an EtherType, `:ip`, `:ip6`, `:arp`),
 `from`/`to` (MAC addresses, with `/bits` or `&mask`, `!` negates),
 `l3_from`/`l3_to` (hosts, networks or tables), `tag`, `tagged`, `label`,
-`bridge_to`, `ridentifier`.
+`bridge_to`, `ridentifier`, `dnpipe` / `dnqueue` (a dummynet pipe or
+queue number).
 
 ## Reading rules
 

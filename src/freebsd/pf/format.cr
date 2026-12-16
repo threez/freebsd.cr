@@ -173,6 +173,7 @@ module FreeBSD::PF
       print_state_options(io)
       io << " allow-opts" if r.allow_opts?
       r.labels.each { |label| io << " label \"" << label << '"' }
+      r.dummynet.try { |target| io << ' ' << target }
       if tag = r.tag
         io << " tag " << tag
       end
