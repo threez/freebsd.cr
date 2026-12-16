@@ -187,7 +187,7 @@ module FreeBSD::Netlink
   def self.transact(protocol : Int32, type : UInt16, flags : Int, payload : Bytes,
                     & : UInt16, Bytes ->) : Ack?
     {% unless flag?(:freebsd) %}
-      raise Error.new(Errno::ENOTSUP, nil, "netlink requires FreeBSD")
+      raise Error.new(Errno::EOPNOTSUPP, nil, "netlink requires FreeBSD")
     {% end %}
     scoped = scoped_socket(protocol)
     fd = scoped || LibNetlink.socket(AF_NETLINK, SOCK_RAW, protocol)

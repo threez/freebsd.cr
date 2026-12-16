@@ -75,7 +75,9 @@ Mix and match only what your application needs.
 - **`freebsd/jail`** — [libjail] jail management. Create, look up, inspect,
   update and remove jails using jail(8) parameter names, with kernel type
   checking of every parameter and the kernel's own error messages; jail
-  descriptors and kqueue watches for changes, attaches and removal.
+  descriptors and kqueue watches for changes, attaches and removal;
+  `throttle` limits a jail's bandwidth (dummynet and pf), CPU and disk I/O
+  (rctl).
 
 - **`freebsd/zfs`** — [libzfs] ZFS management. Create, inspect, update and
   destroy filesystems, volumes and snapshots with a property DSL; rollback,

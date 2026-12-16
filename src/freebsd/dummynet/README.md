@@ -138,10 +138,11 @@ The direction of a state's first packet picks the pipe. Packets in that
 direction go through the first number. Replies go through the second, and
 with only one number they are not shaped at all.
 
+To throttle a jail, use `FreeBSD::Jail::Handle#throttle`. It sets up a
+download and an upload pipe and the pf rules for the jail (see the
+[jail README](../jail/README.md#throttling-a-jail)).
 [`examples/dummynet/throttle_jail.cr`](../../../examples/dummynet/throttle_jail.cr)
-throttles a VNET jail. It sets up a download and an upload pipe with pf
-rules on the jail's epair, adds rctl CPU and write limits, and measures a
-transfer in each direction.
+uses it on a VNET jail and measures a transfer in each direction.
 
 ## Errors
 
