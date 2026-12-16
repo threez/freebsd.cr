@@ -50,7 +50,10 @@ describe "examples/dummynet/throttle_jail.cr (root)" do
 
         pipe_lines = lines.compact_map(&.match(/^pipe (\d+): (\d+) packets, \d+ drops$/))
         pipe_lines.size.should eq(2)
-        pipe_lines.map(&.[2].to_i).each(&.should(be > 0))
+        # Dummynet expires an idle flow's counters, and the faster pipe goes
+        # idle (see above), so it may report almost nothing; the slower one
+        # stays busy and counts the whole transfer.
+        pipe_lines.max_of(&.[2].to_i).should be > 100
 
         # Cleaned up: pipes, the epair, the pf rules and pf's state.
         pipe_lines.each { |match| FreeBSD::Dummynet.pipe?(match[1].to_i).should be_nil }
