@@ -78,8 +78,11 @@ begin
     # One pipe per direction, numbered after the jail.
     down_pipe = 2 * (jail.jid % 30_000) + 1
     up_pipe = down_pipe + 1
-    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000)
-    FreeBSD::Dummynet.configure_pipe(up_pipe, bandwidth: upload_mbit * 1_000_000)
+    # no_error: a full pipe drops the packet like a congested router would.
+    # By default the sending socket on the host gets ENOBUFS instead, and
+    # TCP backs off far below the pipe's rate.
+    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000, no_error: true)
+    FreeBSD::Dummynet.configure_pipe(up_pipe, bandwidth: upload_mbit * 1_000_000, no_error: true)
 
     if FreeBSD::PF.rules("").empty?
       FreeBSD::PF.load { anchor "throttle/*" }
