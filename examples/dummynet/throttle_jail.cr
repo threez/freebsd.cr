@@ -1,7 +1,8 @@
-# Throttles a VNET jail: dummynet pipes limit its download and upload
-# bandwidth, pf sends the jail's traffic through them on the host side of
-# its epair, and rctl caps its CPU and disk writes (when racct is enabled).
-# A TCP transfer each way between host and jail shows the effect.
+# Throttles a VNET jail with `Jail::Handle#throttle`: two dummynet pipes
+# limit its download and upload bandwidth, pf `match` rules send its
+# traffic through them on the host side of its epair, and rctl caps its CPU
+# and disk writes (when racct is enabled). A TCP transfer each way between
+# host and jail shows the effect.
 #
 # Must run as root. If the main pf rule set is empty, the example installs
 # `anchor "throttle/*"` for the duration of the run (and enables pf);
@@ -10,12 +11,8 @@
 #   crystal run -D without_mt examples/dummynet/throttle_jail.cr -- 20 5
 #   (download and upload in Mbit/s; defaults 20 and 5)
 require "socket"
-require "../../src/freebsd/dummynet"
 require "../../src/freebsd/jail"
 require "../../src/freebsd/kld"
-require "../../src/freebsd/net"
-require "../../src/freebsd/pf"
-require "../../src/freebsd/rctl"
 
 download_mbit = (ARGV[0]? || "20").to_i
 upload_mbit = (ARGV[1]? || "5").to_i
@@ -60,48 +57,35 @@ spec = FreeBSD::Jail.spec("throttle_#{Process.pid}") do
     address "#{jail_ip}/24"
     up
   end
-  if FreeBSD::Rctl.enabled?
-    limits do
-      pcpu 50                           # half a core: for pcpu, deny slows the jail down (throttle is for I/O rates only)
-      writebps "10m", action: :throttle # 10 MB/s of filesystem writes
-    end
-  end
 end
 
 main_ruleset_installed = false
 pf_was_running = FreeBSD::PF.running?
-anchor_path = "throttle/#{spec.name}"
-down_pipe = up_pipe = 0
 
 begin
+  if FreeBSD::PF.rules("").empty?
+    FreeBSD::PF.load { anchor "throttle/*" }
+    main_ruleset_installed = true
+  end
+  FreeBSD::PF.enable
+
   FreeBSD::Jail.with(spec) do |jail|
-    # One pipe per direction, numbered after the jail.
-    down_pipe = 2 * (jail.jid % 30_000) + 1
-    up_pipe = down_pipe + 1
-    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000)
-    FreeBSD::Dummynet.configure_pipe(up_pipe, bandwidth: upload_mbit * 1_000_000)
-
-    if FreeBSD::PF.rules("").empty?
-      FreeBSD::PF.load { anchor "throttle/*" }
-      main_ruleset_installed = true
-    else
-      puts "note: the main pf rule set must call anchor \"throttle/*\""
-    end
-    FreeBSD::PF.enable
-
-    # A state's first packet decides the direction: traffic in that
-    # direction goes through the first pipe, its replies through the second.
-    # Packets from the jail arrive *in* on the host side of the epair.
-    definition = FreeBSD::PF.load(anchor: anchor_path) do
-      pass :in, on: host_side.name, dnpipe: {up_pipe, down_pipe}  # the jail connects out
-      pass :out, on: host_side.name, dnpipe: {down_pipe, up_pipe} # something connects to the jail
-    end
+    limits = FreeBSD::Rctl.enabled?
+    throttle = jail.throttle(
+      download: download_mbit * 1_000_000,
+      upload: upload_mbit * 1_000_000,
+      cpu: limits ? 50 : nil,          # half a core
+      write_bps: limits ? "10m" : nil, # 10 MB/s of filesystem writes
+    )
+    down_pipe = throttle.download.not_nil!.number
+    up_pipe = throttle.upload.not_nil!.number
     puts "jail #{jail.name} (jid #{jail.jid}), #{host_side.name} <-> #{jail_side.name}"
-    puts definition
-    puts jail.rctl.rules.join("\n") if FreeBSD::Rctl.enabled?
+    puts "anchor #{throttle.anchor}:"
+    throttle.rules.each { |rule| puts "  #{rule}" }
+    throttle.limits.each { |rule| puts "  #{rule}" }
     puts
 
-    # Download: the host connects to an nc in the jail (the `pass out`
+    # Download: the host connects to an nc in the jail (the `match out`
     # rule) and sends it data, which goes through the download pipe.
     size = download_mbit * 250_000 # ~2 s at the configured rate
     receiver = jail.spawn("/bin/sh", ["-c", "nc -l -d #{port} > /dev/null"])
@@ -122,7 +106,7 @@ begin
     puts "download #{size / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
     report(down_pipe)
 
-    # Upload: an nc in the jail connects to the host (the `pass in` rule)
+    # Upload: an nc in the jail connects to the host (the `match in` rule)
     # and sends zeros, which go through the upload pipe.
     size = upload_mbit * 250_000
     server = TCPServer.new(host_ip, port)
@@ -139,11 +123,11 @@ begin
     sender.wait
     puts "upload   #{received / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(received, took)} (pipe #{up_pipe}: #{upload_mbit} Mbit/s)"
     report(up_pipe)
+  ensure
+    jail.unthrottle
   end
 ensure
-  FreeBSD::PF.flush(anchor_path) rescue nil
   FreeBSD::PF.flush("") if main_ruleset_installed
   FreeBSD::PF.disable unless pf_was_running
-  {down_pipe, up_pipe}.each { |number| FreeBSD::Dummynet.delete_pipe(number) rescue nil if number > 0 }
   host_side.destroy rescue nil
 end

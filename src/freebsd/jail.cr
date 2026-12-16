@@ -8,6 +8,8 @@
 #   `#remove` a jail
 # - `Handle#spawn` / `#run` / `#fork` / `#attach!` — run commands or Crystal
 #   code inside a jail
+# - `Handle#throttle` / `#unthrottle` — limit a jail's bandwidth (dummynet
+#   pipes chosen by pf rules), CPU and disk I/O (rctl)
 # - `FreeBSD::Jail.params` / `.describe` — the kernel's parameter catalogue
 #   with types
 #
@@ -40,6 +42,8 @@ require "./cpuset"
 require "./net"
 require "./mac"
 require "./procstat"
+require "./dummynet"
+require "./pf"
 require "./jail/errors"
 require "./jail/lib_jail"
 require "./jail/flags"
@@ -52,3 +56,4 @@ require "./jail/process"
 require "./jail/spec"
 require "./jail/enter"
 require "./jail/watch"
+require "./jail/throttle"

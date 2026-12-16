@@ -216,6 +216,63 @@ web.attach!
 - `attach!` is irreversible: the process now has the jail's root,
   hostname, network and restrictions.
 
+## Throttling a jail
+
+`Handle#throttle` limits a jail's network bandwidth with two dummynet
+pipes, one for traffic into the jail and one for traffic out of it. It
+can also limit CPU and disk I/O with rctl.
+
+```crystal
+jail = FreeBSD::Jail.find!("web")
+throttle = jail.throttle(download: 50_000_000, upload: 10_000_000, # bits per second
+  delay: 20.milliseconds, cpu: 50, write_bps: "20m")
+throttle.download.try &.bandwidth # => 50000000
+throttle.rules.map(&.to_s)        # the pf rules, see below
+throttle.limits.map(&.to_s)       # => ["jail:web:pcpu:deny=50", "jail:web:writebps:throttle=20971520"]
+jail.throttle?                    # the current settings, or nil
+jail.unthrottle
+```
+
+pf sends the traffic through the pipes with `match` rules in the anchor
+`throttle/<jail name>`. A `match` rule only picks the pipe; your other
+rules still decide whether a packet passes. The rules match:
+
+- for a VNET jail, on the host side of each of its epairs, or on the
+  interfaces given with `interface:`;
+- for any other jail, on its own addresses. A jail that shares the host's
+  addresses (`ip4 inherit`) cannot be throttled this way.
+
+Two things must be set up first, and `throttle` raises `ThrottleError`
+otherwise:
+
+- pf must be enabled.
+- The main rule set must call `anchor "throttle/*"`, placed before any
+  `quick` rule that would stop the evaluation first.
+
+Pass `check_pf: false` to skip this check, for example when a nested
+anchor calls `throttle/*`.
+
+Calling `throttle` again replaces all of its settings, and settings you
+leave out are removed. The pipes keep their numbers and are reconfigured
+in place, so connections that are already shaped get the new rates right
+away. Changed pf rules only apply to new connections.
+
+`cpu` is a percentage of one core: rctl's `pcpu` with the deny action,
+which slows the jail down. `read_bps`, `write_bps`, `read_iops` and
+`write_iops` use rctl's throttle action. Calling `throttle` replaces only
+the jail's rctl rules for these resources with these actions; other rctl
+rules are left alone. rctl needs `kern.racct.enable=1`.
+
+`unthrottle` removes the pf rules, the pipes and those rctl rules. It also
+removes the pf states of the jail's addresses, because dummynet drops the
+packets of a state whose pipe no longer exists. Removing a jail does not
+remove its throttle: `Throttle.all` lists every throttle, including those
+of jails that are gone, and `Throttle.remove(name)` removes one.
+
+Pipes are numbered from `Throttle::PIPES` (40000 to 59999). The
+[`examples/dummynet/throttle_jail.cr`](../../../examples/dummynet/throttle_jail.cr)
+example throttles a VNET jail and measures a transfer in each direction.
+
 ## Values
 
 Values are converted to jail(8) syntax with `Jail.param_value`:
@@ -272,6 +329,7 @@ kernel's message):
 | `PermissionError` | not root, or not allowed from inside this jail |
 | `ResourceError` | out of jail ids, or `children.max` reached |
 | `ExecError` | `spawn` could not execute the command inside the jail |
+| `ThrottleError` | `throttle`: pf is not enabled or does not call `throttle/*`, or no pipe numbers are free |
 | `SystemError` | any other errno |
 
 ## Notes

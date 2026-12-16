@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.1.40] - 2026-12-16
+
+### Added
+
+- `FreeBSD::Jail::Handle#throttle` / `#throttle?` / `#unthrottle`: limit
+  a jail's download and upload bandwidth (plus delay, packet loss, queue
+  size) with two dummynet pipes, which pf `match` rules in the anchor
+  `throttle/<jail>` pick on the host side of a VNET jail's epairs or by
+  the jail's addresses. Optional rctl limits: `cpu` (pcpu, deny) and
+  `read_bps` / `write_bps` / `read_iops` / `write_iops` (throttle).
+  `Jail::Throttle.find` / `.all` / `.remove` work by jail name, including
+  for jails that are gone. `require "freebsd/jail"` now also loads
+  `freebsd/pf` and `freebsd/dummynet`.
+- `examples/dummynet/throttle_jail.cr` uses `throttle`; a root spec runs it
+  in CI and checks the measured rates.
+
+### Fixed
+
+- `FreeBSD::Netlink` on non-FreeBSD platforms raised with
+  `Errno::ENOTSUP`, which does not exist on Linux, so code reaching it did
+  not compile there; it now uses `Errno::EOPNOTSUPP`.
+
 ## [15.1.39] - 2026-12-16
 
 ### Added
