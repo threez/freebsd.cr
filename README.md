@@ -73,18 +73,21 @@ Mix and match only what your application needs.
 
 - **`freebsd/jail`** — [libjail] jail management. Create, look up, inspect,
   update and remove jails using jail(8) parameter names, with kernel type
-  checking of every parameter and the kernel's own error messages.
+  checking of every parameter and the kernel's own error messages; jail
+  descriptors and kqueue watches for changes, attaches and removal.
 
 - **`freebsd/zfs`** — [libzfs] ZFS management. Create, inspect, update and
   destroy filesystems, volumes and snapshots with a property DSL; rollback,
-  clone, promote, holds, send/receive and jail delegation; pool status, vdev
-  tree, scrub, and pool create / export / import / destroy with a layout DSL.
+  clone, promote, holds, bookmarks, send/receive and jail delegation; Lua
+  channel programs; pool status, vdev tree, scrub, the pool event log, and
+  pool create / export / import / destroy with a layout DSL.
 
 - **`freebsd/pf`** — [pf] packet filter control without a C library (there
   is none): a pf.conf-like rule DSL loaded atomically into anchors with
-  pfctl's defaults, rules read back with counters and printed like
-  `pfctl -sr`, tables, the state table (list and kill), status, timeouts,
-  limits and interfaces.
+  pfctl's defaults (including `nat-to`, `rdr-to`, `af-to` and Ethernet
+  rules), rules read back with counters and printed like `pfctl -sr`,
+  tables, the state table and source nodes (list and kill), status,
+  timeouts, limits and interfaces.
 
 - **`freebsd/bhyve`** — [bhyve] virtual machines: declare a VM with a DSL
   (cpus, NUMA, memory, UEFI or bhyveload, disks, network, consoles,
@@ -96,14 +99,16 @@ Mix and match only what your application needs.
 - **`freebsd/net`** — network interfaces without a C library (libifconfig
   is not installed): create and destroy bridges, taps, epairs, vlans and
   other cloned interfaces with an ifconfig-like DSL; up/down, MTU, MAC,
-  description, IPv4/IPv6 addresses, bridge members, renames, routes
-  (per FIB, multipath, blackhole/reject), WireGuard tunnels (keys, peers,
-  wg(8) config files), moving interfaces into vnet
+  description, IPv4/IPv6 addresses, bridge members and VLAN filtering,
+  renames, routes (per FIB, multipath, blackhole/reject, nexthop objects),
+  ARP/NDP tables, a monitor for route and neighbor changes, WireGuard
+  tunnels (keys, peers, wg(8) config files), moving interfaces into vnet
   jails and configuring a vnet jail's interfaces and routes from the host.
   Uses rtnetlink plus a few ioctls.
 
 - **`freebsd/netgraph`** — [libnetgraph] netgraph(4): nodes, hooks and
-  control messages (node-specific ones in ngctl's text form), and
+  control messages (node-specific ones in ngctl's text form), data hooks
+  to send and receive packets, VLAN, NAT and kernel socket nodes, and
   Ethernet bridges with virtual interfaces and NIC uplinks, the netgraph
   alternative to if_bridge + tap/epair; works with vnet jails, pf and
   bhyve's netgraph network backend.
