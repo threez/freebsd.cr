@@ -40,9 +40,10 @@ describe "examples/dummynet/throttle_jail.cr (root)" do
           measured = match[2].to_f
           configured = match[4].to_f
           # Above the link rate means the traffic bypassed its pipe (an
-          # unshaped epair is far faster, the other pipe 4x faster). TCP
-          # over a short tail-drop queue gets below it, so the lower bound
-          # is loose.
+          # unshaped epair is far faster, the other pipe 4x faster). The
+          # lower bound is loose: in the CI VM (kern.hz=100) the host's TCP
+          # gets only ~3.3 Mbit/s into the jail over an 8 Mbit/s pipe (not
+          # rctl, not the queue size; jail-to-host reaches the full rate).
           measured.should be <= configured * 1.1
           measured.should be >= configured * 0.2
         end

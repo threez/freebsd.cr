@@ -121,38 +121,6 @@ begin
     receiver.wait
     puts "download #{size / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
     report(down_pipe)
-    # DEBUG (temporary): repeat the download with variations.
-    puts "debug: kern.hz=#{`sysctl -n kern.hz`.strip} jail pcpu=#{FreeBSD::Rctl.enabled? ? jail.rctl.usage[FreeBSD::Rctl::Resource::Pcpu]? : "-"}"
-    debug_download = ->(label : String, cmd : String) do
-      r = jail.spawn("/bin/sh", ["-c", cmd])
-      s = connect(jail_ip, port)
-      t = Time.measure do
-        sent = 0
-        while sent < size
-          n = Math.min(chunk.size, size - sent)
-          s.write(chunk[0, n])
-          sent += n
-        end
-        s.close_write
-        s.gets_to_end
-      end
-      s.close
-      r.wait
-      puts "debug #{label}: #{mbit(size, t)}"
-    end
-    debug_download.call("again", "nc -l -d #{port} > /dev/null")
-    if FreeBSD::Rctl.enabled?
-      jail.rctl.unlimit
-      debug_download.call("no rctl", "nc -l -d #{port} > /dev/null")
-    end
-    debug_download.call("no pf/pipe", "nc -l -d #{port} > /dev/null") if FreeBSD::PF.flush(anchor_path).nil?
-    FreeBSD::PF.load(anchor: anchor_path) do
-      pass :in, on: host_side.name, dnpipe: {up_pipe, down_pipe}
-      pass :out, on: host_side.name, dnpipe: {down_pipe, up_pipe}
-    end
-    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000, queue_size: 100)
-    debug_download.call("queue 100", "nc -l -d #{port} > /dev/null")
-    FreeBSD::Dummynet.configure_pipe(down_pipe, bandwidth: download_mbit * 1_000_000)
 
     # Upload: an nc in the jail connects to the host (the `pass in` rule)
     # and sends zeros, which go through the upload pipe.
