@@ -246,7 +246,9 @@ describe "FreeBSD::Net bridge VLAN filtering (root)" do
       bridge.bridge_vlan_filtering?.should be_false
       bridge.bridge_default_qinq?.should be_true
       bridge.bridge_default_pvid.should be_nil
-      expect_raises(FreeBSD::Net::Error) { bridge.configure_member_vlans(tap2, tagged: [7]) }
+      # The kernel keeps a member's VLAN set while filtering is off; it
+      # applies once filtering is on again.
+      bridge.configure_member_vlans(tap2, tagged: [7]).tagged.should eq([7])
     end
   end
 end

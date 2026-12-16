@@ -110,6 +110,10 @@ module FreeBSD::Net
     {% unless flag?(:freebsd) %}
       raise UnsupportedPlatformError.new
     {% end %}
+    # The kernel walks one family's table per dump (none without a family).
+    if kernel && family.nil?
+      return nexthops(kernel: true, fib: fib, family: :inet) + nexthops(kernel: true, fib: fib, family: :inet6)
+    end
     payload = NH.header
     if kernel
       FreeBSD::Netlink.nested(payload, NH::NHA_FREEBSD) do |nested|

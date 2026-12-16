@@ -99,7 +99,8 @@ module FreeBSD::Net
       BridgeMemberVlans.new(member.pvid.zero? ? nil : member.pvid, tagged, member.flags.qinq?, member.vlan_protocol)
     end
 
-    # Changes a member's VLANs (VLAN filtering must be on for `tagged`):
+    # Changes a member's VLANs (the tagged set is kept while VLAN filtering
+    # is off and applies once it is on):
     #
     # - `untagged`: the PVID (`ifconfig bridge0 ifuntagged em0 10`; 0 for
     #   none, `-ifuntagged`)

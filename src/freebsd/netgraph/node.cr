@@ -202,7 +202,12 @@ module FreeBSD::Netgraph
     return unless data && data.size >= sizeof(LibNetgraph::Nodeinfo)
     Node.new(node_info(data.to_unsafe.as(LibNetgraph::Nodeinfo*).value))
   rescue ex : Error
-    raise ex unless ex.errno.try { |errno| errno.enoent? || errno.esrch? || errno.eaddrnotavail? }
+    errno = ex.errno
+    # A node being shut down (shutdown is queued) still has its id, but
+    # messages to it fail with EINVAL.
+    gone = errno.try { |code| code.enoent? || code.esrch? || code.eaddrnotavail? } ||
+           (errno.try(&.einval?) && path.matches?(/\A\[[0-9a-fA-F]+\]:\z/))
+    raise ex unless gone
     nil
   end
 
