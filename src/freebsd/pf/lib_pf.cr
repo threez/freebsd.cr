@@ -324,6 +324,8 @@ module FreeBSD::PF
     PFRULE_IFBOUND      = 0x010000
     PFRULE_STATESLOPPY  = 0x020000
     PFRULE_AFTO         = 0x200000
+    PFRULE_DN_IS_PIPE   =     0x40
+    PFRULE_DN_IS_QUEUE  =     0x80
 
     PF_FLUSH        = 0x01
     PF_FLUSH_GLOBAL = 0x02

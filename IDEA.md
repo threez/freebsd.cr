@@ -29,8 +29,11 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
    `vnet_interface` blocks.
 6. **lagg and carp** — link aggregation and redundant addresses, also in
    the net README's not-covered list.
-7. **ipfw and dummynet** — the other firewall, and the usual tool for
-   bandwidth shaping and latency simulation (pipes, queues).
+7. **ipfw** and ~~**dummynet**~~ — dummynet done: `FreeBSD::Dummynet`
+   configures pipes, queues and schedulers (bandwidth, delay, loss,
+   masks, RED, CoDel/PIE, FQ-CoDel/FQ-PIE) and reads them back with their
+   flows; pf rules use them with `dnpipe` / `dnqueue`. Still open: ipfw
+   itself (rules, tables, NAT), the other firewall.
 14. **VXLAN and interface groups** — overlay networks between hosts for
     jails and VMs (vxlan(4), `VXLAN_CMD_*` in net/if_vxlan.h), and
     interface groups for group-based pf rules (`SIOCAIFGROUP`,
@@ -128,7 +131,7 @@ address changes.
 The jail DSL is self-contained, and events (devd, audit), process
 introspection and MAC policies are covered. What is left is mostly
 networking and storage: **lagg and carp** (6) to round off networking,
-**ipfw and dummynet** (7) for shaping, then **GEOM** (8) for disks,
+**ipfw** (7; dummynet is done), then **GEOM** (8) for disks,
 memory disks and GELI.
 
 After those, for host and jail management: **boot environments** (17)

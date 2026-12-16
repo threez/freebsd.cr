@@ -183,6 +183,8 @@ describe "FreeBSD::PF rule DSL" do
       pass :in, on: "em0", proto: :tcp, family: :inet, to: "198.51.100.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080
       pass :in, on: "em0", family: :inet6, to: "64:ff9b::/96", af_to: {:inet, "198.51.100.1"}
       pass :out, on: "em0", proto: :tcp, family: :inet, route_to: "(em1 192.0.2.1)"
+      pass :in, on: "em0", proto: :tcp, dnpipe: {1, 2}
+      match :out, dnqueue: 7
     end
     definition.rules.each do |rule|
       io = IO::Memory.new
@@ -218,5 +220,27 @@ describe "FreeBSD::PF rule DSL" do
     pf_problems(&.pass(:in, family: :inet6, af_to: {:inet, "2001:db8::1"})).should contain("target address family")
     pf_problems(&.pass(:out, static_port: true)).should contain("static_port needs nat_to")
     pf_problems(&.pass(:out, binat_to: "198.51.100.1")).should contain("binat_to is for binat rules")
+  end
+
+  it "sends packets to dummynet pipes and queues like pfctl" do
+    rules do |d|
+      d.pass :in, on: "em0", proto: :tcp, port: 80, dnpipe: 1
+      d.pass :out, on: "em0", dnpipe: {1, 2}
+      d.match :in, label: "shaped", dnqueue: {0, 3}
+      d.block :in, dnqueue: 4
+    end.should eq([
+      "pass in on em0 proto tcp from any to any port = http flags S/SA keep state dnpipe 1",
+      "pass out on em0 all flags S/SA keep state dnpipe(1, 2)",
+      "match in all label \"shaped\" dnqueue(0, 3)",
+      "block drop in all dnqueue 4",
+    ])
+    FreeBSD::PF::DummynetTarget.pipe(1).flags.should eq(0x40)
+    FreeBSD::PF::DummynetTarget.queue(1, 2).flags.should eq(0x80)
+    FreeBSD::PF::DummynetTarget.from_kernel(0, 0, 0x40).should be_nil
+    FreeBSD::PF::DummynetTarget.from_kernel(3, 0, 0x80).should eq(FreeBSD::PF::DummynetTarget.queue(3))
+    pf_problems(&.nat(on: "em0", nat_to: "198.51.100.1", dnpipe: 1)).should contain("dnpipe and dnqueue are for filter rules")
+    pf_problems(&.pass(dnpipe: 70000)).should contain("dummynet numbers must be 0..65535")
+    pf_problems(&.pass(dnpipe: 0)).should contain("need a number")
+    pf_problems(&.pass(dnpipe: 1, dnqueue: 2)).should contain("give dnpipe or dnqueue once")
   end
 end

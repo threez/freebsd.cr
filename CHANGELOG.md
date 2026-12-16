@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `FreeBSD::Dummynet` (`require "freebsd/dummynet"`): dummynet(4) traffic
+  shaping like dnctl(8). `configure_pipe` (bandwidth, delay, burst, queue
+  size in packets or bytes, packet loss, masks, RED/GRED, CoDel/PIE,
+  ECN, `noerror`), `configure_queue` (weight, lmax, priority, masks),
+  `configure_scheduler` (WF2Q+, FIFO, QFQ, RR, PRIO, FQ-CoDel and FQ-PIE
+  with their parameters, masks, link), `pipes` / `queues` /
+  `schedulers` with per-flow counters, `delete_pipe` / `delete_queue` /
+  `delete_scheduler`, `flush` and `available?`.
+- pf: `dnpipe` / `dnqueue` on filter rules (`{pipe, reply}` for the reply
+  direction) and on Ethernet rules, read back as `Rule#dummynet` /
+  `EtherRule#dummynet` (`DummynetTarget`) and printed like pfctl.
+
 ## [15.1.38] - 2026-12-16
 
 ### Added

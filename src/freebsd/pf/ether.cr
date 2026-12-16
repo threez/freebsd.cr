@@ -96,6 +96,9 @@ module FreeBSD::PF
     property ridentifier : UInt32 = 0_u32
     # Name of the Ethernet anchor this rule calls (anchor rules only).
     property anchor_call : String? = nil
+    # Sends matching frames through a dummynet pipe or queue (`dnpipe 1`,
+    # `dnqueue 1`); Ethernet rules have no reply pipe.
+    property dummynet : DummynetTarget? = nil
 
     getter nr : UInt32 = 0_u32
     getter evaluations : UInt64 = 0_u64
@@ -138,6 +141,8 @@ module FreeBSD::PF
       builder.string("qname", "")
       builder.string("tagname", @tag || "")
       builder.string("bridge_to", @bridge_to || "")
+      builder.number("dnpipe", (@dummynet.try(&.number) || 0_u16).to_u64)
+      builder.number("dnflags", (@dummynet.try(&.flags) || 0_u32).to_u64)
       builder.number("action", @action.value.to_u64)
     end
 
@@ -169,6 +174,7 @@ module FreeBSD::PF
       @tagged_negated = pull.read_bool?("match_tag_not") || false
       @bridge_to = text.call("bridge_to")
       @anchor_call = text.call("anchor_call")
+      @dummynet = DummynetTarget.from_kernel(num.call("dnpipe").to_u16!, 0_u16, num.call("dnflags").to_u32!)
       @evaluations = num.call("evaluations")
       @packets = {num.call("packets-in"), num.call("packets-out")}
       @bytes = {num.call("bytes-in"), num.call("bytes-out")}
@@ -231,6 +237,7 @@ module FreeBSD::PF
         io << " !" if @tagged_negated
         io << " tagged " << name
       end
+      @dummynet.try { |target| io << ' ' << target }
     end
 
     def inspect(io : IO) : Nil
@@ -245,7 +252,7 @@ module FreeBSD::PF
     # :nodoc:
     def fingerprint
       {@action, @direction, @quick, @interface, @interface_negated, @bridge_to, @proto, @from, @to,
-       @l3_from, @l3_to, @labels, @tag, @tagged, @tagged_negated, @ridentifier, @anchor_call}
+       @l3_from, @l3_to, @labels, @tag, @tagged, @tagged_negated, @ridentifier, @anchor_call, @dummynet}
     end
 
     def hash(hasher)
@@ -290,11 +297,13 @@ module FreeBSD::PF
     # (`"!em0"` negates), `quick`, `proto` (EtherType number, or `:ip`,
     # `:ip6`, `:arp`), `from`/`to` (MAC addresses with optional mask),
     # `l3_from`/`l3_to` (IP hosts, networks or `<table>`), `tag`, `tagged`,
-    # `label`, `bridge_to`, `ridentifier`.
+    # `label`, `bridge_to`, `ridentifier`, `dnpipe` / `dnqueue` (a dummynet
+    # pipe or queue number).
     def ether(action : Symbol, direction : Symbol? = nil, *, on : String? = nil, quick : Bool = false, # ameba:disable Metrics/CyclomaticComplexity
               proto : Int | Symbol? = nil, from : String? = nil, to : String? = nil,
               l3_from = nil, l3_to = nil, tag : String? = nil, tagged : String? = nil,
-              label : String | Array(String)? = nil, bridge_to : String? = nil, ridentifier : Int = 0) : Nil
+              label : String | Array(String)? = nil, bridge_to : String? = nil, ridentifier : Int = 0,
+              dnpipe : Int? = nil, dnqueue : Int? = nil) : Nil
       rule = EtherRule.new
       title = "ether #{action}"
       rule.action = case action
@@ -349,6 +358,15 @@ module FreeBSD::PF
       rule.labels = label.is_a?(String) ? [label] : (label || [] of String)
       rule.bridge_to = bridge_to
       rule.ridentifier = ridentifier.to_u32
+      if dnpipe && dnqueue
+        problems << "#{title}: give dnpipe or dnqueue, not both"
+      elsif number = dnpipe || dnqueue
+        if 1 <= number <= 65535
+          rule.dummynet = dnqueue ? DummynetTarget.queue(number) : DummynetTarget.pipe(number)
+        else
+          problems << "#{title}: dummynet numbers must be 1..65535"
+        end
+      end
       ether_rules << rule
     end
   end

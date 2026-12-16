@@ -342,6 +342,29 @@ module FreeBSD::PF
       @rule.probability = (percent.clamp(0.0, 100.0) / 100.0 * (UInt32::MAX.to_f + 1.0)).clamp(0.0, UInt32::MAX.to_f).to_u32
     end
 
+    # `dnpipe 1`: shapes matching packets with dummynet pipe 1
+    # (`FreeBSD::Dummynet.configure_pipe`); `{1, 2}` uses pipe 2 for the
+    # replies (`dnpipe (1, 2)`).
+    def dnpipe(value : Int | Tuple(Int32, Int32)) : Nil
+      dummynet(value, queue: false)
+    end
+
+    # `dnqueue 1` / `dnqueue (1, 2)`: like `dnpipe`, with dummynet queues
+    # (`FreeBSD::Dummynet.configure_queue`).
+    def dnqueue(value : Int | Tuple(Int32, Int32)) : Nil
+      dummynet(value, queue: true)
+    end
+
+    private def dummynet(value : Int | Tuple(Int32, Int32), *, queue : Bool) : Nil
+      problem("give dnpipe or dnqueue once") if @rule.dummynet
+      number, reply = value.is_a?(Tuple) ? value : {value, 0}
+      problem("dummynet numbers must be 0..65535") unless 0 <= number <= 65535 && 0 <= reply <= 65535
+      problem("dnpipe/dnqueue need a number") if number.zero? && reply.zero?
+      number = number.clamp(0, 65535)
+      reply = reply.clamp(0, 65535)
+      @rule.dummynet = queue ? DummynetTarget.queue(number, reply) : DummynetTarget.pipe(number, reply)
+    end
+
     def allow_opts(value : Bool = true) : Nil
       @rule.allow_opts = value
     end
@@ -531,6 +554,7 @@ module FreeBSD::PF
         problem("a translation rule has no quick") if @rule.quick?
         problem("a translation rule keeps no state and has no flags") if @state_set || @flags_set
         problem("route-to, reply-to and dup-to are for filter rules") unless @routes.empty?
+        problem("dnpipe and dnqueue are for filter rules") if @rule.dummynet
         negative = kind.no_nat? || kind.no_rdr? || kind.no_binat?
         if negative
           problem("a \"no\" rule has no target") unless @target.empty?
@@ -695,6 +719,7 @@ module FreeBSD::PF
       to.set_prio = from.set_prio
       to.rtable = from.rtable
       to.probability = from.probability
+      to.dummynet = from.dummynet
       to.allow_opts = from.allow_opts?
       to.pass_through = from.pass_through?
       to.route = from.route

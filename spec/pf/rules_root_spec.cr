@@ -151,6 +151,15 @@ private ORACLE_CASES = [
   oracle("pass in on lo0 inet6 from any to 2001:db8:64::/96 af-to inet from 198.51.100.15 to 192.0.2.15") do |d|
     d.pass :in, on: "lo0", family: :inet6, to: "2001:db8:64::/96", af_to: {:inet, "198.51.100.15", "192.0.2.15"}
   end,
+  oracle("pass in on lo0 proto tcp to 198.51.100.20 port 80 dnpipe 1") do |d|
+    d.pass :in, on: "lo0", proto: :tcp, to: "198.51.100.20", port: 80, dnpipe: 1
+  end,
+  oracle("pass out on lo0 proto udp dnqueue(2, 3)") do |d|
+    d.pass :out, on: "lo0", proto: :udp, dnqueue: {2, 3}
+  end,
+  oracle("match in on lo0 inet dnpipe(0, 4)") do |d|
+    d.match :in, on: "lo0", family: :inet, dnpipe: {0, 4}
+  end,
 ]
 
 # pfctl 15.1 does not print per-rule timeouts (its netlink rule reader does
@@ -279,6 +288,8 @@ describe "FreeBSD::PF rules (root)" do
       ether block in quick on lo0 proto 0x0806 from 02:00:00:00:00:01
       ether pass out on lo0 proto 0x0800 l3 to 192.0.2.0/24 tag L2 label "ip"
       ether match to 02:00:00:00:00:00/24 ! tagged L2
+      ether pass in on lo0 dnpipe 5
+      ether pass out on lo0 dnqueue 6
       CONF
     begin
       pfcmd("pfctl", "-a", by_pfctl, "-f", "-", input: conf + "\n")
@@ -286,10 +297,14 @@ describe "FreeBSD::PF rules (root)" do
         ether :block, :in, quick: true, on: "lo0", proto: :arp, from: "02:00:00:00:00:01"
         ether :pass, :out, on: "lo0", proto: :ip, l3_to: "192.0.2.0/24", tag: "L2", label: "ip"
         ether :match, to: "02:00:00:00:00:00/24", tagged: "!L2"
+        ether :pass, :in, on: "lo0", dnpipe: 5
+        ether :pass, :out, on: "lo0", dnqueue: 6
       end
       theirs = FreeBSD::PF.ether_rules(by_pfctl)
       ours = FreeBSD::PF.ether_rules(by_dsl)
-      theirs.size.should eq(3)
+      theirs.size.should eq(5)
+      theirs[3].dummynet.should eq(FreeBSD::PF::DummynetTarget.pipe(5))
+      theirs[4].dummynet.should eq(FreeBSD::PF::DummynetTarget.queue(6))
       ours.should eq(theirs)
       expected = pfcmd("pfctl", "-a", by_pfctl, "-se").lines.map(&.strip).reject(&.empty?)
       theirs.map(&.to_s).should eq(expected)
