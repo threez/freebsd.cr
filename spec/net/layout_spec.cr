@@ -38,6 +38,9 @@ describe "FreeBSD::Net kernel interface layout" do
           I(BRDGSHT); I(BRDGSFD); I(BRDGSMA); I(BRDGSIFPRIO); I(BRDGSIFCOST); I(BRDGPARAM); I(BRDGSPROTO);
           I(BRDGSTXHC); I(BRDGSIFAMAX); S("Vlanreq", vlanreq);
           I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
+          S("IfbifVlanReq", ifbif_vlan_req); O("IfbifVlanReq.set", ifbif_vlan_req, bv_set);
+          I(BRDGSIFPVID); I(BRDGSIFVLANSET); I(BRDGGIFVLANSET); I(BRDGGFLAGS); I(BRDGSFLAGS); I(BRDGGDEFPVID);
+          I(BRDGSDEFPVID); I(BRDGSIFVLANPROTO); I(IFBRF_VLANFILTER); I(IFBRF_DEFQINQ); I(IFBIF_QINQ);
           S("WgDataIo", wg_data_io); O("WgDataIo.size", wg_data_io, wgd_size); I(SIOCSWG); I(SIOCGWG);
           O("Ifreq.flagshigh", ifreq, ifr_ifru.ifru_flags[1]); I(SIOCSIFFLAGS); I(SIOCGIFFLAGS);
           return 0;
@@ -70,6 +73,11 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["SIOCGIFFLAGS"].should eq(FreeBSD::Net::IOC::SIOCGIFFLAGS)
       lines["SIOCGWG"].should eq(FreeBSD::Net::IOC::SIOCGWG)
       lines["Vlanreq"].should eq(sizeof(LibNet::Vlanreq))
+      lines["IfbifVlanReq"].should eq(sizeof(LibNet::IfbifVlanReq))
+      lines["IfbifVlanReq.set"].should eq(offsetof(LibNet::IfbifVlanReq, @set))
+      lines["IFBRF_VLANFILTER"].should eq(FreeBSD::Net::BridgeVlan::VLANFILTER)
+      lines["IFBRF_DEFQINQ"].should eq(FreeBSD::Net::BridgeVlan::DEFQINQ)
+      lines["IFBIF_QINQ"].should eq(FreeBSD::Net::MemberFlags::Qinq.value)
       lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
       lines["BRDGDEL"].should eq(FreeBSD::Net::IOC::BRDGDEL)
       lines["BRDGGIFS"].should eq(FreeBSD::Net::IOC::BRDGGIFS)
@@ -78,7 +86,9 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["Ifbropreq.bridgeid"].should eq(offsetof(LibNet::Ifbropreq, @bridgeid))
       lines["Ifbropreq.cost"].should eq(offsetof(LibNet::Ifbropreq, @root_path_cost))
       {% for name in %w[BRDGGIFFLGS BRDGSIFFLGS BRDGSCACHE BRDGGCACHE BRDGSTO BRDGGTO BRDGSPRI BRDGSHT BRDGSFD
-                       BRDGSMA BRDGSIFPRIO BRDGSIFCOST BRDGPARAM BRDGSPROTO BRDGSTXHC BRDGSIFAMAX] %}
+                       BRDGSMA BRDGSIFPRIO BRDGSIFCOST BRDGPARAM BRDGSPROTO BRDGSTXHC BRDGSIFAMAX
+                       BRDGSIFPVID BRDGSIFVLANSET BRDGGIFVLANSET BRDGGFLAGS BRDGSFLAGS BRDGGDEFPVID
+                       BRDGSDEFPVID BRDGSIFVLANPROTO] %}
         {"{{ name.id }}", lines[{{ name }}]}.should eq({"{{ name.id }}", FreeBSD::Net::IOC::{{ name.id }}.to_u64})
       {% end %}
     ensure

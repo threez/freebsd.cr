@@ -21,6 +21,12 @@ module FreeBSD::PF
     @state_set = false
     @target = [] of PoolAddress
     @target_port : Port? = nil
+    # nat-to / rdr-to of filter rules (and af-to's from / to)
+    @nat_target = [] of PoolAddress
+    @rdr_target = [] of PoolAddress
+    @nat_port : Port? = nil
+    @rdr_port : Port? = nil
+    @af_to : Family = Family::Unspec
     @routes = [] of PoolAddress
     @static_port = false
     @problems = [] of String
@@ -379,14 +385,40 @@ module FreeBSD::PF
 
     # --- translation options ------------------------------------------------
 
-    # `nat … -> target`.
+    # `nat … -> target`, or `nat-to target` on a pass or match rule
+    # (FreeBSD 15).
     def nat_to(value) : Nil
-      target(value)
+      @kind.translation? ? target(value) : target(value, @nat_target)
     end
 
-    # `rdr … -> target`.
+    # `rdr … -> target`, or `rdr-to target` on a pass or match rule.
     def rdr_to(value) : Nil
-      target(value)
+      @kind.translation? ? target(value) : target(value, @rdr_target)
+    end
+
+    # `af-to inet from 192.0.2.1 [to 192.0.2.10]`: translates between IPv4
+    # and IPv6 (NAT64 / NAT46) on a pass rule. `from` is the new source,
+    # `to` the new destination (without it, the destination is taken from
+    # the embedded address of a /96 prefix).
+    def af_to(family : Symbol | Family, from source, to destination = nil) : Nil
+      @af_to = if family.is_a?(Family)
+                 family
+               elsif family == :inet
+                 Family::Inet
+               elsif family == :inet6
+                 Family::Inet6
+               else
+                 problem("af_to needs :inet or :inet6, not #{family.inspect}")
+                 Family::Unspec
+               end
+      target(source, @nat_target)
+      target(destination, @rdr_target) if destination
+    end
+
+    # `af_to: {:inet, "192.0.2.1"}` or `{:inet, "192.0.2.1", "192.0.2.10"}`
+    # as a keyword.
+    def af_to(value : Tuple) : Nil
+      af_to(value[0], value[1], value[2]?)
     end
 
     # `binat … -> target`.
@@ -394,10 +426,10 @@ module FreeBSD::PF
       target(value)
     end
 
-    private def target(value) : Nil
+    private def target(value, list = @target) : Nil
       (value.is_a?(Array) ? value : [value]).each do |entry|
         if address = capture { PoolAddress.parse(entry) }
-          @target << address
+          list << address
         end
       end
     end
@@ -405,11 +437,11 @@ module FreeBSD::PF
     # nat: source port range (`1024:65535`, `5000`); rdr: target port
     # (`8080`, `8080:8090`).
     def nat_port(value) : Nil
-      @target_port = capture { Port.parse(value) }
+      @target_port = @nat_port = capture { Port.parse(value) }
     end
 
     def rdr_port(value) : Nil
-      nat_port(value)
+      @target_port = @rdr_port = capture { Port.parse(value) }
     end
 
     def static_port(value : Bool = true) : Nil
@@ -511,9 +543,20 @@ module FreeBSD::PF
           problem("binat takes no ports") unless @to_ports.empty? && @from_ports.empty? && @target_port.nil?
         end
       else
-        problem("nat_to, rdr_to and binat_to are for nat, rdr and binat rules") unless @target.empty?
+        problem("binat_to is for binat rules") unless @target.empty?
         problem("pass is for nat and rdr rules") if @rule.pass_through?
-        problem("static_port is for nat rules") if @static_port
+        translates = !@nat_target.empty? || !@rdr_target.empty?
+        problem("a block rule does not translate (nat_to, rdr_to, af_to)") if translates && kind.block?
+        problem("static_port needs nat_to") if @static_port && (@nat_target.empty? || !@af_to.unspec?)
+        unless @af_to.unspec?
+          problem("af_to is not supported on match rules") if kind.match?
+          problem("af_to needs the rule's family (inet or inet6)") if @rule.family.unspec?
+          problem("af_to must name the other address family") if @rule.family == @af_to
+          problem("af_to cannot be used with route_to, reply_to or dup_to") unless @routes.empty?
+          if (@nat_target + @rdr_target).any? { |entry| !entry.address.family.unspec? && entry.address.family != @af_to }
+            problem("af_to addresses must be in the target address family")
+          end
+        end
         unless @routes.empty?
           problem("routing needs a direction (in or out)") unless @direction_set
           problem("a block rule does not route") if kind.block?
@@ -568,7 +611,57 @@ module FreeBSD::PF
       rule.to_port = dport
       apply_defaults(rule)
       apply_pool(rule, targets, routes, dport)
+      return unless apply_filter_pools(rule, family)
       rule
+    end
+
+    # nat-to, rdr-to and af-to of a filter rule (pfctl: apply_nat_ports,
+    # apply_rdr_ports, apply_redirspec). False when no target fits the
+    # rule's family.
+    private def apply_filter_pools(rule : Rule, family : Family) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      return true if rule.action.translation?
+      rule.pool = Pool.new if rule.route.none?
+      rule.af_to = @af_to
+      pool_family = @af_to.unspec? ? family : @af_to
+      fits = ->(list : Array(PoolAddress)) do
+        list.select { |entry| entry.address.family.unspec? || pool_family.unspec? || entry.address.family == pool_family }
+      end
+      nat = fits.call(@nat_target)
+      rdr = fits.call(@rdr_target)
+      return false if (!@nat_target.empty? && nat.empty?) || (!@rdr_target.empty? && rdr.empty?)
+      unless nat.empty?
+        fill_pool(rule.nat_pool, nat)
+        low, high = 0_u16, 0_u16
+        if port = @nat_port
+          low = port.low
+          high = port.op.range? ? port.high : 0_u16
+        end
+        if low == 0 && high == 0
+          low, high = K::PF_NAT_PROXY_PORT_LOW.to_u16, K::PF_NAT_PROXY_PORT_HIGH.to_u16
+        elsif high == 0
+          high = low
+        end
+        low, high = 0_u16, 0_u16 if @static_port
+        rule.nat_pool.proxy_port = {low, high}
+      end
+      unless rdr.empty?
+        fill_pool(rule.rdr_pool, rdr)
+        if port = @rdr_port
+          rule.rdr_pool.proxy_port = {port.low, port.op.range? ? port.high : 0_u16}
+        end
+      end
+      true
+    end
+
+    private def fill_pool(pool : Pool, entries : Array(PoolAddress)) : Nil
+      pool.addresses = entries
+      pool.type = @rule.pool.type
+      pool.sticky_address = @rule.pool.sticky_address?
+      if pool.type.none? && (entries.size > 1 || entries.any?(&.address.kind.table?) ||
+         entries.any? { |e| e.address.kind.interface? && !e.address.interface_flags.no_alias? })
+        pool.type = PoolType::RoundRobin
+      end
+      Random::Secure.random_bytes(pool.key) if pool.type.source_hash? && pool.key.all?(&.zero?)
     end
 
     private def copy_options(from : Rule, to : Rule) : Nil
@@ -866,6 +959,7 @@ module FreeBSD::PF
         io << " }\n"
       end
       @rules.each { |rule| io << rule << '\n' }
+      @ether_rules.each { |rule| io << rule << '\n' }
     end
   end
 

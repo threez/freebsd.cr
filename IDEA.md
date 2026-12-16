@@ -19,7 +19,7 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 4. ~~**Routes**~~ — done: routes in `FreeBSD::Net` (per FIB, multipath,
    blackhole/reject), `Net.in_vnet` for a vnet jail's stack, and
    `vnet_interface` / `loopback` / `default_route` / `route` in jail
-   specs. Still open: nexthop objects, ARP/NDP, route change events.
+   specs; nexthop objects, ARP/NDP and route change events followed.
 
 ## Networking
 
@@ -112,17 +112,16 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 
 ## Gaps in covered areas
 
-- **Jail:** owning descriptors (`JAIL_OWN_DESC`, `JAIL_GET_DESC`) as
-  lifetime handles, and watching them with `EVFILT_JAILDESC` (20).
-- **ZFS:** channel programs (`lzc_channel_program`), bookmarks
-  (`lzc_bookmark`), pool event streaming (`zpool_events_next`, like
-  `zpool events`).
-- **Net:** bridge VLAN filtering (new in 15), ARP/NDP tables, nexthop
-  objects, route change events over rtnetlink multicast groups.
-- **pf:** NAT and redirect rules (`nat-to`, `rdr-to`), NAT64 (`af-to`),
-  source nodes, Ethernet layer-2 rules (to check: whether 15.1's pf
-  netlink interface carries the address pools).
-- **Netgraph:** data hooks, typed ng_nat, ng_vlan and ng_ksocket nodes.
+~~Done~~ (15.1.38): jail watches (`EVFILT_JAILDESC`, `EVFILT_JAIL`; owning
+descriptors were already there), ZFS bookmarks, channel programs and pool
+events, bridge VLAN filtering, ARP/NDP, nexthop objects and route
+monitoring, pf `nat-to` / `rdr-to` / `af-to` (over pf's netlink rule
+interface), source nodes and Ethernet rules, netgraph data hooks and
+typed ng_vlan, ng_nat and ng_ksocket nodes.
+
+Still open there: pf Ethernet anchors, `binat-to` on filter rules and
+ALTQ; ng_ksocket `accept` and socket options; watching interface and
+address changes.
 
 ## Suggested order
 

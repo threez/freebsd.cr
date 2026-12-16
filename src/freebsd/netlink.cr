@@ -28,7 +28,12 @@ module FreeBSD::Netlink
   NLM_F_DUMP      =  0x300
   NLM_F_ACK_TLVS  =  0x200
   NLA_TYPE_MASK   = 0x3fff
-  HEADER          =     16
+  # How long a request waits for the kernel's next reply message before
+  # giving up (a reply that never ends must not hang the caller).
+  REPLY_TIMEOUT = 30.seconds
+  private SOL_SOCKET    = 0xffff
+  private SO_RCVTIMEO   = 0x1006
+  HEADER        =     16
 
   NLMSGERR_ATTR_MSG    = 1
   NLMSGERR_ATTR_COOKIE = 3
@@ -192,6 +197,8 @@ module FreeBSD::Netlink
       {NETLINK_EXT_ACK, NETLINK_CAP_ACK}.each do |option|
         LibNetlink.setsockopt(fd, SOL_NETLINK, option, pointerof(one).as(Void*), sizeof(Int32))
       end
+      timeout = StaticArray[REPLY_TIMEOUT.total_seconds.to_i64, 0_i64] # struct timeval
+      LibNetlink.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, timeout.to_unsafe.as(Void*), sizeof(typeof(timeout)))
       seq = @@lock.synchronize { @@seq += 1 }
       message = IO::Memory.new
       message.write_bytes((HEADER + payload.size).to_u32, IO::ByteFormat::SystemEndian)
@@ -213,6 +220,9 @@ module FreeBSD::Netlink
         received = LibNetlink.recv(fd, buffer.to_unsafe.as(Void*), buffer.size, 0)
         if received < 0
           next if Errno.value.eintr?
+          if Errno.value.in?(Errno::EAGAIN, Errno::EWOULDBLOCK)
+            raise Error.new(Errno::ETIMEDOUT, nil, "netlink recv: no reply within #{REPLY_TIMEOUT}")
+          end
           raise Error.new(Errno.value, nil, "netlink recv: #{Errno.value.message}")
         end
         chunk = buffer[0, received]

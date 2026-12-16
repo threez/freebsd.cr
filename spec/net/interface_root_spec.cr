@@ -200,3 +200,55 @@ describe "FreeBSD::Net bridge STP and member settings (root)" do
     end
   end
 end
+
+describe "FreeBSD::Net bridge VLAN filtering (root)" do
+  it "filters by VLAN with untagged and tagged members" do
+    pending!("requires root") unless NET_ROOT
+    with_cleanup do |created|
+      tap1 = FreeBSD::Net.create(:tap) { up }
+      tap2 = FreeBSD::Net.create(:tap) { up }
+      created << tap1 << tap2
+      bridge = FreeBSD::Net.create(:bridge) do
+        member tap1
+        member tap2
+        vlan_filtering default_pvid: 5
+        member_vlans tap1, untagged: 10, tagged: 20..22
+        up
+      end
+      created << bridge
+
+      bridge.bridge_vlan_filtering?.should be_true
+      bridge.bridge_default_qinq?.should be_false
+      bridge.bridge_default_pvid.should eq(5)
+      vlans = bridge.bridge_member_vlans(tap1)
+      vlans.untagged.should eq(10)
+      vlans.tagged.should eq([20, 21, 22])
+      vlans.qinq.should be_false
+      vlans.protocol.should eq(0x8100)
+      bridge.bridge_member(tap1).pvid.should eq(10)
+
+      text = netcmd("ifconfig", bridge.name)
+      text.should contain("VLANFILTER")
+      text.should contain("defuntagged=5")
+      member_text = text.lines.skip_while { |line| !line.includes?("member: #{tap1.name} ") }.first(3).join
+      member_text.should contain("untagged 10")
+      member_text.should contain("tagged 20-22")
+
+      vlans = bridge.configure_member_vlans(tap1, add_tagged: [30], remove_tagged: [21], qinq: true, protocol: :dot1ad)
+      vlans.tagged.should eq([20, 22, 30])
+      vlans.qinq.should be_true
+      vlans.protocol.should eq(0x88a8)
+      bridge.configure_member_vlans(tap1, untagged: 0, tagged: [] of Int32).should eq(
+        FreeBSD::Net::BridgeMemberVlans.new(nil, [] of UInt16, true, 0x88a8_u16))
+
+      expect_raises(FreeBSD::Net::InvalidError, /4094/) { bridge.configure_member_vlans(tap2, tagged: [4095]) }
+      bridge.configure_bridge_vlans(filtering: false, default_qinq: true, default_pvid: 0)
+      bridge.bridge_vlan_filtering?.should be_false
+      bridge.bridge_default_qinq?.should be_true
+      bridge.bridge_default_pvid.should be_nil
+      # The kernel keeps a member's VLAN set while filtering is off; it
+      # applies once filtering is on again.
+      bridge.configure_member_vlans(tap2, tagged: [7]).tagged.should eq([7])
+    end
+  end
+end

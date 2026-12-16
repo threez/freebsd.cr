@@ -15,6 +15,16 @@ macro it_on_capsicum(description, &block)
   {% end %}
 end
 
+# SPEC_TRACE=1 names each example on stderr before it runs (with the time),
+# so a spec that hangs in CI shows by name even when the run is killed.
+if ENV["SPEC_TRACE"]?
+  Spec.around_each do |example|
+    STDERR.puts "#{Time.utc.to_s("%H:%M:%S")} > #{example.example.file.sub(Dir.current + "/", "")}:#{example.example.line} #{example.example.description}"
+    STDERR.flush
+    example.run
+  end
+end
+
 # True iff the running OS supports Capsicum at all. Specs branch on this
 # directly when they want to vary expectations rather than skip.
 CAPSICUM_OS = {{ flag?(:freebsd) || flag?(:dragonfly) }}

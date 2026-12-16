@@ -168,26 +168,6 @@ module FreeBSD::PF
       value.to_u8
     end
 
-    # :nodoc:
-    def to_nv(builder : NVList::Builder) : Nil
-      builder.binary("key", @key)
-      builder.number("tblidx", 0_u64)
-      builder.number_array("proxy_port", [@proxy_port[0], @proxy_port[1]])
-      builder.number("opts", opts.to_u64)
-    end
-
-    # :nodoc:
-    def self.from_nv(pull : NVList::PullParser) : Pool
-      pool = Pool.new
-      pool.key = pull.read_binary?("key") || Bytes.new(16)
-      ports = pull.read_number_array?("proxy_port") || [0_u64, 0_u64]
-      pool.proxy_port = {ports[0]?.try(&.to_u16!) || 0_u16, ports[1]?.try(&.to_u16!) || 0_u16}
-      opts = (pull.read_number?("opts") || 0_u64).to_u8
-      pool.type = PoolType.from_value?(opts & K::PF_POOL_TYPEMASK) || PoolType::None
-      pool.sticky_address = opts & K::PF_POOL_STICKYADDR != 0
-      pool
-    end
-
     def ==(other : Pool) : Bool
       @addresses.map(&.address) == other.addresses.map(&.address) &&
         @addresses.map(&.interface) == other.addresses.map(&.interface) &&
@@ -258,6 +238,12 @@ module FreeBSD::PF
     property route : RouteType = RouteType::None
     # nat/rdr/binat target or route-to targets.
     property pool : Pool = Pool.new
+    # `nat-to` of a filter rule (and the `from` pool of `af-to`).
+    property nat_pool : Pool = Pool.new
+    # `rdr-to` of a filter rule (and the `to` pool of `af-to`).
+    property rdr_pool : Pool = Pool.new
+    # `af-to`: the family packets are translated to (Unspec: none).
+    property af_to : Family = Family::Unspec
     # Name of the anchor this rule calls (anchor rules only).
     property anchor_call : String? = nil
 
@@ -305,6 +291,7 @@ module FreeBSD::PF
       end
       flag |= K::PFRULE_IFBOUND if @if_bound
       flag |= K::PFRULE_STATESLOPPY if @sloppy
+      flag |= K::PFRULE_AFTO unless @af_to.unspec?
       flag
     end
 
@@ -331,176 +318,10 @@ module FreeBSD::PF
       @sloppy = flag & K::PFRULE_STATESLOPPY != 0
     end
 
-    # :nodoc:
-    # The kernel's `pf_rule` nvlist (`DIOCADDRULENV`).
-    def to_nv(builder : NVList::Builder) : Nil # ameba:disable Metrics/CyclomaticComplexity
-      builder.number("nr", 0_u64)
-      builder.nvlist("src") { |child| rule_addr_nv(child, @from, @from_port) }
-      builder.nvlist("dst") { |child| rule_addr_nv(child, @to, @to_port) }
-      builder.string_array("labels", @labels) unless @labels.empty?
-      builder.string("ifname", @interface || "")
-      builder.string("qname", "")
-      builder.string("pqname", "")
-      builder.string("tagname", @tag || "")
-      builder.string("match_tagname", @tagged || "")
-      builder.string("overload_tblname", @overload_table || "")
-      builder.nvlist("rpool") { |child| @pool.to_nv(child) }
-      builder.number("os_fingerprint", 0_u64)
-      builder.number("rtableid", @rtable.to_i64.to_u64!)
-      builder.number_array("timeout", @timeouts)
-      builder.number("max_states", @max_states.to_u64)
-      builder.number("max_src_nodes", @max_src_nodes.to_u64)
-      builder.number("max_src_states", @max_src_states.to_u64)
-      builder.number("max_src_conn", @max_src_conn.to_u64)
-      builder.number("max_src_conn_rate.limit", @max_src_conn_rate[0].to_u64)
-      builder.number("max_src_conn_rate.seconds", @max_src_conn_rate[1].to_u64)
-      builder.number("prob", @probability.to_u64)
-      builder.number("cuid", 0_u64)
-      builder.number("cpid", 0_u64)
-      builder.number("return_icmp", @return_icmp.to_u64)
-      builder.number("return_icmp6", @return_icmp6.to_u64)
-      builder.number("max_mss", 0_u64)
-      builder.number("scrub_flags", (@set_prio ? K::PFSTATE_SETPRIO : 0).to_u64)
-      builder.nvlist("uid") { |child| ugid_nv(child) }
-      # The kernel decodes the gid nvlist with its uid decoder, which reads
-      # the key "uid".
-      builder.nvlist("gid") { |child| ugid_nv(child) }
-      builder.number("rule_flag", rule_flag.to_u64)
-      builder.number("action", @action.value.to_u64)
-      builder.number("direction", @direction.value.to_u64)
-      log = 0_u8
-      log |= K::PF_LOG if @log
-      log |= K::PF_LOG_ALL if @log && @log_all
-      builder.number("log", log.to_u64)
-      builder.number("logif", (@log ? @log_interface : 0_u8).to_u64)
-      builder.number("quick", (@quick ? 1 : 0).to_u64)
-      builder.number("ifnot", (@interface_negated ? 1 : 0).to_u64)
-      builder.number("match_tag_not", (@tagged_negated ? 1 : 0).to_u64)
-      builder.number("natpass", (@pass_through ? 1 : 0).to_u64)
-      builder.number("keep_state", @state.value.to_u64)
-      builder.number("af", @family.value.to_u64)
-      builder.number("proto", @proto.to_u64)
-      builder.number("type", 0_u64)
-      builder.number("code", 0_u64)
-      builder.number("flags", @tcp_flags.to_u64)
-      builder.number("flagset", @tcp_flagset.to_u64)
-      builder.number("min_ttl", 0_u64)
-      builder.number("allow_opts", (@allow_opts ? 1 : 0).to_u64)
-      builder.number("rt", @route.value.to_u64)
-      builder.number("return_ttl", @return_ttl.to_u64)
-      builder.number("tos", 0_u64)
-      builder.number("set_tos", 0_u64)
-      flush = 0_u8
-      flush |= K::PF_FLUSH if @overload_flush
-      flush |= K::PF_FLUSH_GLOBAL if @overload_flush_global
-      builder.number("flush", flush.to_u64)
-      builder.number("prio", prio_value.to_u64)
-      prios = @set_prio || {0_u8, 0_u8}
-      builder.number_array("set_prio", [prios[0], prios[1]])
-    end
-
     private def prio_value : UInt8
       prio = @prio
       return 0_u8 if prio.nil?
       prio.zero? ? K::PF_PRIO_ZERO.to_u8 : prio
-    end
-
-    private def rule_addr_nv(builder : NVList::Builder, address : Address, port : Port) : Nil
-      builder.nvlist("addr") { |child| address.positive.to_wrap_nv(child, @family) }
-      builder.number_array("port", [Port.htons(port.low), Port.htons(port.high)])
-      builder.number("neg", (address.negated? ? 1 : 0).to_u64)
-      builder.number("port_op", port.op.value.to_u64)
-    end
-
-    private def ugid_nv(builder : NVList::Builder) : Nil
-      builder.number_array("uid", [0, 0])
-      builder.number("op", 0_u64)
-    end
-
-    # :nodoc:
-    # Decodes the kernel's `pf_rule` nvlist (`DIOCGETRULENV`).
-    def self.from_nv(pull : NVList::PullParser, anchor_call : String? = nil) : Rule
-      rule = Rule.new(Action.from_value?((pull.read_number?("action") || 0_u64).to_u8) || Action::Pass)
-      rule.read_nv(pull)
-      rule.anchor_call = anchor_call unless anchor_call.nil? || anchor_call.empty?
-      rule
-    end
-
-    protected def read_nv(pull : NVList::PullParser) : Nil # ameba:disable Metrics/CyclomaticComplexity
-      num = ->(key : String) { pull.read_number?(key) || 0_u64 }
-      @nr = num.call("nr").to_u32!
-      @direction = Direction.from_value?(num.call("direction").to_u8!) || Direction::Both
-      @quick = num.call("quick") != 0
-      log = num.call("log").to_u8!
-      @log = log & K::PF_LOG != 0
-      @log_all = log & K::PF_LOG_ALL != 0
-      @log_interface = num.call("logif").to_u8!
-      ifname = pull.read_string?("ifname") || ""
-      @interface = ifname.empty? ? nil : ifname
-      @interface_negated = num.call("ifnot") != 0
-      @family = Family.from_value?(num.call("af").to_u8!) || Family::Unspec
-      @proto = num.call("proto").to_u8!
-      @from, @from_port = Rule.rule_addr_from_nv(pull.read_nvlist?("src"), @family)
-      @to, @to_port = Rule.rule_addr_from_nv(pull.read_nvlist?("dst"), @family)
-      @tcp_flags = num.call("flags").to_u8!
-      @tcp_flagset = num.call("flagset").to_u8!
-      @state = StateMode.from_value?(num.call("keep_state").to_u8!) || StateMode::None
-      self.rule_flag = num.call("rule_flag").to_u32!
-      @return_ttl = num.call("return_ttl").to_u8!
-      @return_icmp = num.call("return_icmp").to_u16!
-      @return_icmp6 = num.call("return_icmp6").to_u16!
-      @max_states = num.call("max_states").to_u32!
-      @max_src_nodes = num.call("max_src_nodes").to_u32!
-      @max_src_states = num.call("max_src_states").to_u32!
-      @max_src_conn = num.call("max_src_conn").to_u32!
-      @max_src_conn_rate = {num.call("max_src_conn_rate.limit").to_u32!, num.call("max_src_conn_rate.seconds").to_u32!}
-      table = pull.read_string?("overload_tblname") || ""
-      @overload_table = table.empty? ? nil : table
-      flush = num.call("flush").to_u8!
-      @overload_flush = flush & K::PF_FLUSH != 0
-      @overload_flush_global = flush & K::PF_FLUSH_GLOBAL != 0
-      if timeouts = pull.read_number_array?("timeout")
-        @timeouts = Array(UInt32).new(LibPF::PFTM_MAX) { |i| timeouts[i]?.try(&.to_u32!) || 0_u32 }
-      end
-      label = pull.read_string?("label") || ""
-      @labels = pull.read_string_array?("labels") || (label.empty? ? [] of String : [label])
-      @labels.reject!(&.empty?)
-      tag = pull.read_string?("tagname") || ""
-      @tag = tag.empty? ? nil : tag
-      tagged = pull.read_string?("match_tagname") || ""
-      @tagged = tagged.empty? ? nil : tagged
-      @tagged_negated = num.call("match_tag_not") != 0
-      prio = num.call("prio").to_u8!
-      @prio = prio.zero? ? nil : (prio == K::PF_PRIO_ZERO ? 0_u8 : prio)
-      if num.call("scrub_flags") & K::PFSTATE_SETPRIO != 0
-        prios = pull.read_number_array?("set_prio") || [0_u64, 0_u64]
-        @set_prio = {prios[0]?.try(&.to_u8!) || 0_u8, prios[1]?.try(&.to_u8!) || 0_u8}
-      end
-      @rtable = num.call("rtableid").to_i64!.to_i32!
-      @probability = num.call("prob").to_u32!
-      @allow_opts = num.call("allow_opts") != 0
-      @pass_through = num.call("natpass") != 0
-      @route = RouteType.from_value?(num.call("rt").to_u8!) || RouteType::None
-      @pool = pull.read_nvlist?("rpool").try { |child| Pool.from_nv(child) } || Pool.new
-      @evaluations = num.call("evaluations")
-      packets = pull.read_number_array?("packets") || [0_u64, 0_u64]
-      bytes = pull.read_number_array?("bytes") || [0_u64, 0_u64]
-      @packets = {packets[0]? || 0_u64, packets[1]? || 0_u64}
-      @bytes = {bytes[0]? || 0_u64, bytes[1]? || 0_u64}
-      @states_current = num.call("states_cur")
-      @states_total = num.call("states_tot")
-      @source_nodes = num.call("src_nodes")
-    end
-
-    # :nodoc:
-    def self.rule_addr_from_nv(pull : NVList::PullParser?, family : Family) : {Address, Port}
-      return {Address.any, Port::NONE} unless pull
-      negated = (pull.read_number?("neg") || 0_u64) != 0
-      address = pull.read_nvlist?("addr").try { |wrap| Address.from_wrap_nv(wrap, family, negated) } || Address.any
-      ports = pull.read_number_array?("port") || [0_u64, 0_u64]
-      op = Port::Op.from_value?((pull.read_number?("port_op") || 0_u64).to_u8!) || Port::Op::None
-      port = Port.new(op, Port.ntohs((ports[0]? || 0_u64).to_u16!), Port.ntohs((ports[1]? || 0_u64).to_u16!))
-      {address, port}
     end
 
     # :nodoc:
@@ -543,7 +364,11 @@ module FreeBSD::PF
        @overload_flush_global, @timeouts, @labels.first?, @tag, @tagged, @tagged_negated, @prio,
        @set_prio, @rtable, @probability, @allow_opts, @pass_through, @route,
        @pool.addresses.map(&.address), @pool.addresses.map(&.interface), @pool.type,
-       @pool.sticky_address?, @pool.proxy_port, @anchor_call}
+       @pool.sticky_address?, @pool.proxy_port, @anchor_call, @af_to, pool_print(@nat_pool), pool_print(@rdr_pool)}
+    end
+
+    private def pool_print(pool : Pool)
+      {pool.addresses.map(&.address), pool.addresses.map(&.interface), pool.type, pool.sticky_address?, pool.proxy_port}
     end
 
     def hash(hasher)

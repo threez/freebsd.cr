@@ -1,5 +1,11 @@
 require "./spec_helper"
 
+private def pf_problems(& : FreeBSD::PF::Definition ->) : String
+  definition = FreeBSD::PF::Definition.new
+  yield definition
+  definition.all_problems.join("\n")
+end
+
 private def rules(&block : FreeBSD::PF::Definition ->) : Array(String)
   FreeBSD::PF.ruleset { |d| block.call(d) }.rules.map(&.to_s)
 end
@@ -166,22 +172,51 @@ describe "FreeBSD::PF rule DSL" do
     expect_raises(FreeBSD::PF::RuleError) { FreeBSD::PF.ruleset(&.pass(:in, port: 22)) }
   end
 
-  it "round-trips rules through the kernel's nvlist format" do
+  it "round-trips rules through pf's netlink rule attributes" do
     definition = FreeBSD::PF.ruleset do
       pass :in, quick: true, on: "em0", proto: :tcp, from: "!10.0.0.0/8", to: "<web>", port: [80, 443],
         label: "web", max_src_conn: 20, overload: "<abusers>", tag: "WEB", rtable: 2
       block :out, policy: :return_rst, proto: :tcp, from_port: 1024..65535
       nat on: "em0", from: "10.0.0.0/8", nat_to: "198.51.100.1", nat_port: 50000..60000
       match :in, set_prio: 3, log: true
+      pass :out, on: "em0", family: :inet, from: "10.0.0.0/8", nat_to: "198.51.100.1"
+      pass :in, on: "em0", proto: :tcp, family: :inet, to: "198.51.100.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080
+      pass :in, on: "em0", family: :inet6, to: "64:ff9b::/96", af_to: {:inet, "198.51.100.1"}
+      pass :out, on: "em0", proto: :tcp, family: :inet, route_to: "(em1 192.0.2.1)"
     end
     definition.rules.each do |rule|
-      builder = FreeBSD::NVList::Builder.new
-      rule.to_nv(builder)
-      decoded = FreeBSD::PF::Rule.from_nv(FreeBSD::NVList::PullParser.new(builder.to_unsafe), rule.anchor_call)
-      decoded.pool.addresses = rule.pool.addresses # pool addresses travel separately (DIOCADDADDR)
+      io = IO::Memory.new
+      rule.to_nl(io)
+      decoded = FreeBSD::PF::Rule.from_nl(FreeBSD::Netlink.parse_attrs(io.to_slice))
+      # pool addresses travel separately (PFNL_CMD_ADD_ADDR)
+      decoded.kernel_read_pools.zip(rule.kernel_read_pools) { |(_, mine), (_, theirs)| mine.addresses = theirs.addresses }
       decoded.should eq(rule)
       decoded.to_s.should eq(rule.to_s)
-      builder.close
     end
+  end
+
+  it "prints nat-to, rdr-to and af-to of filter rules like pfctl" do
+    rules = FreeBSD::PF.ruleset do
+      pass :out, on: "em0", family: :inet, from: "10.0.0.0/8", nat_to: "198.51.100.1", static_port: true
+      pass :in, on: "em0", proto: :tcp, family: :inet, to: "198.51.100.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080
+      pass :in, on: "em0", family: :inet6, to: "2001:db8::/96", af_to: {:inet, "198.51.100.1", "192.0.2.10"}
+      match :out, on: "em0", family: :inet, nat_to: ["198.51.100.1", "198.51.100.2"]
+    end.rules.map(&.to_s)
+    rules.should eq([
+      "pass out on em0 inet from 10.0.0.0/8 to any flags S/SA keep state nat-to 198.51.100.1 static-port",
+      "pass in on em0 inet proto tcp from any to 198.51.100.1 port = http flags S/SA keep state rdr-to 10.0.0.5 port 8080",
+      "pass in on em0 inet6 from any to 2001:db8::/96 flags S/SA keep state af-to inet from 198.51.100.1 to 192.0.2.10",
+      "match out on em0 inet all nat-to { 198.51.100.1, 198.51.100.2 } round-robin",
+    ])
+  end
+
+  it "rejects translation options where pf does not take them" do
+    pf_problems(&.block(:out, nat_to: "198.51.100.1")).should contain("a block rule does not translate")
+    pf_problems(&.pass(:in, af_to: {:inet, "198.51.100.1"})).should contain("af_to needs the rule's family")
+    pf_problems(&.pass(:in, family: :inet, af_to: {:inet, "198.51.100.1"})).should contain("other address family")
+    pf_problems(&.match(:in, family: :inet6, af_to: {:inet, "198.51.100.1"})).should contain("not supported on match rules")
+    pf_problems(&.pass(:in, family: :inet6, af_to: {:inet, "2001:db8::1"})).should contain("target address family")
+    pf_problems(&.pass(:out, static_port: true)).should contain("static_port needs nat_to")
+    pf_problems(&.pass(:out, binat_to: "198.51.100.1")).should contain("binat_to is for binat rules")
   end
 end

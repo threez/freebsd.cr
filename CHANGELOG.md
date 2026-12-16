@@ -4,7 +4,67 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [15.1.38] - 2026-12-16
+
+### Added
+
+- Jail events: `Handle#watch` and `Jail.watch` return a `Watcher`
+  (kqueue `EVFILT_JAILDESC` / `EVFILT_JAIL`) that reports parameter
+  changes, attached processes (pid), new child jails (jid) and removal.
+- ZFS bookmarks: `Snapshot#bookmark`, `Dataset#bookmarks`,
+  `ZFS.bookmark` (also several atomically, or copying a bookmark),
+  `ZFS.bookmark!`, `Bookmark#destroy`, `ZFS.destroy_bookmarks`
+  (libzfs_core).
+- ZFS channel programs: `ZFS.program` runs a Lua program in the kernel
+  (`zfs program`, `-n` with `sync: false`), with instruction and memory
+  limits; results come back as `ZFS::NvValue`, errors as `ProgramError`.
+- ZFS pool events: `ZFS.events` streams the kernel event log (`zpool
+  events`, following with `each(follow: true)`), `ZFS.clear_events`.
+- Bridge VLAN filtering (FreeBSD 15): `configure_bridge_vlans`
+  (`vlanfilter`, `defuntagged`, `defqinq`), `configure_member_vlans`
+  (untagged PVID, tagged sets, Q-in-Q, tag protocol),
+  `bridge_member_vlans`, and `vlan_filtering` / `member_vlans` in the
+  interface DSL. `BridgeMember` gained `pvid` and `vlan_protocol`.
+- ARP and NDP tables: `Net.neighbors`, `Net.neighbor?`,
+  `Net.add_neighbor` (static, proxy) and `Net.delete_neighbor`
+  (rtnetlink `RTM_*NEIGH`).
+- Nexthop objects: `Net.add_nexthop` (gateway; blackhole where the
+  kernel allows it: 15.1's `newnhop()` rejects blackhole nexthops),
+  `Net.add_nexthop_group` (weighted multipath), `Net.nexthops` (also the
+  kernel's own), `Net.nexthop?`, `Net.delete_nexthop`, and
+  `add_route(..., nexthop:)` with `Route#nexthop_id`.
+- `Net.monitor` watches route, ARP/NDP and nexthop changes (rtnetlink
+  multicast groups, like `route monitor`).
+- pf: `nat-to`, `rdr-to` and `af-to` (NAT64 / NAT46) on pass and match
+  rules (`nat_to:`, `rdr_to:`, `af_to:` in the DSL; `Rule#nat_pool`,
+  `#rdr_pool`, `#af_to`).
+- pf Ethernet rules: `ether :pass|:block|:match` in `PF.load`
+  (`EtherRule`, MAC addresses with masks, l3 addresses, tags,
+  `bridge-to`), read back with `PF.ether_rules`.
+- pf source nodes: `PF.source_nodes` (`pfctl -sS`) and
+  `PF.kill_source_nodes` (`pfctl -K`).
+- Netgraph data hooks: `DataHook.connect` / `DataHook.mkpeer` give this
+  process its own socket node to send and receive packets through
+  (`NgSendData`, fiber-friendly receive with timeouts).
+- Netgraph typed nodes: `Vlan` (filters, eifaces per VLAN), `Nat`
+  (alias address, mode, port and address redirects, libalias info) and
+  `KSocket` (bind, connect, listen, addresses), plus `Netgraph.parse` for
+  any text reply.
+
+### Changed
+
+- pf rules are loaded and read through pf's netlink interface
+  (`PFNL_CMD_ADDRULE`, `PFNL_CMD_GETRULE`) instead of the nvlist ioctls,
+  which cannot carry the `nat-to` pool or `af-to`. Errors name
+  `PFNL_CMD_ADDRULE` instead of `DIOCADDRULENV`.
+- Netlink requests give up after 30 seconds without a reply
+  (`Errno::ETIMEDOUT`) instead of waiting forever.
+
+### Fixed
+
+- `Netgraph::Node#msg` cut text replies to the length of the binary
+  reply (libnetgraph keeps the binary message's header), so long replies
+  such as `gettable` or `getpeername` came back truncated.
 
 ## [15.1.37] - 2026-12-14
 

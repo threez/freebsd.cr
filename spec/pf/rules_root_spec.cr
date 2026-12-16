@@ -130,6 +130,27 @@ private ORACLE_CASES = [
   oracle("nat-anchor \"nats\" on lo0 all") do |d|
     d.nat_anchor "nats", on: "lo0"
   end,
+  oracle("pass out on lo0 inet from 10.4.0.0/16 to any nat-to 198.51.100.9") do |d|
+    d.pass :out, on: "lo0", family: :inet, from: "10.4.0.0/16", nat_to: "198.51.100.9"
+  end,
+  oracle("pass out on lo0 inet from 10.5.0.0/16 to any nat-to 198.51.100.10 static-port") do |d|
+    d.pass :out, on: "lo0", family: :inet, from: "10.5.0.0/16", nat_to: "198.51.100.10", static_port: true
+  end,
+  oracle("pass out on lo0 inet from 10.7.0.0/16 to any nat-to 198.51.100.16 port 2000:3000") do |d|
+    d.pass :out, on: "lo0", family: :inet, from: "10.7.0.0/16", nat_to: "198.51.100.16", nat_port: 2000..3000
+  end,
+  oracle("pass in on lo0 inet proto tcp from any to 198.51.100.11 port 80 rdr-to 10.0.0.15 port 8080") do |d|
+    d.pass :in, on: "lo0", family: :inet, proto: :tcp, to: "198.51.100.11", port: 80, rdr_to: "10.0.0.15", rdr_port: 8080
+  end,
+  oracle("match out on lo0 inet from 10.6.0.0/16 to any nat-to { 198.51.100.12 198.51.100.13 } round-robin") do |d|
+    d.match :out, on: "lo0", family: :inet, from: "10.6.0.0/16", nat_to: ["198.51.100.12", "198.51.100.13"]
+  end,
+  oracle("pass in on lo0 inet6 from any to 64:ff9b::/96 af-to inet from 198.51.100.14") do |d|
+    d.pass :in, on: "lo0", family: :inet6, to: "64:ff9b::/96", af_to: {:inet, "198.51.100.14"}
+  end,
+  oracle("pass in on lo0 inet6 from any to 2001:db8:64::/96 af-to inet from 198.51.100.15 to 192.0.2.15") do |d|
+    d.pass :in, on: "lo0", family: :inet6, to: "2001:db8:64::/96", af_to: {:inet, "198.51.100.15", "192.0.2.15"}
+  end,
 ]
 
 # pfctl 15.1 does not print per-rule timeouts (its netlink rule reader does
@@ -248,5 +269,38 @@ describe "FreeBSD::PF rules (root)" do
     expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.rules("crpf_no_such_anchor_#{Process.pid}") }
     expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.anchors("crpf_no_such_anchor_#{Process.pid}") }
     FreeBSD::PF.flush(anchor)
+  end
+
+  it "loads Ethernet rules like pfctl and reads them back" do
+    pending!("requires root") unless PF_ROOT
+    by_pfctl = test_anchor("ether_pfctl")
+    by_dsl = test_anchor("ether_dsl")
+    conf = <<-CONF
+      ether block in quick on lo0 proto 0x0806 from 02:00:00:00:00:01
+      ether pass out on lo0 proto 0x0800 l3 to 192.0.2.0/24 tag L2 label "ip"
+      ether match to 02:00:00:00:00:00/24 ! tagged L2
+      CONF
+    begin
+      pfcmd("pfctl", "-a", by_pfctl, "-f", "-", input: conf + "\n")
+      FreeBSD::PF.load(anchor: by_dsl) do
+        ether :block, :in, quick: true, on: "lo0", proto: :arp, from: "02:00:00:00:00:01"
+        ether :pass, :out, on: "lo0", proto: :ip, l3_to: "192.0.2.0/24", tag: "L2", label: "ip"
+        ether :match, to: "02:00:00:00:00:00/24", tagged: "!L2"
+      end
+      theirs = FreeBSD::PF.ether_rules(by_pfctl)
+      ours = FreeBSD::PF.ether_rules(by_dsl)
+      theirs.size.should eq(3)
+      ours.should eq(theirs)
+      expected = pfcmd("pfctl", "-a", by_pfctl, "-se").lines.map(&.strip).reject(&.empty?)
+      theirs.map(&.to_s).should eq(expected)
+      pfcmd("pfctl", "-a", by_dsl, "-se").lines.map(&.strip).reject(&.empty?).should eq(expected)
+      theirs.all? { |rule| rule.evaluations == 0 }.should be_true
+
+      FreeBSD::PF.flush(by_dsl) # drops the emptied anchor, like other anchors
+      expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.ether_rules(by_dsl) }
+    ensure
+      FreeBSD::PF.flush(by_pfctl) rescue nil
+      FreeBSD::PF.flush(by_dsl) rescue nil
+    end
   end
 end

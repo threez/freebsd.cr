@@ -109,6 +109,51 @@ hub.shutdown                                         # shutdown
 `"ngeth0"`. `Netgraph::Socket.new` opens a separate control socket. The
 module keeps one per process, and messages on it are serialized.
 
+## Data hooks
+
+A `DataHook` is a socket node of this process with one hook into the
+graph: packets sent on it enter the graph, packets the graph sends to it
+can be received. Each data hook owns its socket node; `close` removes it.
+
+```crystal
+hook, echo = FreeBSD::Netgraph::DataHook.mkpeer("echo", "in")  # a new node on the hook
+hook.send("hello")
+hook.receive(1.second)            # => Bytes, or nil on timeout
+
+FreeBSD::Netgraph::DataHook.connect("em0:", "orphans") do |tap|   # an existing node's hook
+  tap.receive                     # frames nothing else claimed
+end
+```
+
+Receiving waits without blocking other fibers.
+
+## VLANs, NAT and kernel sockets
+
+Typed wrappers for `ng_vlan`, `ng_nat` and `ng_ksocket` send their text
+messages and parse the replies (`Netgraph.parse` turns any reply into
+hashes, arrays and strings).
+
+```crystal
+vlan = FreeBSD::Netgraph::Vlan.on_interface("em0", name: "em0vlan")   # on em0's lower hook
+vlan.add_eiface(10, "vlan10")       # an interface carrying VLAN 10
+vlan.add_filter(20, "v20")          # or any existing hook
+vlan.filters                        # => {"vlan10" => 10, "v20" => 20}
+vlan.destroy                        # removes its eifaces too
+
+nat = FreeBSD::Netgraph::Nat.attach("ipfw:", "60", hook: "out", name: "nat60")
+nat.node.connect("in", "ipfw:", "61")
+nat.alias_address = "192.0.2.1"
+nat.mode = FreeBSD::Netgraph::Nat::Mode::SamePorts | FreeBSD::Netgraph::Nat::Mode::UnregisteredOnly
+id = nat.redirect_port(:tcp, "10.0.0.5", 80, alias_port: 8080)
+nat.redirects; nat.delete_redirect(id); nat.info
+
+hook, sock = FreeBSD::Netgraph::KSocket.open(:inet, :dgram, :udp)
+sock.bind("0.0.0.0", 5353)
+sock.connect("192.0.2.53", 53)
+hook.send(query); hook.receive(2.seconds)
+sock.local_address                  # => {"192.0.2.10", 5353}
+```
+
 ## With jails, pf and bhyve
 
 - **vnet jails:** move an eiface into a jail with
@@ -145,6 +190,6 @@ type, hook or message), and `SystemError` (anything else).
 
 ## Not covered
 
-Data hooks (sending and receiving packets through the control socket's
-data side), and typed wrappers for node types other than bridge, eiface
-and ether. Their messages work in text form through `Node#msg`.
+Typed wrappers for node types other than bridge, eiface, ether, vlan,
+nat and ksocket; their messages work in text form through `Node#msg`.
+`ng_ksocket`'s `accept` and socket options.

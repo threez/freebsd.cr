@@ -112,9 +112,12 @@ module FreeBSD::Net
     getter expires : Time::Span?
     # The paths of a multipath route (empty otherwise).
     getter nexthops : Array(Nexthop)
+    # The nexthop object the route uses (`Net.add_route(dst, nexthop:)`).
+    getter nexthop_id : UInt32?
 
     def initialize(@destination, @gateway, @interface_index, @interface, @fib, @kind, @flags,
-                   @protocol, @mtu = nil, @weight = nil, @expires = nil, @nexthops = [] of Nexthop)
+                   @protocol, @mtu = nil, @weight = nil, @expires = nil, @nexthops = [] of Nexthop,
+                   @nexthop_id = nil)
     end
 
     # :nodoc:
@@ -129,7 +132,7 @@ module FreeBSD::Net
         index, names[index]?, u32(attrs, RT::RTA_TABLE) || payload[4].to_u32,
         Kind.from_value?(payload[7]) || Kind::Unicast, RouteFlags.new(u32(attrs, RT::RTA_RTFLAGS) || 0_u32),
         payload[5], metric_mtu(attrs), u32(attrs, RT::RTA_WEIGHT),
-        u32(attrs, RT::RTA_EXPIRES).try(&.to_i.seconds), nexthops)
+        u32(attrs, RT::RTA_EXPIRES).try(&.to_i.seconds), nexthops, u32(attrs, NH::RTA_NH_ID))
     end
 
     # An IPv4 or IPv6 destination (other families are skipped).
@@ -308,7 +311,8 @@ module FreeBSD::Net
   # gateway or interface is given). `mtu:` and `weight:` set the path MTU
   # and multipath weight. `replace: true` replaces an existing route to
   # the destination (`route change`), `append: true` adds another path to
-  # it (multipath). Returns the route as the kernel installed it.
+  # it (multipath). `nexthop:` uses a nexthop object instead of a gateway
+  # (see `Net.add_nexthop`). Returns the route as the kernel installed it.
   #
   # ```
   # FreeBSD::Net.add_route("default", "192.0.2.1")
@@ -318,7 +322,7 @@ module FreeBSD::Net
   def self.add_route(destination : String | IPAddress, gateway : String? = nil, *,
                      interface : String | Interface? = nil, fib : Int = 0,
                      kind : Route::Kind | Symbol = :unicast, mtu : Int? = nil, weight : Int? = nil,
-                     replace : Bool = false, append : Bool = false) : Route
+                     replace : Bool = false, append : Bool = false, nexthop : Int? = nil) : Route
     gw, gw_scope = split_scope(gateway)
     gw_address = gw.try { |text| IPAddress.parse(text) }
     dst = parse_destination(destination, gw_address.try(&.family) || 0)
@@ -326,11 +330,12 @@ module FreeBSD::Net
     check_metric("weight", weight)
     check_metric("MTU", mtu)
     ifname = interface.try(&.to_s) || gw_scope || (gw_address || type.unicast? ? nil : "lo0")
-    unless gw_address || ifname
-      raise InvalidError.new("route", "route to #{dst} needs a gateway or an interface")
+    unless gw_address || ifname || nexthop
+      raise InvalidError.new("route", "route to #{dst} needs a gateway, an interface or a nexthop")
     end
     index = ifname.try { |name| Net.interface(name).index }
     payload = new_route_payload(dst, gw_address, index, fib, type, mtu, weight)
+    nexthop.try { |id| FreeBSD::Netlink.attr_u32(payload, NH::RTA_NH_ID, id.to_u32) }
     RT.call("RTM_NEWROUTE", RT::RTM_NEWROUTE, new_route_flags(replace, append), payload.to_slice, route_subject(dst, fib))
     lookup(dst, fib, exact: true) ||
       raise NotFoundError.new("RTM_GETROUTE", "route to #{dst} (fib #{fib}) was added but cannot be read back")
@@ -556,11 +561,5 @@ module FreeBSD::Net
   private def self.route_subject(dst : IPAddress, fib : Int) : String
     text = dst.prefix == 0 ? "default#{dst.inet6? ? " (inet6)" : ""}" : dst.to_s
     fib.zero? ? text : "#{text} fib #{fib}"
-  end
-
-  private def self.interface_names : Hash(UInt32, String)
-    interfaces.to_h { |iface| {iface.index, iface.name} }
-  rescue Error
-    {} of UInt32 => String
   end
 end

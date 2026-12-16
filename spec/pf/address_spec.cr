@@ -57,15 +57,15 @@ describe PF::Address do
     String.new(PF::Address.parse("<abcdefghijklmnopqrstuvwxyz>").union_bytes(PF::Family::Unspec)[0, 26]).should eq("abcdefghijklmnopqrstuvwxyz")
   end
 
-  it "round-trips through the kernel's pf_addr_wrap nvlist" do
+  it "round-trips through pf's netlink pf_addr_wrap attributes" do
     %w[any 10.0.0.0/8 2001:db8::1 <tbl> (em0:broadcast) no-route urpf-failed].each do |text|
       address = PF::Address.parse(text)
-      builder = FreeBSD::NVList::Builder.new
-      address.to_wrap_nv(builder, address.family)
-      decoded = PF::Address.from_wrap_nv(FreeBSD::NVList::PullParser.new(builder.to_unsafe), address.family)
+      io = IO::Memory.new
+      address.to_nl(io, 1, address.family)
+      wrap = FreeBSD::Netlink.parse_attrs(io.to_slice).first
+      decoded = PF::Address.from_nl(wrap.nested, address.family)
       decoded.should eq(address)
       decoded.to_s.should eq(address.to_s)
-      builder.close
     end
   end
 end

@@ -100,4 +100,57 @@ describe "FreeBSD::PF traffic (root)" do
       FreeBSD::PF.flush(anchor) rescue nil
     end
   end
+
+  it "redirects with rdr-to on a pass rule and tracks sources" do
+    pending!("requires root") unless PF_ROOT
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.local_address.port
+    # A port nothing listens on; rdr-to sends its connections to the server.
+    spare = TCPServer.new("127.0.0.1", 0)
+    redirected_port = spare.local_address.port
+    spare.close
+    accepted = Channel(TCPSocket).new(4)
+    spawn do
+      while client = server.accept?
+        accepted.send(client)
+      end
+    end
+    anchor = test_anchor("rdrto")
+    begin
+      with_pf_running do
+        FreeBSD::PF.load(anchor: anchor) do
+          pass :in, quick: true, on: "lo0", family: :inet, proto: :tcp, to: "127.0.0.1", port: redirected_port,
+            rdr_to: "127.0.0.1", rdr_port: port, max_src_states: 10, source_track: :rule, label: "crpf-rdr"
+        end
+        rule = FreeBSD::PF.rules(anchor).first
+        rule.rdr_pool.addresses.map(&.address.to_s).should eq(["127.0.0.1"])
+        rule.to_s.should contain("rdr-to 127.0.0.1 port #{port}")
+
+        client = TCPSocket.new("127.0.0.1", redirected_port, connect_timeout: 2.seconds)
+        peer = select
+        when connection = accepted.receive
+          connection
+        when timeout(5.seconds)
+          fail "the redirected connection did not reach the server"
+        end
+        state = FreeBSD::PF.states(proto: :tcp).find! { |s| s.stack_destination.port == redirected_port || s.destination.port == redirected_port }
+        state.translated?.should be_true
+
+        nodes = FreeBSD::PF.source_nodes
+        node = nodes.find { |n| n.address == "127.0.0.1" } || fail "no source node in #{nodes.map(&.to_s)}"
+        node.kind.limit?.should be_true
+        node.states.should eq(1)
+        node.rule.should eq(rule.nr)
+        pfcmd("pfctl", "-sS").should contain("127.0.0.1")
+        FreeBSD::PF.kill_source_nodes("127.0.0.1").should be >= 1
+        FreeBSD::PF.source_nodes.none? { |n| n.address == "127.0.0.1" && n.kind.limit? }.should be_true
+        [client, peer].each(&.close)
+        FreeBSD::PF.clear_states(interface: "lo0")
+        FreeBSD::PF.clear_source_nodes
+      end
+    ensure
+      server.close
+      FreeBSD::PF.flush(anchor) rescue nil
+    end
+  end
 end
