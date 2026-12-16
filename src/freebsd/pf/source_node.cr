@@ -109,7 +109,9 @@ module FreeBSD::PF
   def self.source_nodes : Array(SourceNode)
     nodes = [] of SourceNode
     family_id = Netlink.family_id("pfctl")
-    Netlink.request(family_id, Netlink::PFNL_CMD_GET_SRCNODES, Netlink::NLM_F_DUMP, Bytes.empty) do |attrs|
+    # The kernel ends this dump with an ack only (no NLMSG_DONE).
+    flags = Netlink::NLM_F_DUMP | FreeBSD::Netlink::NLM_F_ACK
+    Netlink.request(family_id, Netlink::PFNL_CMD_GET_SRCNODES, flags, Bytes.empty) do |attrs|
       nodes << SourceNode.from_nl(attrs)
     end
     nodes
