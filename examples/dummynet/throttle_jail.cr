@@ -36,6 +36,13 @@ def connect(address : String, port : Int32) : TCPSocket
   raise "nothing listens on #{address}:#{port} in the jail"
 end
 
+# A pipe's counters. Dummynet drops a flow's counters soon after it goes
+# idle, so read them right after the transfer.
+def report(number : Int32) : Nil
+  flows = FreeBSD::Dummynet.pipe(number).flows
+  puts "pipe #{number}: #{flows.sum(&.packets)} packets, #{flows.sum(&.drops)} drops"
+end
+
 def mbit(bytes : Int, time : Time::Span) : String
   "%.1f Mbit/s" % (bytes * 8 / time.total_seconds / 1_000_000)
 end
@@ -94,7 +101,8 @@ begin
     puts jail.rctl.rules.join("\n") if FreeBSD::Rctl.enabled?
     puts
 
-    # Download: the host sends to an nc in the jail that discards the data.
+    # Download: the host connects to an nc in the jail (the `pass out`
+    # rule) and sends it data, which goes through the download pipe.
     size = download_mbit * 250_000 # ~2 s at the configured rate
     receiver = jail.spawn("/usr/bin/nc", ["-l", "-d", port.to_s])
     socket = connect(jail_ip, port)
@@ -112,11 +120,14 @@ begin
     socket.close
     receiver.wait
     puts "download #{size / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(size, took)} (pipe #{down_pipe}: #{download_mbit} Mbit/s)"
+    report(down_pipe)
 
-    # Upload: an nc in the jail sends zeros to the host.
+    # Upload: an nc in the jail connects to the host (the `pass in` rule)
+    # and sends zeros, which go through the upload pipe.
     size = upload_mbit * 250_000
-    sender = jail.spawn("/bin/sh", ["-c", "dd if=/dev/zero bs=#{size} count=1 2>/dev/null | nc -l -N #{port}"])
-    socket = connect(jail_ip, port)
+    server = TCPServer.new(host_ip, port)
+    sender = jail.spawn("/bin/sh", ["-c", "dd if=/dev/zero bs=#{size} count=1 2>/dev/null | nc -N #{host_ip} #{port}"])
+    socket = server.accept
     received = 0
     took = Time.measure do
       while (n = socket.read(chunk)) > 0
@@ -124,13 +135,10 @@ begin
       end
     end
     socket.close
+    server.close
     sender.wait
     puts "upload   #{received / 1_000_000} MB: #{took.total_seconds.round(2)} s, #{mbit(received, took)} (pipe #{up_pipe}: #{upload_mbit} Mbit/s)"
-    puts
-
-    FreeBSD::Dummynet.pipes.select { |pipe| {down_pipe, up_pipe}.includes?(pipe.number) }.each do |pipe|
-      puts "pipe #{pipe.number}: #{pipe.flows.sum(&.packets)} packets, #{pipe.flows.sum(&.drops)} drops"
-    end
+    report(up_pipe)
   end
 ensure
   FreeBSD::PF.flush(anchor_path) rescue nil

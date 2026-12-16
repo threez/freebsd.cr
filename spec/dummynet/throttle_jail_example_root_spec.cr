@@ -27,18 +27,20 @@ describe "examples/dummynet/throttle_jail.cr (root)" do
       puts text
       status.success?.should be_true
 
-      rates = text.scan(/^(download|upload)\s.* ([\d.]+) Mbit\/s \(pipe (\d+): (\d+) Mbit\/s\)$/m)
+      lines = text.lines
+      rates = lines.compact_map(&.match(/^(download|upload)\s.* ([\d.]+) Mbit\/s \(pipe (\d+): (\d+) Mbit\/s\)$/))
       rates.size.should eq(2)
       rates.each do |match|
         measured = match[2].to_f
         configured = match[4].to_f
-        # TCP goodput is a little below the link rate; far above it would
-        # mean the traffic bypassed the pipe.
+        # Above the link rate means the traffic bypassed the pipe (an
+        # unshaped epair is far faster). TCP over a short tail-drop queue
+        # gets well below it, so the lower bound is loose.
         measured.should be <= configured * 1.1
-        measured.should be >= configured * 0.4
+        measured.should be >= configured * 0.2
       end
 
-      pipe_lines = text.scan(/^pipe (\d+): (\d+) packets, \d+ drops$/m)
+      pipe_lines = lines.compact_map(&.match(/^pipe (\d+): (\d+) packets, \d+ drops$/))
       pipe_lines.size.should eq(2)
       pipe_lines.map(&.[2].to_i).each(&.should(be > 0))
 
