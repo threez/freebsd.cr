@@ -21,33 +21,41 @@ describe "examples/dummynet/throttle_jail.cr (root)" do
         output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
       build.success?.should be_true
 
-      output = IO::Memory.new
-      status = Process.run(bin, ["8", "4"], output: output, error: output)
-      text = output.to_s
-      puts text
-      status.success?.should be_true
-
-      lines = text.lines
-      rates = lines.compact_map(&.match(/^(download|upload)\s.* ([\d.]+) Mbit\/s \(pipe (\d+): (\d+) Mbit\/s\)$/))
-      rates.size.should eq(2)
-      rates.each do |match|
-        measured = match[2].to_f
-        configured = match[4].to_f
-        # Above the link rate means the traffic bypassed the pipe (an
-        # unshaped epair is far faster). TCP over a short tail-drop queue
-        # gets well below it, so the lower bound is loose.
-        measured.should be <= configured * 1.1
-        measured.should be >= configured * 0.2
+      # Twice, with the slower pipe on either side: traffic that took the
+      # other direction's pipe would then exceed its own pipe's rate.
+      runs = [{"2", "8"}, {"8", "2"}].map do |down, up|
+        output = IO::Memory.new
+        status = Process.run(bin, [down, up], output: output, error: output)
+        puts output
+        {status, output.to_s}
       end
 
-      pipe_lines = lines.compact_map(&.match(/^pipe (\d+): (\d+) packets, \d+ drops$/))
-      pipe_lines.size.should eq(2)
-      pipe_lines.map(&.[2].to_i).each(&.should(be > 0))
+      runs.each do |status, text|
+        status.success?.should be_true
 
-      # Cleaned up: pipes, the epair, the pf rules and pf's state.
-      pipe_lines.each { |match| FreeBSD::Dummynet.pipe?(match[1].to_i).should be_nil }
-      epair = text.match!(/, (epair\d+a) <-> /)[1]
-      FreeBSD::Net.interface?(epair).should be_nil
+        lines = text.lines
+        rates = lines.compact_map(&.match(/^(download|upload)\s.* ([\d.]+) Mbit\/s \(pipe (\d+): (\d+) Mbit\/s\)$/))
+        rates.size.should eq(2)
+        rates.each do |match|
+          measured = match[2].to_f
+          configured = match[4].to_f
+          # Above the link rate means the traffic bypassed its pipe (an
+          # unshaped epair is far faster, the other pipe 4x faster). TCP
+          # over a short tail-drop queue gets below it, so the lower bound
+          # is loose.
+          measured.should be <= configured * 1.1
+          measured.should be >= configured * 0.2
+        end
+
+        pipe_lines = lines.compact_map(&.match(/^pipe (\d+): (\d+) packets, \d+ drops$/))
+        pipe_lines.size.should eq(2)
+        pipe_lines.map(&.[2].to_i).each(&.should(be > 0))
+
+        # Cleaned up: pipes, the epair, the pf rules and pf's state.
+        pipe_lines.each { |match| FreeBSD::Dummynet.pipe?(match[1].to_i).should be_nil }
+        epair = text.match!(/, (epair\d+a) <-> /)[1]
+        FreeBSD::Net.interface?(epair).should be_nil
+      end
       FreeBSD::PF.rules("").should be_empty
       FreeBSD::PF.running?.should eq(pf_was_running)
     ensure
