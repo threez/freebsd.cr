@@ -144,7 +144,13 @@ module FreeBSD::Net
   end
 
   # Adds a nexthop object: `gateway` out of `interface` (both needed), or a
-  # blackhole. `id` 0 lets the kernel pick one. Returns it as installed.
+  # blackhole. `id` 0 picks the next free id. Returns it as installed.
+  #
+  # FreeBSD 15.1 cannot create blackhole nexthop objects: its `newnhop()`
+  # hands `NHF_BLACKHOLE` to `nhop_set_blackhole()`, which expects
+  # `RTF_BLACKHOLE`, so the nexthop gets no family. `blackhole: true` then
+  # raises `InvalidError` (`EAFNOSUPPORT`); blackhole routes
+  # (`add_route(..., blackhole: true)`) work.
   #
   # ```
   # hop = FreeBSD::Net.add_nexthop("192.0.2.1", interface: "em0", id: 10)
@@ -163,7 +169,13 @@ module FreeBSD::Net
           FreeBSD::Netlink.attr_u32(io, NH::NHA_OIF, Net.interface(name.to_s).index)
         end
       end
-    create_nexthop(payload, id)
+    begin
+      create_nexthop(payload, id)
+    rescue ex : InvalidError
+      raise ex unless blackhole && ex.errno == Errno::EAFNOSUPPORT
+      raise InvalidError.new("RTM_NEWNEXTHOP", "this kernel cannot create blackhole nexthop objects " \
+                                               "(FreeBSD 15.1 newnhop passes NHF_BLACKHOLE to nhop_set_blackhole)", Errno::EAFNOSUPPORT)
+    end
   end
 
   # Adds a nexthop group (multipath): member nexthop ids with weights

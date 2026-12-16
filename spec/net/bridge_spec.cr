@@ -31,3 +31,16 @@ describe "FreeBSD::Net bridge settings" do
     FreeBSD::Net::Bridge.mac(0x8000_589c_fc10_1e6d_u64).to_s.should eq("58:9c:fc:10:1e:6d")
   end
 end
+
+{% if flag?(:freebsd) %}
+  describe FreeBSD::Net::BridgeVlan do
+    it "fills the request's VLAN bitset in place" do
+      request = LibNet::IfbifVlanReq.new
+      FreeBSD::Net::BridgeVlan.fill(pointerof(request), [1, 20..22, 64, 4094].flat_map { |v| v.is_a?(Range) ? v.to_a : [v] })
+      ids = [] of Int32
+      request.set.each_with_index { |word, index| 64.times { |bit| ids << index * 64 + bit if word.bit(bit) == 1 } }
+      ids.should eq([1, 20, 21, 22, 64, 4094])
+      expect_raises(FreeBSD::Net::InvalidError) { FreeBSD::Net::BridgeVlan.fill(pointerof(request), [4095]) }
+    end
+  end
+{% end %}

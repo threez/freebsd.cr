@@ -98,10 +98,11 @@ module FreeBSD::Netgraph
           length = LibNetgraph.NgAllocRecvAsciiMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
           raise Error.from_errno(op, Errno.value) if length < 0
           begin
+            # The header is the binary reply's: its arglen is not the length
+            # of the text, which libnetgraph NUL-terminates.
             header = response.as(LibNetgraph::NgMsghdr*).value
             return nil if header.arglen == 0
-            text = response.as(UInt8*) + sizeof(LibNetgraph::NgMsghdr)
-            String.new(text, Netgraph.strnlen(text, header.arglen))
+            String.new(response.as(UInt8*) + sizeof(LibNetgraph::NgMsghdr))
           ensure
             LibC.free(response)
           end

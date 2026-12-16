@@ -296,8 +296,8 @@ describe "FreeBSD::PF rules (root)" do
       pfcmd("pfctl", "-a", by_dsl, "-se").lines.map(&.strip).reject(&.empty?).should eq(expected)
       theirs.all? { |rule| rule.evaluations == 0 }.should be_true
 
-      FreeBSD::PF.flush(by_dsl)
-      FreeBSD::PF.ether_rules(by_dsl).should be_empty
+      FreeBSD::PF.flush(by_dsl) # drops the emptied anchor, like other anchors
+      expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.ether_rules(by_dsl) }
     ensure
       FreeBSD::PF.flush(by_pfctl) rescue nil
       FreeBSD::PF.flush(by_dsl) rescue nil

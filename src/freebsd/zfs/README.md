@@ -215,7 +215,8 @@ FreeBSD::ZFS.program("tank", <<-LUA, ["tank/www"])
   end
   LUA
 
-FreeBSD::ZFS.program("tank", %(return zfs.get_prop("tank/www", "used")), sync: false)
+# zfs.get_prop returns the value and its source: keep only the value
+FreeBSD::ZFS.program("tank", %(local used = zfs.get_prop("tank/www", "used") return used), sync: false)
 ```
 
 `sync: false` runs read-only (`zfs program -n`). `instruction_limit` and

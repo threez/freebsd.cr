@@ -161,9 +161,19 @@ module FreeBSD::Netgraph
       UdpEndpointIndependent = 0x200
     end
 
-    # A static translation (`listredirects`).
+    # `Redirect#proto` of an address redirect (`NG_NAT_REDIRPROTO_ADDR`,
+    # IPPROTO_MAX + 3).
+    PROTO_ADDRESS = 259_u16
+
+    # A static translation (`listredirects`). `proto` is the IP protocol of
+    # a port redirect, `PROTO_ADDRESS` for an address redirect.
     record Redirect, id : UInt32, local_address : String, alias_address : String, remote_address : String,
-      local_port : UInt16, alias_port : UInt16, remote_port : UInt16, proto : UInt8, description : String
+      local_port : UInt16, alias_port : UInt16, remote_port : UInt16, proto : UInt16, description : String do
+      # True for a whole-address redirect (`redirect_address`).
+      def address? : Bool
+        proto == PROTO_ADDRESS
+      end
+    end
 
     # A new nat node whose `hook` (`in` or `out`) connects to `peer_hook`
     # of the node at `peer`.
@@ -237,10 +247,11 @@ module FreeBSD::Netgraph
         fields = entry.as?(Hash(String, Value)) || next
         text = ->(key : String) { fields[key]?.as?(String) || "" }
         number = ->(key : String) { text.call(key).to_u32? || 0_u32 }
+        short = ->(key : String) { text.call(key).to_u16? || 0_u16 }
         Redirect.new(number.call("id"), text.call("local_addr").presence || "0.0.0.0",
           text.call("alias_addr").presence || "0.0.0.0", text.call("remote_addr").presence || "0.0.0.0",
-          number.call("local_port").to_u16, number.call("alias_port").to_u16, number.call("remote_port").to_u16,
-          number.call("proto").to_u8, text.call("description"))
+          short.call("local_port"), short.call("alias_port"), short.call("remote_port"),
+          short.call("proto"), text.call("description"))
       end
     end
 

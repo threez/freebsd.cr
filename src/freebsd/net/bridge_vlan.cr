@@ -39,10 +39,13 @@ module FreeBSD::Net
 
     # Fills a request's bitset from VLAN ids and ranges.
     def self.fill(request : LibNet::IfbifVlanReq*, vlans : Enumerable(Int)) : Nil
+      # `request.value.set[i] |= …` would change a copy: fill a local set.
+      set = request.value.set
       vlans.each do |vid|
         id = check_vid("tagged VLAN", vid)
-        request.value.set[id // 64] |= 1_u64 << (id % 64)
+        set[id // 64] |= 1_u64 << (id % 64)
       end
+      request.value.set = set
     end
   end
 

@@ -56,9 +56,15 @@ describe "FreeBSD::Net nexthop objects (root)" do
         two = FreeBSD::Net.add_nexthop("192.0.2.253", interface: a)
         ids << two.id
         two.id.should be > 0
-        hole = FreeBSD::Net.add_nexthop(blackhole: true, id: 4103)
-        ids << hole.id
-        hole.blackhole?.should be_true
+        # 15.1's newnhop() cannot make blackhole nexthops (see add_nexthop).
+        begin
+          hole = FreeBSD::Net.add_nexthop(blackhole: true, id: 4103)
+          ids << hole.id
+          hole.blackhole?.should be_true
+        rescue ex : FreeBSD::Net::InvalidError
+          ex.errno.should eq(Errno::EAFNOSUPPORT)
+          ex.message.to_s.should contain("blackhole nexthop")
+        end
         group = FreeBSD::Net.add_nexthop_group({4101 => 1, two.id.to_i32 => 3}, id: 4104)
         ids << group.id
         group.group.should eq([{4101_u32, 1_u8}, {two.id, 3_u8}])

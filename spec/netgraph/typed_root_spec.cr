@@ -118,9 +118,12 @@ describe FreeBSD::Netgraph::Nat do
 
       id = nat.redirect_port(:tcp, "10.0.0.5", 80, alias_port: 8080, description: "web")
       nat.redirects.map { |r| {r.id, r.local_address, r.local_port, r.alias_port, r.proto, r.description} }
-        .should eq([{id, "10.0.0.5", 80_u16, 8080_u16, 6_u8, "web"}])
+        .should eq([{id, "10.0.0.5", 80_u16, 8080_u16, 6_u16, "web"}])
       second = nat.redirect_address("10.0.0.6", "198.51.100.2")
       nat.redirects.size.should eq(2)
+      by_address = nat.redirects.find! { |r| r.id == second }
+      by_address.address?.should be_true
+      {by_address.local_address, by_address.alias_address}.should eq({"10.0.0.6", "198.51.100.2"})
       nat.delete_redirect(id)
       nat.delete_redirect(second)
       nat.redirects.should be_empty

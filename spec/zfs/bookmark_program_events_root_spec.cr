@@ -54,7 +54,11 @@ describe "FreeBSD::ZFS.program (root)" do
       result = result.as(Hash(String, FreeBSD::ZFS::NvValue))
       result["count"].should eq(2)
       result["ok"].should be_true
-      result["names"].should eq({"1" => "#{fs.name}@one", "2" => "#{fs.name}@two"})
+      # A Lua table comes back as a hash keyed by index; zfs.list order is
+      # not creation order.
+      names = result["names"].as(Hash(String, FreeBSD::ZFS::NvValue))
+      names.keys.sort!.should eq(["1", "2"])
+      names.map { |_, name| name.as(String) }.sort!.should eq(["#{fs.name}@one", "#{fs.name}@two"])
     end
   end
 
@@ -67,7 +71,7 @@ describe "FreeBSD::ZFS.program (root)" do
         LUA
       fs.snapshot?("lua").should_not be_nil
 
-      FreeBSD::ZFS.program(ZFS_TEST_POOL, %(return zfs.get_prop("#{fs.name}", "type")), sync: false).should eq("filesystem")
+      FreeBSD::ZFS.program(ZFS_TEST_POOL, %(local value = zfs.get_prop("#{fs.name}", "type") return value), sync: false).should eq("filesystem")
       expect_raises(FreeBSD::ZFS::ProgramError) do
         FreeBSD::ZFS.program(ZFS_TEST_POOL, %(zfs.sync.snapshot("#{fs.name}@nosync")), sync: false)
       end

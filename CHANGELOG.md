@@ -28,7 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - ARP and NDP tables: `Net.neighbors`, `Net.neighbor?`,
   `Net.add_neighbor` (static, proxy) and `Net.delete_neighbor`
   (rtnetlink `RTM_*NEIGH`).
-- Nexthop objects: `Net.add_nexthop` (gateway or blackhole),
+- Nexthop objects: `Net.add_nexthop` (gateway; blackhole where the
+  kernel allows it: 15.1's `newnhop()` rejects blackhole nexthops),
   `Net.add_nexthop_group` (weighted multipath), `Net.nexthops` (also the
   kernel's own), `Net.nexthop?`, `Net.delete_nexthop`, and
   `add_route(..., nexthop:)` with `Route#nexthop_id`.
@@ -56,6 +57,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`PFNL_CMD_ADDRULE`, `PFNL_CMD_GETRULE`) instead of the nvlist ioctls,
   which cannot carry the `nat-to` pool or `af-to`. Errors name
   `PFNL_CMD_ADDRULE` instead of `DIOCADDRULENV`.
+- Netlink requests give up after 30 seconds without a reply
+  (`Errno::ETIMEDOUT`) instead of waiting forever.
+
+### Fixed
+
+- `Netgraph::Node#msg` cut text replies to the length of the binary
+  reply (libnetgraph keeps the binary message's header), so long replies
+  such as `gettable` or `getpeername` came back truncated.
 
 ## [15.1.37] - 2026-12-14
 
