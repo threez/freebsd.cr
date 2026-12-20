@@ -2,7 +2,7 @@
 
 FreeBSD subsystems this shard does not cover yet, roughly in the order they
 would pay off. Already covered: Capsicum, casper, privsep, privdrop,
-sandbox, nvlist, jail, ZFS, pkg (read-only), pf, bhyve, net, netlink,
+sandbox, nvlist, jail, ZFS, pkg, pf, bhyve, net, netlink,
 netgraph, rctl, mount, devfs, cpuset, routes, WireGuard, sysctl, kld, devd
 events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 (writer, trail and auditpipe reader).
@@ -103,10 +103,120 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
     with mounts, devfs rules and rctl limits, to work with podman on
     FreeBSD (sysutils/ocijail, Handbook "Containers" chapter).
 
+## Host and guest provisioning
+
+Provisioning hosts and VMs still means shelling out to sysrc, service,
+fetch, xz, makefs, pkg and local-unbound-control. Each item lists what
+that looks like today and the least this shard has to offer for it to go
+away, roughly in the order they pay off.
+
+27. **rc.conf (finishes 25)** — `sysrc` today: set a value only if it
+    differs (`sysrc -n` first), in /etc/rc.conf and in rc.conf.d files
+    (also inside a guest's seed). Minimum: `RC::Conf.get(name, file:)`,
+    `set` (returns whether it changed, keeps mode, atomic rename),
+    `delete`, `enabled?(service)`, a root prefix for jails or a mounted
+    disk, sysrc's quoting. Parse only `NAME="value"` lines and comments,
+    never evaluate sh. Share the "write a file only if its content
+    changed, return true if it did" helper with 28 and 32; it is the most
+    reused few lines in provisioning code (unbound and dnsmasq config, rc
+    scripts, rc.conf).
+28. **rc services** — `service X status|start|stop|restart|onestart`:
+    status polled every few seconds for a handful of services, restart
+    with an `onestart` fallback when the service is not enabled. Minimum:
+    `RC::Service.new(name)` with `exists?`, `enabled?`, `running?`,
+    `start/stop/restart/reload` and the `one*` forms, typed errors (exit
+    status and output), optional jail or chroot. Running the rc script is
+    enough; no native pid logic needed. Pairs with 20/22 later.
+29. **Release images (download, verify, unpack)** — today: `fetch -s` for
+    the size, `fetch -o` with a fiber polling the file size for progress,
+    SHA-256 from CHECKSUM.SHA256, then `xz -dc | dd of=/dev/zvol/...`.
+    Minimum: `Release::Image(version, arch, flavor, fs, format)` builds the
+    URL and file name (`FreeBSD-15.2-RELEASE-amd64-BASIC-CLOUDINIT-ufs.raw.xz`,
+    also snapshots and STABLE), an HTTP download with redirects, resume,
+    progress callback and timeout, BSD-style checksum parsing and streamed
+    verification, and an xz-decoding reader so the image goes straight into
+    a device or file with no `xz` and `dd`. Note: the VM-IMAGES checksum
+    file is not signed, so TLS is the only authenticity check; say so in
+    the docs. Later: base.txz and kernel sets, `freebsd-update`.
+30. **libarchive** — one binding gives both xz/txz/zstd reading (29, pkg
+    and base sets) and ISO 9660 writing (31) from the libarchive in base.
+    Minimum: read an archive from an IO (entries, streaming data), write
+    iso9660 with Rock Ridge and a volume id from in-memory entries.
+31. **ISO 9660 and nuageinit input** — today: write meta-data and
+    user-data to a temp dir, `makefs -t cd9660 -o rockridge,label=cidata`,
+    `openssl passwd -6` for the root password hash, and user-data built by
+    string interpolation. Move: (a) a seed builder over 30 (no makefs, no
+    temp dir; Rock Ridge matters because nuageinit reads lower-case
+    `meta-data`/`user-data`); (b) `Crypt.sha512(password, salt)` over
+    libcrypt, because nuageinit stores a plaintext `chpasswd` password
+    verbatim, so it can never match; (c) typed `CloudInit::UserData`,
+    `MetaData` and `NetworkConfig` (v1/v2), serialised with std YAML, whose
+    keys are taken from /usr/libexec/nuageinit (it handles fqdn, hostname,
+    timezone, groups, users, ssh_authorized_keys, ssh_keys, ssh_pwauth,
+    chpasswd, write_files, runcmd, bootcmd, packages, package_update,
+    package_upgrade, network; the Lua file is the reference) and that
+    warns on keys it ignores; (d) a `CloudInit.rearm` helper for cloned
+    disks: nuageinit only runs when /firstboot exists, so a clone needs
+    `touch /firstboot`, new ssh host keys and no old authorized_keys,
+    either over ssh or on a mounted root. Gotchas to document: bootcmd
+    runs after rc.conf was read, so changes belong in rc.conf.d; a new
+    `instance-id` alone does not start a second first boot.
+32. **unbound** — local-unbound gets a conf.d file (interfaces,
+    access-control, a static zone with SOA/NS/A, a PTR zone) and, per
+    host, A and PTR records through `local-unbound-control
+    local_data[_remove]`, plus a second file with all records, because
+    unbound forgets live `local_data` when it restarts. Minimum:
+    `Unbound::Config` (server clause, local-zone types, records
+    A/AAAA/PTR/CNAME/TXT/SOA rendered to text, forward and stub zones),
+    `Unbound::Control` over the control socket (`local_data`,
+    `local_data_remove`, `local_zone`, `reload`, `status`,
+    `list_local_data`) with typed errors, and `reverse_name(ip)` /
+    `ptr_zone(cidr)`. `Zone#persist` writes the same records to the
+    conf.d file so the live and durable copies cannot drift. dnsmasq (DHCP
+    reservations) stays out: third-party, and 27's file helper covers it.
+33. **Host and process stats** — today: seven sysctls for memory (page
+    size, free + inactive, wired, physmem), `kern.cp_time` decoded by hand
+    and sampled as a delta, `Sysctl.loadavg`, `hw.ncpu`; per-process CPU %
+    and RSS by running `ps`. Minimum: `Host.memory` (total, free, active,
+    inactive, wired, swap), `Host.cpu` with a sampler object that returns
+    percent since its previous call (also per CPU from `kern.cp_times`),
+    `Host.load`, `uptime`, `ncpu`; `Procstat` or `kern.proc.pid` for a
+    process's %cpu and RSS instead of `ps`.
+34. **ZFS templates, clones and snapshot lifecycle** — the patterns behind
+    a golden image and per-machine snapshots: create a sparse volume with
+    `volmode=dev`, write an image into it, snapshot `@golden`, clone per
+    machine, grow the clone (never shrink), snapshot / list with used and
+    referenced, roll back (`destroy_newer`), clone a machine from another
+    one's snapshot. Clones pin their origin, which needs: `defer_destroy`
+    awareness (a deleted-but-pinned snapshot is only hidden), listing all
+    clones of a volume, promoting dependants before destroying a volume
+    (loop until none are left, with a name-clash check first), and finding
+    which snapshots a rollback would destroy that clones depend on.
+    Minimum: `Snapshot#pending_delete?`, `Snapshot#destroy(defer:)`
+    (exists), `Volume#dependents` (snapshot name to clone path),
+    `Volume#release_dependents` (returns the snapshots that moved),
+    `Volume#rollback_blockers(snap)`, `Volume#grow_to(size)` that refuses
+    to shrink, `ZFS.parse_size` / `format_size` ("20G", "1.5T"), and
+    `Volume#wait_device(timeout)`, because /dev/zvol nodes appear
+    asynchronously and callers poll `File.exists?` for them. A
+    `ZFS::Template` (create, fill from a block or IO, snapshot, clone
+    with optional size, remove half-made volumes on failure) packages the
+    image flow.
+35. **pkg: the one thing missing** — installing a few packages today is
+    `pkg info -e` / `pkg install -y`; the jobs API already has `add`, so
+    the only extra is `Pkg.ensure(names)` (install what is missing, update
+    the catalog first, bootstrap pkg if only the base stub exists) with
+    the event callback for progress.
+
+Smaller things worth a line each: a command runner with typed errors,
+timeout, stdin, an output cap and cancellation; an nmdm(4) console helper
+(open the pair, keep a ring buffer, type input, detect a `login:` prompt
+before sending a password); and `pf.conf` anchor management (check or add
+the `nat-anchor` / `rdr-anchor` / `anchor` lines, then `pfctl -f`).
+
 ## Less central
 
 - DTrace (libdtrace: large, no stable API)
-- pkg write operations (install, upgrade, remove)
 - Wireless (net80211, wlan interfaces)
 - CAM / SMART disk health
 - iSCSI targets (ctld) and NFS exports
