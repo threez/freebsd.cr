@@ -25,11 +25,11 @@ describe "FreeBSD::Users (root)" do
       File.write(File.join(dir, "usr/share/skel/dot.profile"), "# profile\n")
       user = db.add_user("alice", uid: 4321, home: "/home/alice", shell: "/bin/sh", create_home: true)
       home = File.join(dir, "home/alice")
-      File.info(home).owner_id.should eq(4321)
-      File.info(home).group_id.should eq(user.gid.to_s.to_i)
+      File.info(home).owner_id.to_s.should eq("4321")
+      File.info(home).group_id.to_s.should eq(user.gid.to_s)
       File.info(home).permissions.value.should eq(0o755)
       File.read(File.join(home, ".profile")).should eq("# profile\n")
-      File.info(File.join(home, ".profile")).owner_id.should eq(4321)
+      File.info(File.join(home, ".profile")).owner_id.to_s.should eq("4321")
       db.delete_user("alice", remove_home: true)
       Dir.exists?(home).should be_false
     end

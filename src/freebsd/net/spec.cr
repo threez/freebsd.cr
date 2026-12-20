@@ -10,6 +10,7 @@ module FreeBSD::Net
     getter description_value : String? = nil
     getter? description_set = false
     getter state : Bool? = nil
+    @down_first = false
     getter add_addresses = [] of IPAddress
     getter remove_addresses = [] of IPAddress
     getter add_members = [] of String
@@ -41,10 +42,12 @@ module FreeBSD::Net
     end
 
     def up(value : Bool = true) : Nil
+      @down_first = true unless value
       @state = value
     end
 
     def down : Nil
+      @down_first = true
       @state = false
     end
 
@@ -238,6 +241,20 @@ module FreeBSD::Net
       pfsync.pfsync_version(value)
     end
 
+    # vxlan(4) only changes its id, addresses and ports while down, and a
+    # block like `down; vxlan_id 109; up` has to keep that order.
+    private def apply_tunnels(iface : Interface) : Nil
+      vxlan_config = @vxlan_settings
+      if vxlan_config && !vxlan_config.empty?
+        iface.down if @down_first && iface.up?
+        iface.configure_vxlan(vxlan_config)
+      end
+      wireguard_config = @wireguard_settings
+      iface.configure_wireguard(wireguard_config) if wireguard_config && !wireguard_config.empty?
+      pfsync_config = @pfsync_settings
+      iface.configure_pfsync(pfsync_config) if pfsync_config && !pfsync_config.empty?
+    end
+
     # :nodoc:
     def apply(iface : Interface) : Interface
       if new_name = @new_name
@@ -252,9 +269,7 @@ module FreeBSD::Net
       apply_bridge_vlans(iface)
       @remove_groups.each { |group| iface.remove_group(group) }
       @add_groups.each { |group| iface.add_group(group) unless iface.in_group?(group) }
-      @vxlan_settings.try { |settings| iface.configure_vxlan(settings) unless settings.empty? }
-      @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
-      @pfsync_settings.try { |settings| iface.configure_pfsync(settings) unless settings.empty? }
+      apply_tunnels(iface)
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }
       case @state
@@ -284,6 +299,13 @@ module FreeBSD::Net
       raise InvalidError.new("create", "a vlan needs vlan: (1..4094) and parent:") unless vlan && parent && 0 < vlan < 4095
       parent_iface = parent.is_a?(Interface) ? parent : interface(parent)
       tag = {vlan.to_u16, parent_iface.index}
+    end
+    # pfsync(4) has a single interface that exists as soon as the module is
+    # loaded and cannot be created or destroyed (EINVAL): "creating" it
+    # configures `pfsync0`.
+    if kind == "pfsync"
+      Kld.ensure_loaded("pfsync") rescue nil
+      return spec.apply(interface("pfsync0"))
     end
     iface = interface(clone(kind, tag))
     begin

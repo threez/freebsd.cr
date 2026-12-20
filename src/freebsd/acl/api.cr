@@ -82,14 +82,16 @@ module FreeBSD::ACL
 
   # Removes the extended ACL of *type* from *target*, leaving the mode
   # bits: an NFSv4 file is left with its trivial ACL (`List#strip`, as the
-  # kernel has no delete for those); for POSIX.1e, `Type::Default`
-  # removes a directory's default ACL (`acl_delete_*_np`).
+  # kernel has no delete for those, nor for the access ACL of a POSIX.1e
+  # file); `Type::Default` removes a directory's default ACL
+  # (`acl_delete_*_np`).
   def self.delete(target : Target, type : Type? = nil, *, follow : Bool = true) : Nil
     {% if flag?(:freebsd) %}
       type ||= default_type(target)
-      if type.nfs4?
-        # The kernel cannot delete an NFSv4 ACL (EINVAL); setting the
-        # trivial one, which is what setfacl -b does, is the same thing.
+      unless type.default?
+        # The kernel cannot delete an NFSv4 ACL, nor the access ACL of a
+        # POSIX.1e file (EINVAL; only a default ACL can be deleted): setting
+        # the trivial one, which is what setfacl -b does, is the same thing.
         return set(target, get(target, type, follow: follow).strip, type, follow: follow)
       end
       result = case target

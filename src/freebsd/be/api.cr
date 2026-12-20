@@ -144,13 +144,31 @@ module FreeBSD::BE
       getter root : String
 
       # :nodoc:
-      def initialize(root : String?)
-        @ptr = LibBe.libbe_init(root)
+      def initialize(@init_root : String?)
+        @ptr = LibBe::Handle.null
+        @root = ""
+        init
+      end
+
+      private def init : Nil
+        root = @init_root
+        @ptr = root ? LibBe.libbe_init(root) : LibBe.libbe_init(nil)
         if @ptr.null?
-          raise NoPoolError.new("libbe_init", "libbe_init #{root || "(running system)"}: the host did not boot from a ZFS boot environment (or the root is missing, or /boot and / are on different file systems)", LibBe::ERR_NOPOOL)
+          raise NoPoolError.new("libbe_init", "libbe_init #{@init_root || "(running system)"}: the host did not boot from a ZFS boot environment (or the root is missing, or /boot and / are on different file systems)", LibBe::ERR_NOPOOL)
         end
         LibBe.libbe_print_on_error(@ptr, false)
         @root = String.new(LibBe.be_root_path(@ptr))
+      end
+
+      # libbe reads the active and next-boot datasets once, in
+      # `libbe_init`, and keeps using them: after a change of what boots
+      # (`be_activate`), listing flags and `nextboot_name` read stale state
+      # (and `be_nextboot_name` can crash). Starting libbe again gives bectl's
+      # behaviour, where every command is a new process.
+      private def refresh : Nil
+        LibBe.libbe_close(@ptr)
+        @ptr = LibBe::Handle.null
+        init
       end
 
       def finalize
@@ -233,6 +251,8 @@ module FreeBSD::BE
 
       # True when *snapshot* has the name libbe gives automatic snapshots.
       def auto_snapshot_name?(snapshot : String) : Bool
+        # libbe looks for the "@" of a full snapshot name.
+        snapshot = "be@#{snapshot}" unless snapshot.includes?('@')
         LibBe.be_is_auto_snapshot_name(live, snapshot)
       end
 
@@ -251,6 +271,9 @@ module FreeBSD::BE
           raise ArgumentError.new("pass either from: or snapshot:, not both")
         end
         raise ArgumentError.new("empty: excludes from:/snapshot:") if empty && (from || snapshot)
+        # libbe does not check the name before cloning (a "/" would make a
+        # nested dataset, and the clone fails with a generic zfs error).
+        raise InvalidNameError.new("be_create", "invalid boot environment name #{name.inspect}", LibBe::ERR_INVALIDNAME) unless BE.valid_name?(name)
         if from && from.includes?('@')
           snapshot = from
           from = nil
@@ -276,12 +299,16 @@ module FreeBSD::BE
       # style boot-once), after which the previous choice applies again.
       def activate(name : String, *, temporary : Bool = false) : Nil
         check "be_activate", name, LibBe.be_activate(live, name, temporary)
+        refresh
       end
 
-      # Removes a temporary activation (`temporary: true`) or sets
-      # `canmount=noauto` on *name*.
+      # Removes a temporary activation (`temporary: true`). A permanent
+      # deactivate is documented as setting `canmount=noauto`, but libbe on
+      # 15.2 answers it with an error (bectl has no such command): activate
+      # another boot environment instead.
       def deactivate(name : String, *, temporary : Bool = false) : Nil
         check "be_deactivate", name, LibBe.be_deactivate(live, name, temporary)
+        refresh
       end
 
       # Mounts *name* at *at* (a fresh directory below $TMPDIR when nil)
@@ -313,7 +340,11 @@ module FreeBSD::BE
       def mounted_at(path : String) : Entry?
         with_list("be_mounted_at") do |nvl|
           return nil unless LibBe.be_mounted_at(live, path, nvl) == LibBe::ERR_SUCCESS
-          return Entry.from_props(read_props(nvl))
+          entry = Entry.from_props(read_props(nvl))
+          # be_mounted_at fills a flat dataset property list (no "name"
+          # key): take the BE from the list in that case.
+          return entry unless entry.name.empty?
+          return list.find { |candidate| candidate.mounted == path }
         end
         nil
       end

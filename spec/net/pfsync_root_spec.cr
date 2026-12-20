@@ -7,7 +7,6 @@ private alias PS = FreeBSD::Net::PfSync
 describe "FreeBSD::Net::PfSync (root)" do
   it "creates, configures and destroys pfsync0" do
     pending!("requires root") unless NET_ROOT
-    pending!("pfsync0 exists already") if FreeBSD::Net.exists?("pfsync0")
     with_cleanup do |created|
       tap = FreeBSD::Net.create(:tap)
       created << tap
@@ -18,7 +17,8 @@ describe "FreeBSD::Net::PfSync (root)" do
         defer true
         up
       end
-      created << pfsync
+      # pfsync0 exists once the module is loaded and cannot be destroyed:
+      # put it back to its defaults at the end instead.
       pfsync.name.should eq("pfsync0")
       pfsync.kind.should eq("pfsync")
       pfsync.pfsync?.should be_true
@@ -64,7 +64,12 @@ describe "FreeBSD::Net::PfSync (root)" do
       PS.stats.received.size.should eq(17)
 
       expect_raises(FreeBSD::Net::Error) { pfsync.configure_pfsync { syncdev "nonexistent0" } }
+      pfsync.update do
+        maxupd 128
+        defer false
+        pfsync_version 1500
+        down
+      end
     end
-    FreeBSD::Net.exists?("pfsync0").should be_false
   end
 end

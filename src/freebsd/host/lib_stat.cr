@@ -92,6 +92,7 @@
     fun memstat_get_sleeps(mtp : Void*) : UInt64
     fun memstat_get_xdomain(mtp : Void*) : UInt64
 
+    fun devname_r(dev : UInt64, type : UInt32, buf : LibC::Char*, len : LibC::Int) : LibC::Char*
     fun kvm_getswapinfo(kd : Void*, swap : KvmSwap*, maxswap : LibC::Int, flags : LibC::Int) : LibC::Int
   end
 {% end %}

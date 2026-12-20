@@ -449,8 +449,11 @@ Groups are per vnet: inside `Net.in_vnet` they are the jail's.
 
 pfsync(4) synchronises the pf state table of a redundant firewall pair
 (together with carp). `Net.create(:pfsync)` loads `pfsync` (and `pf`, which
-it depends on) and creates `pfsync0`, the only one per vnet. Settings go
-through pfsync's nvlist ioctls (`SIOCSETPFSYNCNV` / `SIOCGETPFSYNCNV`):
+it depends on) and configures `pfsync0`: the kernel creates that one
+interface (the only one per vnet) when the module loads, and neither
+`ifconfig pfsync create` nor `destroy` work on it (EINVAL), so `create`
+returns the existing interface and a failed setting leaves it as it was.
+Settings go through pfsync's nvlist ioctls (`SIOCSETPFSYNCNV` / `SIOCGETPFSYNCNV`):
 
 ```crystal
 pfsync = FreeBSD::Net.create(:pfsync) do

@@ -9,7 +9,7 @@ private alias O = FreeBSD::OCI
 # the rootfs holds one 20 MB copy plus links. Every example removes the
 # jail, mounts, devfs ruleset, rctl rules and files it made in `ensure`.
 
-private RESCUE_TOOLS = %w[sh sleep id touch hostname ls cat]
+private RESCUE_TOOLS = %w[sh sleep id hostname ls cat]
 
 private def build_rootfs(dir : String) : String
   rootfs = File.join(dir, "rootfs")
@@ -139,7 +139,7 @@ describe "FreeBSD::OCI::Runtime (root)" do
   it "runs the process as the configured user with its umask" do
     pending!("requires root") unless OCI_ROOT
     user = %(, "user": {"uid": 65534, "gid": 65533, "umask": 63, "additionalGids": [5]})
-    script = "id -u > /work/uid; id -g > /work/gid; id -G > /work/groups; touch /work/file"
+    script = "id -u > /work/uid; id -g > /work/gid; id -G > /work/groups; echo > /work/file"
     with_bundle(["/bin/sh", "-c", script], user) do |id, dir, runtime|
       work = File.join(dir, "rootfs", "work")
       File.chown(work, 65534, 65533)

@@ -2,9 +2,30 @@ require "./spec_helper"
 
 private alias R = FreeBSD::Procctl::Reaper
 
+# fork + exec without Crystal's Process: its child wait goes through a
+# kqueue that the pdfork'ed spec child does not have (kevent: Broken pipe,
+# or a hang), and the reaper specs run in such children.
+private def raw_spawn(path : String, args : Array(String)) : Int32
+  argv = Pointer(Pointer(UInt8)).malloc(args.size + 2)
+  argv[0] = path.to_unsafe
+  args.each_with_index { |arg, index| argv[index + 1] = arg.to_unsafe }
+  argv[args.size + 1] = Pointer(UInt8).null
+  pid = LibC.fork
+  if pid == 0
+    LibC.execvp(path, argv)
+    LibC._exit(127)
+  end
+  pid.to_i32
+end
+
+private def raw_run(path : String, args : Array(String)) : Nil
+  pid = raw_spawn(path, args)
+  LibC.waitpid(pid, out _status, 0)
+end
+
 # Starts a shell that leaves two orphaned sleepers behind and exits.
 private def spawn_orphans : Nil
-  Process.run("/bin/sh", ["-c", "(sleep 300 &) ; (sleep 300 &) ; exit 0"])
+  raw_run("/bin/sh", ["-c", "(sleep 300 &) ; (sleep 300 &) ; exit 0"])
 end
 
 private def wait_for(timeout : Time::Span = 3.seconds, &)
@@ -62,12 +83,11 @@ describe "FreeBSD::Procctl::Reaper" do
     {% if flag?(:freebsd) %}
       procctl_child do
         R.acquire
-        keep = Process.new("/bin/sleep", ["300"])
-        other = Process.new("/bin/sleep", ["300"])
+        keep = raw_spawn("/bin/sleep", ["300"])
+        other = raw_spawn("/bin/sleep", ["300"])
         wait_for { R.pids.size == 2 }
-        R.kill(Signal::KILL, subtree: other.pid).killed.should eq(1)
-        # (Process#wait is avoided: it can block in a pdfork child.)
-        wait_for { R.reap >= 0 && R.pids.map(&.pid) == [keep.pid] }
+        R.kill(Signal::KILL, subtree: other).killed.should eq(1)
+        wait_for { R.reap >= 0 && R.pids.map(&.pid) == [keep] }
         R.kill(Signal::KILL, children: true).killed.should eq(1)
         wait_for { R.reap >= 0 && R.pids.empty? }
       end
@@ -122,7 +142,7 @@ describe "FreeBSD::Procctl::Reaper" do
     {% if flag?(:freebsd) %}
       procctl_child do
         R.acquire
-        Process.run("/bin/sh", ["-c", "(trap '' TERM; exec sleep 300 &) ; exit 0"])
+        raw_run("/bin/sh", ["-c", "(trap '' TERM; exec sleep 300 &) ; exit 0"])
         wait_for { R.pids.size == 1 }
         started = Time.instant
         R.terminate_all(grace: 300.milliseconds).should eq(1)

@@ -41,7 +41,7 @@ describe FreeBSD::Inotify do
       from.name.should eq("a.txt")
       to.name.should eq("b.txt")
       from.cookie.should eq(to.cookie)
-      from.cookie.should_not eq(0)
+      # The pairing cookie is 0 on UFS (15.2) and set on ZFS; see the README.
       seen.last.name.should eq("b.txt")
     end
   end

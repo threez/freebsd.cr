@@ -38,6 +38,8 @@ describe "FreeBSD::Host memory zones" do
     zones.empty?.should be_false
     zones.map(&.name).uniq!.size.should be > 50
     by_name = zones.to_h { |zone| {zone.name, zone} }
+    # a few names exist more than once; the counters of those are ambiguous
+    repeated = zones.map(&.name).tally.select { |_, n| n > 1 }.keys
     matched = 0
     expected.each do |row|
       zone = by_name[row.name]?
@@ -46,6 +48,7 @@ describe "FreeBSD::Host memory zones" do
       zone.size.should eq(row.size)
       zone.limit.should eq(row.limit)
       # counters only grow
+      next if repeated.includes?(row.name)
       zone.requests.should be >= row.requests
       zone.failures.should be >= row.failures
       zone.sleeps.should be >= row.sleeps

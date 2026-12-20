@@ -41,7 +41,7 @@ flags:
 | `Access`, `Modify`, `Attrib`, `Open` | file reads, writes, metadata, opens |
 | `CloseWrite`, `CloseNowrite`, `Close` | close of a descriptor opened for writing / read-only |
 | `Create`, `Delete` | entry added / removed in a watched directory |
-| `MovedFrom`, `MovedTo`, `Move` | rename out of / into a watched directory; the two share `Event#cookie` |
+| `MovedFrom`, `MovedTo`, `Move` | rename out of / into a watched directory; the two share `Event#cookie` (on UFS, FreeBSD 15.2 reports cookie 0 for both, so renames cannot be paired there; ZFS sets it) |
 | `DeleteSelf`, `MoveSelf` | the watched object went away / was renamed |
 | `AllEvents` | all of the above (the default) |
 | `OnlyDir`, `DontFollow`, `MaskAdd`, `MaskCreate`, `OneShot` | watch flags |
