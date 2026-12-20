@@ -197,8 +197,9 @@ describe "FreeBSD::PF rules (root)" do
         if expected != printed
           failures << "#{test.conf.inspect}: to_s differs from pfctl\n  pfctl: #{expected}\n  to_s:  #{printed}"
         end
-        if pfctl_show(by_dsl).sort != expected
-          failures << "#{test.conf.inspect}: pfctl prints the DSL's rules differently\n  pfctl rules: #{expected}\n  dsl rules:   #{pfctl_show(by_dsl).sort}"
+        dsl_shown = pfctl_show(by_dsl).map { |line| without_timeouts(line) }.sort!
+        if dsl_shown != expected
+          failures << "#{test.conf.inspect}: pfctl prints the DSL's rules differently\n  pfctl rules: #{expected}\n  dsl rules:   #{dsl_shown}"
         end
       rescue ex
         failures << "#{test.conf.inspect}: #{ex.class}: #{ex.message}"

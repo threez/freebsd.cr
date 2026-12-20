@@ -49,6 +49,9 @@ jobs:
           cache-after-prepare: true
           prepare: |
             pkg install -y crystal shards sqlite3 bhyve-firmware pkgconf
+            # The specs run crystal with a scrubbed PATH (/usr/bin:/bin:...), and
+            # the compiler finds pkg-config through it; the 15.2 base ships none.
+            ln -sf /usr/local/bin/pkg-config /usr/bin/pkg-config
             echo 'kern.racct.enable="1"' >> /boot/loader.conf
             echo 'net.fibs="2"' >> /boot/loader.conf
           # vmactions runs these as root, so the privdrop specs that assert
