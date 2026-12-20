@@ -93,16 +93,25 @@ module FreeBSD::Capsicum
           end
 
           eventlist = LibC::Kevent.new
-          ts_ptr = Pointer(LibC::Timespec).null
-          ts = LibC::Timespec.new
-          if timeout
-            total_ns = timeout.total_nanoseconds.to_i64
-            ts.tv_sec = LibC::TimeT.new(total_ns // 1_000_000_000)
-            ts.tv_nsec = (total_ns.remainder(1_000_000_000))
-            ts_ptr = pointerof(ts)
-          end
+          started = Time.monotonic
+          n = 0
+          loop do
+            ts_ptr = Pointer(LibC::Timespec).null
+            ts = LibC::Timespec.new
+            if timeout
+              # after an interruption wait only for what is left
+              left = timeout - (Time.monotonic - started)
+              left = Time::Span.zero if left < Time::Span.zero
+              total_ns = left.total_nanoseconds.to_i64
+              ts.tv_sec = LibC::TimeT.new(total_ns // 1_000_000_000)
+              ts.tv_nsec = (total_ns.remainder(1_000_000_000))
+              ts_ptr = pointerof(ts)
+            end
 
-          n = FreeBSD::Capsicum.syscall { LibC.kevent(kq, nil, 0, pointerof(eventlist), 1, ts_ptr) }
+            n = FreeBSD::Capsicum.syscall { LibC.kevent(kq, nil, 0, pointerof(eventlist), 1, ts_ptr) }
+            # A signal (SIGCHLD of another child, for one) interrupts kevent(2).
+            break unless n == -1 && Errno.value.eintr?
+          end
           case n
           when -1
             raise Error.from_errno("kevent wait")
