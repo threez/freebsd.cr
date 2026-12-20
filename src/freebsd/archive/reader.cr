@@ -79,18 +79,27 @@ module FreeBSD::Archive
 
       # The raw stream of *io*, decompressed, as an `IO` (the one entry of
       # a `raw: true` reader, already positioned on it).
-      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE) : Reader
+      #
+      # Input that is not compressed at all is passed through as is
+      # (libarchive's raw format); give *filter* (`"xz"`, `"zstd"`, ...) to
+      # raise `ReadError` unless that compression was found.
+      def self.decompress(io : IO, *, filter : String? = nil, block_size : Int32 = BLOCK_SIZE) : Reader
         reader = new(io, raw: true, block_size: block_size)
-        reader.next_entry || begin
+        begin
+          reader.next_entry || raise ReadError.new("no data in stream")
+          if filter && !reader.filter_names.includes?(filter)
+            raise ReadError.new("not #{filter} compressed (found: #{reader.filter_names.join(", ")})")
+          end
+        rescue ex
           reader.close
-          raise ReadError.new("no data in stream")
+          raise ex
         end
         reader
       end
 
       # Yields the decompressed stream of *io*.
-      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE, & : Reader ->)
-        reader = decompress(io, block_size: block_size)
+      def self.decompress(io : IO, *, filter : String? = nil, block_size : Int32 = BLOCK_SIZE, & : Reader ->)
+        reader = decompress(io, filter: filter, block_size: block_size)
         begin
           yield reader
         ensure
@@ -185,7 +194,7 @@ module FreeBSD::Archive
         raise UnsupportedPlatformError.new
       end
 
-      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE) : Reader
+      def self.decompress(io : IO, *, filter : String? = nil, block_size : Int32 = BLOCK_SIZE) : Reader
         raise UnsupportedPlatformError.new
       end
 

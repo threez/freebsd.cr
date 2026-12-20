@@ -83,6 +83,10 @@ describe "FreeBSD::Archive" do
       end
     end
 
+    it "requires the expected compression when asked" do
+      expect_raises(A::ReadError, /not xz/) { A::Reader.decompress(IO::Memory.new("plain"), filter: "xz") { } }
+    end
+
     it "raises ReadError on garbage" do
       expect_raises(A::ReadError) do
         A::Reader.open(IO::Memory.new("this is not an archive at all" * 100)) do |archive|
