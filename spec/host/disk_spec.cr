@@ -125,7 +125,8 @@ describe "FreeBSD::Host disks" do
       kb_written.should be >= first.bytes_written / 1024.0 - 0.1
       kb_written.should be <= last.bytes_written / 1024.0 + 0.1
       first.busy_seconds.should be <= last.busy_seconds
-      first.block_size.should be > 0 unless first.passthrough?
+      # virtual disks may report no block size
+      first.block_size.should be >= 0
     end
   end
 

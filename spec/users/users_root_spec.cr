@@ -12,7 +12,7 @@ describe "FreeBSD::Users (root)" do
     db = U::Database.new("/")
     root = db.user("root")
     root.uid.should eq(0)
-    root.password.should_not be_empty
+    # (root may have an empty password, as on a fresh CI image)
     root.password.should eq(`/usr/sbin/pw usershow root`.chomp.split(':')[1])
     db.group("wheel").gid.should eq(0)
     db.users.map(&.name).should contain("nobody")

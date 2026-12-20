@@ -172,7 +172,7 @@ describe FreeBSD::FileFlags do
       {% unless flag?(:freebsd) %}
         pending!("FreeBSD only")
       {% end %}
-      FF.securelevel.should eq(`sysctl -n kern.securelevel`.strip.to_i)
+      FF.securelevel.should eq(`/sbin/sysctl -n kern.securelevel`.strip.to_i)
     end
   end
 

@@ -165,7 +165,9 @@ private ORACLE_CASES = [
 # pfctl 15.1 does not print per-rule timeouts (its netlink rule reader does
 # not get them), although the kernel keeps them; leave them out of the
 # text comparison. The kernel rules are still compared in full.
-private TIMEOUT_OPTION = /, (#{FreeBSD::PF::Timeout::NAMES.keys.map { |name| Regex.escape(name) }.join("|")}) \d+/
+# pfctl 15.2 also prints the adaptive.start / adaptive.end and src.track
+# values it derives, and (since 15.2) the state timeouts themselves.
+private TIMEOUT_OPTION = /, (#{(FreeBSD::PF::Timeout::NAMES.keys + %w[src.track adaptive.start adaptive.end]).map { |name| Regex.escape(name) }.join("|")}) \d+/
 
 private def without_timeouts(line : String) : String
   line.gsub(TIMEOUT_OPTION, "")
@@ -190,7 +192,7 @@ describe "FreeBSD::PF rules (root)" do
         if theirs != ours
           failures << "#{test.conf.inspect}: kernel rules differ\n  pfctl: #{theirs.map(&.to_s)}\n  dsl:   #{ours.map(&.to_s)}"
         end
-        expected = pfctl_show(by_pfctl).sort
+        expected = pfctl_show(by_pfctl).map { |line| without_timeouts(line) }.sort!
         printed = theirs.map { |rule| without_timeouts(rule.to_s) }.sort!
         if expected != printed
           failures << "#{test.conf.inspect}: to_s differs from pfctl\n  pfctl: #{expected}\n  to_s:  #{printed}"
