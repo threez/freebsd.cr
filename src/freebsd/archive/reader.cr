@@ -1,0 +1,222 @@
+module FreeBSD::Archive
+  # Reads an archive from an `IO`. All formats (tar, cpio, zip, 7z, ISO
+  # 9660, ar, ...) and all compressions (xz, zstd, gzip, bzip2, lzma, ...)
+  # libarchive supports are detected automatically.
+  #
+  # A reader is itself an `IO` for the data of the current entry: call
+  # `#next_entry`, then read. Moving on skips what was not read.
+  #
+  # ```
+  # FreeBSD::Archive::Reader.open(io) do |archive|
+  #   while entry = archive.next_entry
+  #     puts "#{entry.path}: #{archive.gets_to_end.bytesize} bytes" if entry.file?
+  #   end
+  # end
+  # ```
+  #
+  # With `raw: true` the input is treated as one compressed (or plain)
+  # stream and yields a single entry named `"data"` holding the
+  # decompressed bytes: `xz -dc` as a reader (see `Reader.decompress`).
+  class Reader < IO
+    BLOCK_SIZE = 64 * 1024
+
+    # State shared with the C read callback; boxed so it can be handed to C.
+    # :nodoc:
+    class Source
+      getter io : IO
+      getter buffer : Bytes
+      property error : Exception?
+
+      def initialize(@io : IO, size : Int32)
+        @buffer = Bytes.new(size)
+      end
+    end
+
+    {% if flag?(:freebsd) %}
+      @handle : LibArchive::Handle
+      @source : Source
+      @box : Void*
+      @closed = false
+      @eof = false
+      @entry_open = false
+
+      # Opens the archive in *io* (read from its current position).
+      # `raw` treats it as a single stream instead of an archive.
+      # Raises `ReadError` when libarchive cannot start (it reads the
+      # first block here, so an I/O error on *io* shows up as well).
+      def initialize(io : IO, *, raw : Bool = false, block_size : Int32 = BLOCK_SIZE)
+        @source = Source.new(io, block_size)
+        @box = Box(Source).box(@source)
+        @handle = LibArchive.archive_read_new
+        raise ReadError.new("archive_read_new failed") if @handle.null?
+        LibArchive.archive_read_support_filter_all(@handle)
+        if raw
+          LibArchive.archive_read_support_format_raw(@handle)
+        else
+          LibArchive.archive_read_support_format_all(@handle)
+        end
+        read_callback = LibArchive::ReadCallback.new do |a, data, buffer|
+          source = Box(Source).unbox(data)
+          begin
+            count = source.io.read(source.buffer)
+            buffer.value = source.buffer.to_unsafe.as(Void*)
+            count.to_i64
+          rescue ex
+            source.error = ex
+            LibArchive.archive_set_error(a, Errno::EIO.value, "%s", ex.message || ex.class.name)
+            -1_i64
+          end
+        end
+        close_callback = LibArchive::CloseCallback.new { |_a, _d| 0 }
+        rc = LibArchive.archive_read_open(@handle, @box, Pointer(Void).null, read_callback, close_callback)
+        if rc < LibArchive::ARCHIVE_WARN
+          error = failure("open")
+          LibArchive.archive_read_free(@handle)
+          @closed = true
+          raise error
+        end
+      end
+
+      # The raw stream of *io*, decompressed, as an `IO` (the one entry of
+      # a `raw: true` reader, already positioned on it).
+      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE) : Reader
+        reader = new(io, raw: true, block_size: block_size)
+        reader.next_entry || begin
+          reader.close
+          raise ReadError.new("no data in stream")
+        end
+        reader
+      end
+
+      # Yields the decompressed stream of *io*.
+      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE, & : Reader ->)
+        reader = decompress(io, block_size: block_size)
+        begin
+          yield reader
+        ensure
+          reader.close
+        end
+      end
+
+      # Moves to the next entry and returns its header, nil at the end
+      # of the archive. Unread data of the previous entry is skipped.
+      def next_entry : Entry?
+        check_open
+        return if @eof
+        rc = LibArchive.archive_read_next_header(@handle, out handle)
+        case rc
+        when LibArchive::ARCHIVE_EOF
+          @eof = true
+          @entry_open = false
+          nil
+        when LibArchive::ARCHIVE_OK, LibArchive::ARCHIVE_WARN
+          @entry_open = true
+          Entry.from_handle(handle)
+        else
+          @eof = true
+          raise failure("read header")
+        end
+      end
+
+      # Yields every remaining entry; read its data from the reader inside
+      # the block.
+      def each_entry(& : Entry ->) : Nil
+        while entry = next_entry
+          yield entry
+        end
+      end
+
+      # Reads data of the current entry; 0 at its end.
+      def read(slice : Bytes) : Int32
+        check_open
+        return 0 if slice.empty? || !@entry_open
+        count = LibArchive.archive_read_data(@handle, slice.to_unsafe.as(Void*), slice.size)
+        raise failure("read data") if count < 0
+        count.to_i32
+      end
+
+      def write(slice : Bytes) : NoReturn
+        raise IO::Error.new("Archive::Reader is read-only")
+      end
+
+      # The format libarchive detected (`"POSIX pax interchange format"`,
+      # `"raw"`, ...), after the first `#next_entry`.
+      def format_name : String
+        check_open
+        Archive.str(LibArchive.archive_format_name(@handle)) || ""
+      end
+
+      # The compressions libarchive undid, outermost first
+      # (`["xz"]`, `["zstd"]`, `["none"]`), after the first `#next_entry`.
+      def filter_names : Array(String)
+        check_open
+        (0...LibArchive.archive_filter_count(@handle)).map do |index|
+          Archive.str(LibArchive.archive_filter_name(@handle, index)) || ""
+        end
+      end
+
+      # Releases the libarchive handle. Does not close the source IO.
+      def close : Nil
+        return if @closed
+        @closed = true
+        LibArchive.archive_read_free(@handle)
+        @source.error = nil
+      end
+
+      def closed? : Bool
+        @closed
+      end
+
+      def finalize
+        close
+      end
+
+      private def check_open
+        raise IO::Error.new("Archive::Reader is closed") if @closed
+      end
+
+      private def failure(what : String) : ReadError
+        text = Archive.str(LibArchive.archive_error_string(@handle)) || "unknown error"
+        cause = @source.error
+        ReadError.new("archive #{what}: #{text}", LibArchive.archive_errno(@handle), cause)
+      end
+    {% else %}
+      def initialize(io : IO, *, raw : Bool = false, block_size : Int32 = BLOCK_SIZE)
+        raise UnsupportedPlatformError.new
+      end
+
+      def self.decompress(io : IO, *, block_size : Int32 = BLOCK_SIZE) : Reader
+        raise UnsupportedPlatformError.new
+      end
+
+      def next_entry : Entry?
+        raise UnsupportedPlatformError.new
+      end
+
+      def each_entry(& : Entry ->) : Nil
+        raise UnsupportedPlatformError.new
+      end
+
+      def read(slice : Bytes) : Int32
+        raise UnsupportedPlatformError.new
+      end
+
+      def write(slice : Bytes) : NoReturn
+        raise UnsupportedPlatformError.new
+      end
+
+      def close : Nil
+      end
+    {% end %}
+
+    # Opens *io*, yields the reader and closes it afterwards.
+    def self.open(io : IO, *, raw : Bool = false, block_size : Int32 = BLOCK_SIZE, & : Reader ->)
+      reader = new(io, raw: raw, block_size: block_size)
+      begin
+        yield reader
+      ensure
+        reader.close
+      end
+    end
+  end
+end
