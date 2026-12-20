@@ -1,0 +1,163 @@
+require "../jail"
+
+module FreeBSD::RC
+  # An rc script, driven like service(8): the script in `/etc/rc.d` or the
+  # `local_startup` directories (`/usr/local/etc/rc.d`) is run with the
+  # action as its argument. Nothing about pids is re-implemented; the
+  # script decides.
+  #
+  # With `jail:` the script runs inside that jail (`Jail::Handle#run`) and
+  # files are looked up under the jail's path; with `root:` alone it runs
+  # under `chroot(8)`. Both need root. Scripts get the environment
+  # `service` gives them (`PATH`, `HOME=/`, `TERM`).
+  #
+  # ```
+  # cron = FreeBSD::RC::Service.new("cron")
+  # cron.exists?              # => true
+  # cron.enabled?             # => true  (cron_enable in rc.conf)
+  # cron.running?             # => true  (onestatus: works when disabled too)
+  # cron.restart(force: true) # onerestart
+  # begin
+  #   cron.stop
+  # rescue ex : FreeBSD::RC::CommandError
+  #   ex.exit_status
+  #   ex.output
+  # end
+  # ```
+  class Service
+    # What a finished action printed and returned.
+    struct Result
+      getter exit_status : Int32
+      getter output : String
+
+      def initialize(@exit_status : Int32, @output : String)
+      end
+
+      def success? : Bool
+        @exit_status == 0
+      end
+    end
+
+    PATH         = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+    ACTION_RE    = /\A[A-Za-z][A-Za-z0-9_]*\z/
+    SYSTEM_RCDIR = "/etc/rc.d"
+
+    getter name : String
+    getter root : String
+    getter jail : Jail::Handle?
+
+    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil)
+      Conf.check_service(@name)
+      @root = root || @jail.try(&.path) || "/"
+    end
+
+    # The path of the rc script inside the root (`/etc/rc.d/cron`), nil if
+    # there is none.
+    def script : String?
+      rc_directories.each do |dir|
+        path = File.join(dir, @name)
+        return path if File.file?(host_path(path))
+      end
+      nil
+    end
+
+    def exists? : Bool
+      !script.nil?
+    end
+
+    # Whether the script's rcvar (by default `<name>_enable`) is YES in
+    # rc.conf and rc.conf.d. A script without an rcvar counts as enabled,
+    # as in rc.subr.
+    def enabled? : Bool
+      path = script || raise NotFoundError.new(@name)
+      text = File.read(host_path(path))
+      script_name = literal(text, "name") || @name
+      var = rcvar_of(text, script_name)
+      return true unless var
+      Conf.truthy?(Conf.lookup(var, @root, script_name))
+    end
+
+    # True when `onestatus` exits 0 (it does not matter whether the
+    # service is enabled), false when it exits 1; any other status raises
+    # `CommandError`.
+    def running? : Bool
+      result = execute("onestatus")
+      case result.exit_status
+      when 0 then true
+      when 1 then false
+      else        raise CommandError.new(@name, "onestatus", result.exit_status, result.output)
+      end
+    end
+
+    {% for action in %w[start stop restart reload status] %}
+      # Runs `{{ action.id }}` (or `one{{ action.id }}` with `force: true`,
+      # which also works when the service is not enabled). Raises
+      # `CommandError` on a non-zero exit status.
+      def {{ action.id }}(force : Bool = false) : Result
+        run!(force ? "one{{ action.id }}" : {{ action }})
+      end
+
+      # `{{ action.id }}(force: true)`.
+      def one{{ action.id }} : Result
+        {{ action.id }}(force: true)
+      end
+    {% end %}
+
+    # Runs any action of the script (`"rcvar"`, `"configtest"`, …) and
+    # raises `CommandError` unless it exits 0.
+    def run!(action : String, args : Array(String) = [] of String) : Result
+      result = execute(action, args)
+      raise CommandError.new(@name, action, result.exit_status, result.output) unless result.success?
+      result
+    end
+
+    # Runs any action and returns its result whatever the exit status.
+    # Raises `NotFoundError` when there is no script.
+    def execute(action : String, args : Array(String) = [] of String) : Result
+      raise InvalidNameError.new("invalid rc action: #{action.inspect}") unless ACTION_RE.matches?(action)
+      path = script || raise NotFoundError.new(@name)
+      argv = [action] + args
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      env = {"PATH" => PATH, "HOME" => "/", "TERM" => ENV["TERM"]? || "dumb"}
+      status = if jail = @jail
+                 jail.run(path, argv, env: env, clear_env: true, output: stdout, error: stderr)
+               elsif @root == "/"
+                 ::Process.run(path, argv, env: env, clear_env: true, output: stdout, error: stderr)
+               else
+                 ::Process.run("/usr/sbin/chroot", [@root, path] + argv, env: env, clear_env: true, output: stdout, error: stderr)
+               end
+      code = status.normal_exit? ? status.exit_code : 128 + (status.exit_signal?.try(&.value) || 0)
+      Result.new(code, stdout.to_s + stderr.to_s)
+    end
+
+    # `/etc/rc.d` plus the `local_startup` directories.
+    def rc_directories : Array(String)
+      [SYSTEM_RCDIR] + Conf.local_dirs(Conf.load(@root))
+    end
+
+    private def host_path(path : String) : String
+      @root == "/" ? path : File.join(@root, path)
+    end
+
+    # The value of a literal `key="value"` line of a script, nil when it
+    # is missing or computed.
+    private def literal(text : String, key : String) : String?
+      match = text.match(/^#{key}=(?:"([^"$`]*)"|'([^']*)'|([A-Za-z0-9_.-]+))[ \t]*(?:#.*)?$/m)
+      match.try { |found| found[1]? || found[2]? || found[3]? }
+    end
+
+    # The enabling variable: a literal `rcvar`, the argument of
+    # `set_rcvar`, or `<name>_enable`; nil when the script has no rcvar.
+    private def rcvar_of(text : String, script_name : String) : String?
+      return unless text.matches?(/^[ \t]*rcvar=/m)
+      if value = literal(text, "rcvar")
+        return value.empty? ? nil : value
+      end
+      if match = text.match(/^[ \t]*rcvar=.*set_rcvar(?:_obsolete)?[ \t]+([A-Za-z_][A-Za-z0-9_]*)/m)
+        return match[1]
+      end
+      Conf.rcvar(script_name)
+    end
+  end
+end
