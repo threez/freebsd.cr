@@ -180,8 +180,11 @@ describe "FreeBSD::Procctl" do
     it "applies a control to a process group" do
       {% if flag?(:freebsd) %}
         procctl_child do
-          # The child is in the test runner's group; a group request must
-          # still succeed if at least one member (itself) accepts it.
+          # Lead a group of its own first: a group request reaches every
+          # member, and the child shares the test runner's group (trapcap on
+          # the runner would make every fixture it starts die with SIGTRAP
+          # at its first capability violation).
+          LibC.setpgid(0, 0).should eq(0)
           P.set_trapcap(true, P::Target.group(LibC.getpgid(0)))
           P.trapcap?.should be_true
         end
