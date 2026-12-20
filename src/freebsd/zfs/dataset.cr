@@ -635,5 +635,94 @@ module FreeBSD::ZFS
     def device : String
       "/dev/zvol/#{name}"
     end
+
+    # Waits until the device node exists (it appears asynchronously after
+    # creation, clone or a `volmode` change) and returns its path. Raises
+    # `TimeoutError` after *timeout*.
+    def wait_device(timeout : Time::Span = 10.seconds) : String
+      ZFS.wait_for_path(device, timeout)
+    end
+
+    # Snapshots of this volume that have clones, as snapshot name (full,
+    # `pool/vol@snap`) to the clone paths, oldest snapshot first. Includes
+    # snapshots pending deferred destruction.
+    def dependents : Hash(String, Array(String))
+      cloned_snapshots(snapshots)
+    end
+
+    # Snapshots a `rollback(snap, destroy_newer: true)` would destroy that
+    # have clones, in the shape of `#dependents`. Empty when the rollback
+    # is safe.
+    def rollback_blockers(snap : Snapshot | String) : Hash(String, Array(String))
+      target = snap.is_a?(Snapshot) ? snap : ZFS.snapshot!(snap.includes?('@') ? snap : "#{name}@#{snap}")
+      unless target.dataset_name == name
+        raise InvalidError.new("rollback_blockers", "#{target.name} is not a snapshot of #{name}")
+      end
+      txg = target.createtxg
+      cloned_snapshots(snapshots.select { |other| other.createtxg > txg })
+    end
+
+    # Promotes the clones of this volume's snapshots until none are left
+    # (so the volume can be destroyed without `BusyError`): promoting a
+    # clone moves its origin snapshot and all older ones to the clone.
+    # Returns the snapshots that moved, at their new location.
+    #
+    # Before each promotion the names are checked: a clone that already has
+    # a snapshot named like one that would move makes the call raise
+    # `ExistsError` (nothing is promoted for that clone; earlier clones stay
+    # promoted).
+    def release_dependents : Array(Snapshot)
+      {% if flag?(:freebsd) %}
+        moved = [] of Snapshot
+        # Each promotion removes at least the clone's origin snapshot from
+        # this volume, so the loop ends.
+        loop do
+          snaps = snapshots
+          # Newest cloned snapshot first: one promotion moves all older.
+          origin_snap = snaps.reverse.find { |snap| !snap.clones.empty? }
+          break unless origin_snap
+          clone_name = origin_snap.clones.first
+          txg = origin_snap.createtxg
+          moving = snaps.select { |snap| snap.createtxg <= txg }.map(&.snapshot_name)
+          clone = ZFS.open(clone_name).as(Volume)
+          begin
+            clash = clone.snapshots.map(&.snapshot_name) & moving
+            unless clash.empty?
+              raise ExistsError.new("zfs_promote", "cannot promote '#{clone_name}': conflicting snapshot(s) #{clash.join(", ")} (rename them first)")
+            end
+            clone.promote
+          ensure
+            clone.close
+          end
+          moving.each { |short| moved << ZFS.snapshot!("#{clone_name}@#{short}") }
+        end
+        moved
+      {% else %}
+        raise UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    # Grows the volume to *new_size* (bytes or `"20G"`). Never shrinks:
+    # a smaller size raises `InvalidError` (shrinking destroys data); the
+    # same size is a no-op. Sizes must be a multiple of `volblocksize`
+    # (libzfs rejects others).
+    def grow_to(new_size : Int | String) : self
+      wanted = ZFS.size_bytes(new_size)
+      current = size
+      if wanted < current
+        raise InvalidError.new("grow_to", "cannot shrink '#{name}' from #{ZFS.format_size(current)} to #{ZFS.format_size(wanted)}")
+      end
+      set("volsize", wanted.to_s) if wanted > current
+      self
+    end
+
+    private def cloned_snapshots(list : Array(Snapshot)) : Hash(String, Array(String))
+      result = {} of String => Array(String)
+      list.each do |snap|
+        clones = snap.clones
+        result[snap.name] = clones unless clones.empty?
+      end
+      result
+    end
   end
 end

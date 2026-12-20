@@ -32,6 +32,12 @@ require "freebsd/devd"      # devd(8) events — device, interface, ZFS and rctl
 require "freebsd/mac"       # MAC policies — ugidfw rules, portacl, mac_do
 require "freebsd/procstat"  # libprocstat — processes, open files, memory maps
 require "freebsd/audit"     # libbsm — BSM audit event writer and trail/auditpipe reader
+require "freebsd/rc"        # rc.conf (sysrc) and rc services (service)
+require "freebsd/host"      # memory, CPU, load and per-process stats
+require "freebsd/unbound"   # local-unbound config and control socket
+require "freebsd/archive"   # libarchive — tar/cpio/zip/ISO 9660, xz/zstd/gzip
+require "freebsd/release"   # download, verify and unpack release VM images
+require "freebsd/cloud_init" # nuageinit seed ISO, user-data, Crypt.sha512, rearm
 ```
 
 Mix and match only what your application needs.
@@ -41,6 +47,8 @@ Mix and match only what your application needs.
 - **`freebsd/pkg`** — [libpkg] package management. Query installed packages,
   search repository catalogs, install/remove/upgrade packages via the jobs API,
   manage annotations and locks, register event callbacks for progress reporting.
+  `Pkg.ensure(names)` installs what is missing (catalog update first, pkg
+  bootstrapped from the base stub if needed) with an event block for progress.
 
 - **`freebsd/capsicum`** — [Capsicum] kernel capability mode (`cap_enter`,
   fd rights, `pdfork` process descriptors). Use this alone when you only need
@@ -84,6 +92,10 @@ Mix and match only what your application needs.
   clone, promote, holds, bookmarks, send/receive and jail delegation; Lua
   channel programs; pool status, vdev tree, scrub, the pool event log, and
   pool create / export / import / destroy with a layout DSL.
+  Golden-image templates: `ZFS::Template` creates a sparse `volmode=dev` volume,
+  fills it, snapshots `@golden` and clones it per machine; `Volume#dependents`,
+  `#release_dependents` and `#rollback_blockers` handle clones that pin
+  snapshots, `#grow_to` and `#wait_device` cover resizing and `/dev/zvol` readiness.
 
 - **`freebsd/pf`** — [pf] packet filter control without a C library (there
   is none): a pf.conf-like rule DSL loaded atomically into anchors with
@@ -164,6 +176,33 @@ Mix and match only what your application needs.
   procstat(1): processes and threads, open files with socket addresses and
   Capsicum rights, memory maps, command lines, environments, resource limits
   and usage; `Jail::Handle#processes` and rctl subjects per process.
+
+- **`freebsd/rc`** — rc.conf and rc services without `sysrc` or `service`:
+  `RC::Conf` get/set/delete/`enabled?` on /etc/rc.conf and rc.conf.d files
+  (change detection, atomic write, mode kept, `root:` prefix for jails and
+  mounted disks, sysrc quoting; the file is parsed, never evaluated) and
+  `RC::Service` (`running?`, `start`/`stop`/`restart`/`reload` and the `one*`
+  forms, optionally in a jail or chroot, typed errors with exit status and
+  output).
+
+- **`freebsd/host`** — host and process statistics without top, vmstat,
+  uptime or ps: memory and swap, a CPU sampler (percent since its previous
+  call, total and per CPU), load, uptime, and per-process %cpu and RSS.
+  Works unprivileged, also in jails.
+
+- **`freebsd/unbound`** — local-unbound: render unbound.conf (server clause,
+  local zones with A/AAAA/PTR/CNAME/TXT/SOA records, forward and stub zones),
+  drive a running daemon over its control socket like local-unbound-control,
+  `reverse_name` / `ptr_zone`, and `Zone#persist` so live and durable records
+  cannot drift.
+
+- **`freebsd/archive`**, **`freebsd/release`**, **`freebsd/cloud_init`** —
+  libarchive from the base system (streaming readers for tar, cpio, zip,
+  ISO 9660 and xz/zstd/gzip; writers including ISO 9660 with Rock Ridge);
+  VM image download, checksum verification and xz extraction straight into
+  a file or device; and the nuageinit NoCloud seed ISO from typed user-data,
+  meta-data and network config, `Crypt.sha512`, and `CloudInit.rearm` for
+  cloned disks.
 
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
@@ -249,6 +288,12 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/mac`](src/freebsd/mac/README.md)
 - [`freebsd/procstat`](src/freebsd/procstat/README.md)
 - [`freebsd/audit`](src/freebsd/audit/README.md)
+- [`freebsd/rc`](src/freebsd/rc/README.md)
+- [`freebsd/host`](src/freebsd/host/README.md)
+- [`freebsd/unbound`](src/freebsd/unbound/README.md)
+- [`freebsd/archive`](src/freebsd/archive/README.md)
+- [`freebsd/release`](src/freebsd/release/README.md)
+- [`freebsd/cloud_init`](src/freebsd/cloud_init/README.md)
 
 ## Development
 

@@ -97,7 +97,7 @@ events, libprocstat, MAC policies (bsdextended, portacl, do) and audit
 
 ## Configuration and containers
 
-25. **rc.conf and kenv** — read and write rc.conf files (host and jail)
+25. **rc.conf and kenv** (rc.conf done, see 27; kenv open) — read and write rc.conf files (host and jail)
     with sysrc(8) semantics, and loader tunables with kenv(2).
 26. **OCI runtime spec** — turn an OCI `config.json` into a `Jail::Spec`
     with mounts, devfs rules and rctl limits, to work with podman on
@@ -110,7 +110,7 @@ fetch, xz, makefs, pkg and local-unbound-control. Each item lists what
 that looks like today and the least this shard has to offer for it to go
 away, roughly in the order they pay off.
 
-27. **rc.conf (finishes 25)** — `sysrc` today: set a value only if it
+27. ~~**rc.conf (finishes 25)**~~ — done. `sysrc` today: set a value only if it
     differs (`sysrc -n` first), in /etc/rc.conf and in rc.conf.d files
     (also inside a guest's seed). Minimum: `RC::Conf.get(name, file:)`,
     `set` (returns whether it changed, keeps mode, atomic rename),
@@ -120,14 +120,14 @@ away, roughly in the order they pay off.
     changed, return true if it did" helper with 28 and 32; it is the most
     reused few lines in provisioning code (unbound and dnsmasq config, rc
     scripts, rc.conf).
-28. **rc services** — `service X status|start|stop|restart|onestart`:
+28. ~~**rc services**~~ — done. `service X status|start|stop|restart|onestart`:
     status polled every few seconds for a handful of services, restart
     with an `onestart` fallback when the service is not enabled. Minimum:
     `RC::Service.new(name)` with `exists?`, `enabled?`, `running?`,
     `start/stop/restart/reload` and the `one*` forms, typed errors (exit
     status and output), optional jail or chroot. Running the rc script is
     enough; no native pid logic needed. Pairs with 20/22 later.
-29. **Release images (download, verify, unpack)** — today: `fetch -s` for
+29. ~~**Release images (download, verify, unpack)**~~ — done. today: `fetch -s` for
     the size, `fetch -o` with a fiber polling the file size for progress,
     SHA-256 from CHECKSUM.SHA256, then `xz -dc | dd of=/dev/zvol/...`.
     Minimum: `Release::Image(version, arch, flavor, fs, format)` builds the
@@ -138,11 +138,11 @@ away, roughly in the order they pay off.
     a device or file with no `xz` and `dd`. Note: the VM-IMAGES checksum
     file is not signed, so TLS is the only authenticity check; say so in
     the docs. Later: base.txz and kernel sets, `freebsd-update`.
-30. **libarchive** — one binding gives both xz/txz/zstd reading (29, pkg
+30. ~~**libarchive**~~ — done. one binding gives both xz/txz/zstd reading (29, pkg
     and base sets) and ISO 9660 writing (31) from the libarchive in base.
     Minimum: read an archive from an IO (entries, streaming data), write
     iso9660 with Rock Ridge and a volume id from in-memory entries.
-31. **ISO 9660 and nuageinit input** — today: write meta-data and
+31. ~~**ISO 9660 and nuageinit input**~~ — done. today: write meta-data and
     user-data to a temp dir, `makefs -t cd9660 -o rockridge,label=cidata`,
     `openssl passwd -6` for the root password hash, and user-data built by
     string interpolation. Move: (a) a seed builder over 30 (no makefs, no
@@ -161,7 +161,7 @@ away, roughly in the order they pay off.
     either over ssh or on a mounted root. Gotchas to document: bootcmd
     runs after rc.conf was read, so changes belong in rc.conf.d; a new
     `instance-id` alone does not start a second first boot.
-32. **unbound** — local-unbound gets a conf.d file (interfaces,
+32. ~~**unbound**~~ — done. local-unbound gets a conf.d file (interfaces,
     access-control, a static zone with SOA/NS/A, a PTR zone) and, per
     host, A and PTR records through `local-unbound-control
     local_data[_remove]`, plus a second file with all records, because
@@ -174,7 +174,7 @@ away, roughly in the order they pay off.
     `ptr_zone(cidr)`. `Zone#persist` writes the same records to the
     conf.d file so the live and durable copies cannot drift. dnsmasq (DHCP
     reservations) stays out: third-party, and 27's file helper covers it.
-33. **Host and process stats** — today: seven sysctls for memory (page
+33. ~~**Host and process stats**~~ — done. today: seven sysctls for memory (page
     size, free + inactive, wired, physmem), `kern.cp_time` decoded by hand
     and sampled as a delta, `Sysctl.loadavg`, `hw.ncpu`; per-process CPU %
     and RSS by running `ps`. Minimum: `Host.memory` (total, free, active,
@@ -182,7 +182,7 @@ away, roughly in the order they pay off.
     percent since its previous call (also per CPU from `kern.cp_times`),
     `Host.load`, `uptime`, `ncpu`; `Procstat` or `kern.proc.pid` for a
     process's %cpu and RSS instead of `ps`.
-34. **ZFS templates, clones and snapshot lifecycle** — the patterns behind
+34. ~~**ZFS templates, clones and snapshot lifecycle**~~ — done. the patterns behind
     a golden image and per-machine snapshots: create a sparse volume with
     `volmode=dev`, write an image into it, snapshot `@golden`, clone per
     machine, grow the clone (never shrink), snapshot / list with used and
@@ -202,7 +202,7 @@ away, roughly in the order they pay off.
     `ZFS::Template` (create, fill from a block or IO, snapshot, clone
     with optional size, remove half-made volumes on failure) packages the
     image flow.
-35. **pkg: the one thing missing** — installing a few packages today is
+35. ~~**pkg: the one thing missing**~~ — done. installing a few packages today is
     `pkg info -e` / `pkg install -y`; the jobs API already has `add`, so
     the only extra is `Pkg.ensure(names)` (install what is missing, update
     the catalog first, bootstrap pkg if only the base stub exists) with

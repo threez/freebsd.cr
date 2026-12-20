@@ -79,6 +79,9 @@ module FreeBSD::ZFS
   # Out of space (`EZFS_NOSPC`).
   class NoSpaceError < Error; end
 
+  # Something did not happen in time (e.g. `Volume#wait_device`).
+  class TimeoutError < Error; end
+
   # Any other libzfs failure.
   class SystemError < Error; end
 
