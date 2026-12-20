@@ -61,6 +61,103 @@ module FreeBSD::Net
       names.each { |member| @remove_members << member.to_s }
     end
 
+    # --- Interface groups ------------------------------------------------
+
+    getter add_groups = [] of String
+    getter remove_groups = [] of String
+
+    # Adds the interface to groups (`ifconfig … group dmz`). Names must not
+    # end in a digit.
+    def group(*names : String) : Nil
+      names.each { |name| @add_groups << Group.check(name) }
+    end
+
+    # Takes the interface out of groups (`-group dmz`).
+    def remove_group(*names : String) : Nil
+      names.each { |name| @remove_groups << Group.check(name) }
+    end
+
+    # --- VXLAN (vxlan interfaces; see `Vxlan::Settings`) --------------------
+
+    # The VXLAN changes recorded so far (nil when there are none).
+    getter vxlan_settings : Vxlan::Settings? = nil
+
+    private def vxlan : Vxlan::Settings
+      @vxlan_settings ||= Vxlan::Settings.new
+    end
+
+    # The 24-bit segment id (`vxlanid 108`).
+    def vxlan_id(vni : Int) : Nil
+      vxlan.vni(vni)
+    end
+
+    # The tunnel's local address (`vxlanlocal`).
+    def vxlan_local(address : String | IPAddress) : Nil
+      vxlan.local(address)
+    end
+
+    # The remote end of a unicast tunnel (`vxlanremote`).
+    def vxlan_remote(address : String | IPAddress) : Nil
+      vxlan.remote(address)
+    end
+
+    # The multicast group of a multicast tunnel (`vxlangroup`).
+    def vxlan_group(address : String | IPAddress) : Nil
+      vxlan.group(address)
+    end
+
+    # The interface that carries the group's multicast (`vxlandev`).
+    def vxlan_dev(interface : String | Interface) : Nil
+      vxlan.device(interface)
+    end
+
+    # UDP ports (default 4789; `vxlanlocalport` / `vxlanremoteport`).
+    def vxlan_local_port(port : Int) : Nil
+      vxlan.local_port(port)
+    end
+
+    def vxlan_remote_port(port : Int) : Nil
+      vxlan.remote_port(port)
+    end
+
+    # The source port range of outgoing packets (`vxlanportrange`).
+    def vxlan_port_range(min : Int, max : Int) : Nil
+      vxlan.port_range(min, max)
+    end
+
+    def vxlan_ttl(ttl : Int) : Nil
+      vxlan.ttl(ttl)
+    end
+
+    # Learn MAC to remote mappings from received packets (`vxlanlearn`).
+    def vxlan_learn(value : Bool = true) : Nil
+      vxlan.learn(value)
+    end
+
+    # Forwarding table timeout in seconds and size (`vxlantimeout`,
+    # `vxlanmaxaddr`).
+    def vxlan_timeout(seconds : Int) : Nil
+      vxlan.timeout(seconds)
+    end
+
+    def vxlan_max_addresses(count : Int) : Nil
+      vxlan.max_entries(count)
+    end
+
+    # A static forwarding entry: frames for `mac` go to `address`.
+    def vxlan_entry(mac : String | MACAddress, address : String | IPAddress) : Nil
+      vxlan.entry(mac, address)
+    end
+
+    def remove_vxlan_entry(mac : String | MACAddress) : Nil
+      vxlan.remove_entry(mac)
+    end
+
+    # Empties the forwarding table, static entries included.
+    def vxlan_flush : Nil
+      vxlan.flush
+    end
+
     # --- WireGuard (wg interfaces; see `WireGuard::Settings`) ---------------
 
     # The WireGuard changes recorded so far (nil when there are none).
@@ -118,6 +215,9 @@ module FreeBSD::Net
       @add_members.each { |member| iface.add_member(member) }
       apply_bridge(iface)
       apply_bridge_vlans(iface)
+      @remove_groups.each { |group| iface.remove_group(group) }
+      @add_groups.each { |group| iface.add_group(group) unless iface.in_group?(group) }
+      @vxlan_settings.try { |settings| iface.configure_vxlan(settings) unless settings.empty? }
       @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }

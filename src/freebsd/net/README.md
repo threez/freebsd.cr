@@ -21,8 +21,9 @@ and not installed. So the module talks to the kernel the way ifconfig does:
   deletes routes. Errors carry the kernel's own explanation.
 - **ioctls** cover what netlink does not: renaming (`SIOCSIFNAME`), moving
   an interface into or out of a vnet jail (`SIOCSIFVNET` /
-  `SIOCSIFRVNET`), and bridge members (if_bridge's `BRDGADD` / `BRDGDEL` /
-  `BRDGGIFS`).
+  `SIOCSIFRVNET`), bridge members (if_bridge's `BRDGADD` / `BRDGDEL` /
+  `BRDGGIFS`), vxlan settings (`VXLAN_CMD_*`) and interface groups
+  (`SIOCAIFGROUP` / `SIOCGIFGMEMB`, …).
 
 ## Quick start
 
@@ -76,6 +77,8 @@ members, addresses, then up/down.
 | `description "VM switch"` (`nil` clears) | `description …` |
 | `address "192.0.2.1/24", "2001:db8::1/64"` | `inet … alias` / `inet6 …` |
 | `remove_address "192.0.2.1/24"` | `-alias` |
+| `group "dmz"` / `remove_group "dmz"` | `group dmz` / `-group dmz` |
+| `vxlan_id 108`, `vxlan_local …`, `vxlan_remote …` (see VXLAN) | `vxlanid …` |
 | `member "tap0"` / `remove_member …` | `addm` / `deletem` (bridges) |
 | `member "tap0", stp: true, edge: true, priority: 64, path_cost: 1000, max_addresses: 50` | `addm tap0 stp tap0 edge tap0 ifpriority tap0 64 ifpathcost tap0 1000 ifmaxaddr tap0 50` |
 | `configure_member "tap0", learning: false` | `-learn tap0` (member already added) |
@@ -347,6 +350,101 @@ FreeBSD::Jail.create "vpn" do
 end
 ```
 
+## VXLAN
+
+vxlan(4) carries a virtual Ethernet segment over UDP between hosts, for
+jails and VMs on different machines. It is configured like the other
+interface kinds, with `vxlan_*` directives (the `vxlan…` words of
+ifconfig(8)); `if_vxlan` is loaded on demand. The driver's own
+`VXLAN_CMD_*` ioctls (`SIOCSDRVSPEC` / `SIOCGDRVSPEC`) do the work.
+
+```crystal
+vx = FreeBSD::Net.create(:vxlan) do           # ifconfig vxlan create vxlanid 108 \
+  vxlan_id 108                                #   vxlanlocal 192.0.2.1 vxlanremote 192.0.2.2
+  vxlan_local "192.0.2.1"
+  vxlan_remote "192.0.2.2"                    # unicast: one remote endpoint
+  mtu 1450
+  up
+end
+
+mc = FreeBSD::Net.create(:vxlan) do           # multicast: vxlangroup + vxlandev
+  vxlan_id 42
+  vxlan_local "192.0.2.1"
+  vxlan_group "224.0.2.6"
+  vxlan_dev "em0"
+end
+```
+
+| Directive | ifconfig |
+|---|---|
+| `vxlan_id 108` (0..16777215) | `vxlanid` |
+| `vxlan_local "192.0.2.1"` | `vxlanlocal` |
+| `vxlan_remote "192.0.2.2"` / `vxlan_group "224.0.2.6"` | `vxlanremote` / `vxlangroup` |
+| `vxlan_dev "em0"` | `vxlandev` |
+| `vxlan_local_port 4789` / `vxlan_remote_port 4789` | `vxlanlocalport` / `vxlanremoteport` |
+| `vxlan_port_range 49152, 65535` | source port range |
+| `vxlan_ttl 64` | `vxlanttl` |
+| `vxlan_learn true` | `vxlanlearn` / `-vxlanlearn` |
+| `vxlan_timeout 1200`, `vxlan_max_addresses 2000` | `vxlantimeout`, `vxlanmaxaddr` |
+| `vxlan_entry "02:00:00:00:00:09", "192.0.2.9"` / `remove_vxlan_entry mac` / `vxlan_flush` | static forwarding entries |
+
+IPv4 and IPv6 both work; local and remote must be of the same family. The
+default ports are the IANA port 4789 (`Vxlan::PORT`; `Vxlan::LEGACY_PORT`
+is 8472, as Linux uses). Values are checked before the kernel sees them.
+
+```crystal
+vx.vxlan?                   # true for a vxlan(4) interface
+config = vx.vxlan           # Vxlan::Config: vni, local, remote, local_port, remote_port,
+                            #   device, ttl, learn?, entry_count, max_entries, timeout,
+                            #   port_min, port_max, multicast?
+vx.vxlan_add_entry("02:00:00:00:00:09", "192.0.2.9")
+vx.vxlan_entries            # [Vxlan::Entry(mac, address, static?, expires)], from the
+                            #   net.link.vxlan.N.ftable.dump sysctl (one page of entries)
+vx.vxlan_remove_entry("02:00:00:00:00:09")
+vx.vxlan_flush(all: true)   # learned entries; all: true drops static ones too
+vx.update { down; vxlan_id 109; vxlan_remote "192.0.2.3"; up }
+```
+
+The kernel only changes the id, addresses, ports and device while the
+interface is down (`BusyError` otherwise); a multicast `vxlan_dev` needs a
+group address and a unicast tunnel must not have one (refused at `up`).
+`up` opens the UDP socket in the network stack where it happens, so a
+vxlan declared in a jail's `vnet_interface` block uses the jail's addresses
+(`loopback` gives it 127.0.0.1); created and brought up on the host it uses
+the host's, with only the encapsulated Ethernet reaching the jail.
+
+Bridge a segment to local guests by adding the vxlan interface and the
+tap/epair as members of one bridge:
+
+```crystal
+FreeBSD::Net.create(:bridge) { member vx; member "tap0"; up }
+```
+
+## Interface groups
+
+Groups name sets of interfaces; pf rules (`on dmz`) and `ifconfig -g dmz`
+address them as one. Every interface is in `all` and in a group named after
+its driver (`vxlan`, `epair`, `lo`, …). Group names must not end in a digit.
+
+```crystal
+vx.add_group("tenant")                      # ifconfig vxlan0 group tenant
+vx.groups                                   # => ["all", "vxlan", "tenant"]
+vx.in_group?("tenant")
+vx.remove_group("tenant")                   # ifconfig vxlan0 -group tenant
+FreeBSD::Net.group_members("tenant")        # => ["vxlan0"]   (ifconfig -g tenant)
+FreeBSD::Net.group_interfaces("tenant")     # the Interface objects
+FreeBSD::Net.groups                         # every group with members
+FreeBSD::Net.group?("tenant")               # false once the last member left
+
+FreeBSD::Net.create(:bridge) { group "dmz", "tenant" }   # also in update / vnet_interface
+bridge.update { remove_group "tenant" }
+```
+
+A group is created with its first member and disappears with its last (or
+when that interface is destroyed). Adding needs root (`ExistsError` when
+already a member); an unknown group or non-member raises `NotFoundError`.
+Groups are per vnet: inside `Net.in_vnet` they are the jail's.
+
 ## Jails
 
 An interface can be moved into a vnet jail, where it disappears from the
@@ -413,6 +511,6 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 
 ## Not covered
 
-Span ports and static bridge address entries, interface groups,
-media/capabilities, wireless, carp, lagg, wg-quick's DNS, routing rules
-and hooks, and watching interface and address changes.
+Span ports and static bridge address entries, media/capabilities,
+vxlan hardware offload settings, wireless, carp, lagg, wg-quick's DNS,
+routing rules and hooks, and watching interface and address changes.
