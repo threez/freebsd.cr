@@ -445,6 +445,87 @@ when that interface is destroyed). Adding needs root (`ExistsError` when
 already a member); an unknown group or non-member raises `NotFoundError`.
 Groups are per vnet: inside `Net.in_vnet` they are the jail's.
 
+## pfsync
+
+pfsync(4) synchronises the pf state table of a redundant firewall pair
+(together with carp). `Net.create(:pfsync)` loads `pfsync` (and `pf`, which
+it depends on) and creates `pfsync0`, the only one per vnet. Settings go
+through pfsync's nvlist ioctls (`SIOCSETPFSYNCNV` / `SIOCGETPFSYNCNV`):
+
+```crystal
+pfsync = FreeBSD::Net.create(:pfsync) do
+  syncdev "em1"           # or an Interface; nil stops synchronising
+  syncpeer "10.0.0.2"     # unicast (for example over ipsec's enc0); nil: the multicast group
+  maxupd 128              # updates of a state before a packet is sent (0..255)
+  defer true              # hold a new state's first packet until the peer acked
+  pfsync_version 1400     # message format for a peer on an older release
+  up
+end
+
+config = pfsync.pfsync    # ifconfig pfsync0
+config.syncdev            # => "em1"
+config.syncpeer           # => 10.0.0.2/32 (an IPAddress)
+config.maxupdates, config.defer?, config.multicast?, config.version
+
+pfsync.configure_pfsync { maxupd 64 }   # keeps the rest of the configuration
+FreeBSD::Net::PfSync.stats              # net.pfsync.stats, no root needed
+  .output_packets
+FreeBSD::Net::PfSync.stats.received("upd_c")
+```
+
+The kernel replaces the whole configuration on every request and ignores
+a request that lacks `maxupdates`, `flags` or `version`, so changes are sent
+on top of the current settings. It also ignores errors in the sync peer
+and keeps the old peer when none is sent, so `syncpeer nil` goes back to
+the group by sending 0.0.0.0. A sync peer is a host address; link-local
+IPv6 zones are not set.
+
+## OpenVPN DCO
+
+ovpn(4) (`if_ovpn`) moves OpenVPN's data channel into the kernel. OpenVPN's
+userland keeps the TLS control channel and hands the kernel the UDP socket,
+the peers and their keys; this is the same interface `openvpn
+--enable-dco` uses (nvlist requests over `SIOCSDRVSPEC` / `SIOCGDRVSPEC`,
+`<net/if_ovpn.h>`), so a Crystal program can be the control plane, or
+inspect an interface OpenVPN created. Everything needs root; `if_ovpn` is
+loaded on demand and the clone matches any `ovpn*` name.
+
+```crystal
+include FreeBSD::Net
+
+socket = UDPSocket.new
+socket.bind("0.0.0.0", 1194)
+
+iface = Net.create(:ovpn) { address "10.8.0.1/24" }   # ovpn0
+dco = iface.ovpn                                      # Ovpn::Device
+dco.ifmode(:point_to_point)                           # or :broadcast; only while down
+dco.new_peer(1, socket, remote: "198.51.100.7:1194", vpn_ipv4: "10.8.0.2")
+dco.new_key(1, key_id: 0, cipher: :aes_256_gcm,       # or "AES-256-GCM", :chacha20_poly1305, :none
+  encrypt: Ovpn::KeyDirection.new(tx_key, tx_nonce_tail),   # 8 byte nonce tail
+  decrypt: Ovpn::KeyDirection.new(rx_key, rx_nonce_tail))
+dco.new_key(1, key_id: 1, cipher: :aes_256_gcm, encrypt: ..., decrypt: ...,
+  slot: Ovpn::KeySlot::Secondary)                     # a rekey
+dco.swap_keys(1)                                      # the secondary becomes primary
+dco.keepalive(1, interval: 10, timeout: 60)           # ping, and drop the peer after silence
+dco.start                                             # interface up, link up
+
+dco.stats                      # data / control / lost counters in and out
+dco.peer_stats                 # [PeerStats(peer_id, packets, bytes)]
+dco.each_notification do |event|   # Notification: DelPeer (Requested/Timeout), RotateKey, Float
+  puts "#{event.peer_id}: #{event.type} #{event.reason} #{event.address}"
+end
+dco.del_peer(1)
+```
+
+Quirks of the kernel interface: ports travel in network byte order inside
+the nvlist (done for you); all peers of an interface share one UDP
+socket, a second socket is `BusyError` while peers exist; a peer id is
+`ExistsError` until deleted; `swap_keys` without a secondary key fails
+(`ENOLINK`); notifications are polled (`pending` / `next_notification`),
+the kernel keeps 32; `stats.tunnel_bytes.output` and `transport_bytes.output`
+repeat the input counters (if_ovpn.c reads the received counter for both).
+Key material is only as long-lived as your `KeyDirection`s: call `wipe`.
+
 ## Jails
 
 An interface can be moved into a vnet jail, where it disappears from the

@@ -431,6 +431,10 @@ module FreeBSD::Net
   end
 
   # :nodoc:
+  # Cloners whose kernel module is not called `if_<kind>`.
+  CLONE_MODULES = {"pfsync" => "pfsync", "openvpn" => "if_ovpn"}
+
+  # :nodoc:
   # Creates a cloned interface of `kind` ("bridge", "tap", "epair", …),
   # loading its kernel module first like ifconfig(8) does. Returns the
   # name the kernel chose.
@@ -442,7 +446,7 @@ module FreeBSD::Net
       # Not every kind has a module (some are built in), and without root
       # the module must be there already: creating then reports the error.
       begin
-        Kld.ensure_loaded("if_#{kind}")
+        Kld.ensure_loaded(CLONE_MODULES.fetch(kind, "if_#{kind}"))
       rescue Kld::Error
       end
     {% end %}
