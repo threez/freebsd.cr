@@ -4,6 +4,54 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.1.41] - 2026-12-20
+
+### Added
+
+Host and guest provisioning (IDEA.md items 27-35):
+
+- `FreeBSD::AtomicFile.write_if_changed`: write a file only when its content
+  differs (temp file and rename, mode and owner kept); used by the modules below.
+- `FreeBSD::RC` (`freebsd/rc`): `RC::Conf` reads and writes rc.conf and
+  rc.conf.d files with sysrc semantics (change detection, atomic write, mode
+  kept, root prefix for jails and mounted disks, sysrc quoting, never
+  evaluates sh) and `RC::Service` drives rc scripts like service(8)
+  (`exists?`, `enabled?`, `running?`, `start`/`stop`/`restart`/`reload` and the
+  `one*` forms, optional jail or chroot, typed `CommandError` with exit status
+  and output). `require "freebsd/rc"` loads the jail module.
+- `FreeBSD::Host` (`freebsd/host`): memory and swap, CPU usage as percent since
+  the previous call in total and per CPU (`Host.cpu` / `CpuSampler#sample`),
+  `Host.load`, `uptime`, `boot_time`, `ncpu`, and per-process %cpu and RSS
+  through `ProcessSampler` instead of `ps`. Unprivileged.
+- `FreeBSD::Unbound` (`freebsd/unbound`): unbound.conf rendering (`Config`,
+  `Zone`, `ForwardZone`, `StubZone`, `Record`), the remote-control protocol
+  (`Control`: `local_data[s]`, `local_zone`, `reload`, `status`,
+  `list_local_data`) over local-unbound's socket, `reverse_name` / `ptr_zone`,
+  and `Zone#persist` so live and durable records cannot drift.
+- `FreeBSD::Archive` (`freebsd/archive`): libarchive binding. `Reader` streams
+  entries and data from any `IO` (tar, cpio, zip, ISO 9660; xz, zstd, gzip,
+  bzip2 detected), `Reader.decompress` is `xz -dc` as an `IO`. `Writer` writes
+  tar, cpio, zip and ISO 9660 (volume id, Rock Ridge, Joliet).
+- `FreeBSD::Release` (`freebsd/release`): VM image names and URLs (releases,
+  STABLE/CURRENT snapshots, architectures, ufs/zfs, raw/qcow2/vhd/vmdk), HTTP(S)
+  download with redirects, resume (`.part`), progress and timeouts, BSD CHECKSUM
+  parsing with streamed SHA-256/512 verification, and xz extraction into a file
+  or device. The VM-IMAGES checksum files are unsigned: TLS is the only
+  authenticity check.
+- `FreeBSD::CloudInit` (`freebsd/cloud_init`) and `FreeBSD::Crypt`: NoCloud seed
+  ISO (`cidata`, Rock Ridge `meta-data` / `user-data` / `network-config`) built
+  in memory, typed `UserData` / `MetaData` / `NetworkConfig` serialised with std
+  YAML using the keys of /usr/libexec/nuageinit (with warnings for ignored
+  ones), `Crypt.sha512`, and `CloudInit.rearm` for cloned disks.
+- ZFS templates and clone lifecycle: `ZFS::Template` (create, fill, snapshot,
+  clone with optional size, cleanup on failure), `Volume#dependents`,
+  `#release_dependents` (promote with a name-clash check), `#rollback_blockers`,
+  `#grow_to` (never shrinks), `#wait_device`, `Snapshot#pending_delete?` and
+  `ZFS::TimeoutError`.
+- `FreeBSD::Pkg.ensure(names)`: install the missing packages (catalog update
+  first, event block for progress), plus `Pkg.bootstrap_needed?` /
+  `Pkg.bootstrap!` for hosts that only have the base pkg stub.
+
 ## [15.1.40] - 2026-12-16
 
 ### Added
