@@ -9,6 +9,11 @@
 # - `FreeBSD::Host.load` / `.uptime` / `.boot_time` / `.ncpu`
 # - `FreeBSD::Host::ProcessSampler` — `%cpu` and RSS of processes, over
 #   the interval between two samples
+# - `FreeBSD::Host.disks` — a `DiskSampler`: per-disk bytes/s, ops/s, busy
+#   percent and latency between two calls (libdevstat, iostat -x);
+#   `.disk_counters` for the raw counters
+# - `FreeBSD::Host.memory_zones` — the kernel's UMA zones (libmemstat,
+#   vmstat -z); `.swap_devices` — swap per device (swapinfo)
 #
 # ```
 # require "freebsd/host"
@@ -36,3 +41,5 @@ require "./host/errors"
 require "./host/api"
 require "./host/cpu"
 require "./host/process"
+require "./host/disk"
+require "./host/memzone"
