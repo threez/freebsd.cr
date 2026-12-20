@@ -34,6 +34,7 @@ class FreeBSD::Kqueue
 end
 
 require "./jail"
+require "./fiber_poll"
 require "./kqueue/errors"
 require "./kqueue/lib_kqueue"
 require "./kqueue/event"

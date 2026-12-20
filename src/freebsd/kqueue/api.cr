@@ -240,7 +240,7 @@ class FreeBSD::Kqueue
   end
 
   # Polls, and while nothing is pending waits for the kqueue descriptor to
-  # become readable (through the event loop), until *timeout*.
+  # become readable (`FiberPoll`, so other fibers run), until *timeout*.
   private def collect(timeout : Time::Span?, max : Int32) : Array(Event)
     {% if flag?(:freebsd) %}
       deadline = timeout.try { |span| Kqueue.now + span }
@@ -255,16 +255,12 @@ class FreeBSD::Kqueue
           remaining = deadline - Kqueue.now
           return [] of Event if remaining <= Time::Span.zero
         end
-        file = io
-        file.read_timeout = remaining
-        begin
-          Crystal::EventLoop.current.wait_readable(file)
-        rescue IO::TimeoutError
+        case FiberPoll.wait(io.fd, remaining) { @closed }
+        when .closed?
+          return [] of Event
+        when .timeout?
           return [] of Event if (n = poll(buffer, max)) == 0
           return buffer.to_slice(n).map { |ev| to_event(ev) }.to_a
-        rescue ex : IO::Error
-          return [] of Event if @closed
-          raise ex
         end
       end
     {% else %}

@@ -24,6 +24,7 @@ class FreeBSD::Inotify
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./fiber_poll"
 require "./inotify/errors"
 require "./inotify/lib_inotify"
 require "./inotify/event"

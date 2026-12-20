@@ -141,18 +141,28 @@ class FreeBSD::Inotify
   end
 
   private def read_events(timeout : Time::Span?) : Array(Event)
-    return [] of Event if @closed
-    file = io
-    file.read_timeout = timeout
-    count = file.read(@buffer)
-    return [] of Event if count == 0
-    events = Event.parse(@buffer[0, count], @watches)
-    events.each { |event| @watches.delete(event.wd) if event.ignored? }
-    events
-  rescue IO::TimeoutError
-    [] of Event
-  rescue ex : IO::Error
-    return [] of Event if @closed
-    raise Error.from_errno("read", "inotify", ex.os_error.as?(Errno) || Errno::EIO)
+    {% if flag?(:freebsd) %}
+      loop do
+        return [] of Event if @closed
+        fd = io.fd
+        count = LibC.read(fd, @buffer.to_unsafe, @buffer.size)
+        if count > 0
+          events = Event.parse(@buffer[0, count], @watches)
+          events.each { |event| @watches.delete(event.wd) if event.ignored? }
+          return events
+        end
+        return [] of Event if count == 0
+        errno = Errno.value
+        next if errno.eintr?
+        return [] of Event if @closed
+        raise Error.from_errno("read", "inotify", errno) unless errno.eagain?
+        case FiberPoll.wait(fd, timeout) { @closed }
+        when .closed?, .timeout?
+          return [] of Event
+        end
+      end
+    {% else %}
+      raise UnsupportedPlatformError.new
+    {% end %}
   end
 end
