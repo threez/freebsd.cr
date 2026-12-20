@@ -12,6 +12,9 @@
 # - `FreeBSD::ZFS::Pool` — list pools, read status, properties and the
 #   vdev tree, scrub, and create / export / import / destroy pools (with a
 #   layout DSL, `PoolSpec`)
+# - `FreeBSD::ZFS::Template` — golden-image volumes cloned per machine, with
+#   `Volume#dependents` / `#release_dependents` / `#grow_to` / `#wait_device`
+#   and `ZFS.parse_size` / `.format_size`
 # - `FreeBSD::ZFS.describe` / `.catalogue` — the property catalogue
 #
 # Property names and values use zfs(8) syntax (`"compression"`, `"10G"`,
@@ -48,6 +51,7 @@ require "./zfs/types"
 require "./zfs/properties"
 require "./zfs/dataset"
 require "./zfs/snapshot"
+require "./zfs/template"
 require "./zfs/api"
 require "./zfs/pool"
 require "./zfs/pool_spec"
