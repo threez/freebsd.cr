@@ -78,9 +78,9 @@ image.extract(path, io) { |written| ... }    # any IO, block gets bytes written
 ```
 
 The xz stream is decoded by libarchive (`freebsd/archive`) in 256 KiB blocks.
-The destination must be at least as large as the raw image (typically 5 GiB
-for BASIC-CLOUDINIT, a sparse file or a zvol; grow it afterwards with
-`growfs`). Input that is not xz raises `Archive::ReadError`.
+The destination must be at least as large as the raw image (a file, or a
+zvol sized for it; grow the file system afterwards, the CLOUDINIT images do
+it at first boot). Input that is not xz raises `Archive::ReadError`.
 
 ## Specs
 
