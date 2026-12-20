@@ -2,8 +2,8 @@ require "./spec_helper"
 
 # Checks the pfsync and ovpn structs and ioctl numbers against the system
 # headers.
-describe "FreeBSD::Net pfsync kernel interface layout" do
-  it "matches <net/if_pfsync.h>" do
+describe "FreeBSD::Net pfsync / ovpn kernel interface layout" do
+  it "matches <net/if_pfsync.h> and <net/if_ovpn.h>" do
     {% unless flag?(:freebsd) %}
       pending!("FreeBSD only")
     {% end %}
@@ -21,6 +21,7 @@ describe "FreeBSD::Net pfsync kernel interface layout" do
         #include <sys/sockio.h>
         #include <net/if.h>
         #include <net/if_pfsync.h>
+        #include <net/if_ovpn.h>
         #include <stdio.h>
         #include <stddef.h>
         #define S(n, t) printf("%s %zu\n", n, sizeof(struct t))
@@ -34,6 +35,13 @@ describe "FreeBSD::Net pfsync kernel interface layout" do
           O("Pfsyncstats.oerrors", pfsyncstats, pfsyncs_oerrors); O("Pfsyncstats.badauth", pfsyncstats, pfsyncs_badauth);
           I(SIOCSETPFSYNC); I(SIOCGETPFSYNC); I(SIOCSETPFSYNCNV); I(SIOCGETPFSYNCNV);
           I(PFSYNC_ACT_MAX); I(PFSYNCF_OK); I(PFSYNCF_DEFER); I(PFSYNC_ACT_UPD_1500);
+          I(OVPN_NEW_PEER); I(OVPN_DEL_PEER); I(OVPN_GET_STATS); I(OVPN_NEW_KEY); I(OVPN_SWAP_KEYS);
+          I(OVPN_DEL_KEY); I(OVPN_SET_PEER); I(OVPN_START_VPN); I(OVPN_POLL_PKT); I(OVPN_GET_PKT);
+          I(OVPN_SET_IFMODE); I(OVPN_GET_PEER_STATS); I(OVPN_MAX_REQUEST_SIZE);
+          I(OVPN_NOTIF_DEL_PEER); I(OVPN_NOTIF_ROTATE_KEY); I(OVPN_NOTIF_FLOAT);
+          I(OVPN_DEL_REASON_REQUESTED); I(OVPN_DEL_REASON_TIMEOUT);
+          I(OVPN_KEY_SLOT_PRIMARY); I(OVPN_KEY_SLOT_SECONDARY);
+          I(IFF_POINTOPOINT); I(IFF_BROADCAST); I(IFF_MULTICAST);
           return 0;
         }
         C
@@ -56,6 +64,30 @@ describe "FreeBSD::Net pfsync kernel interface layout" do
       lines["SIOCGETPFSYNC"].should eq(FreeBSD::Net::IOC::SIOCGETPFSYNC)
       lines["SIOCSETPFSYNCNV"].should eq(FreeBSD::Net::IOC::SIOCSETPFSYNCNV)
       lines["SIOCGETPFSYNCNV"].should eq(FreeBSD::Net::IOC::SIOCGETPFSYNCNV)
+
+      lines["OVPN_NEW_PEER"].should eq(FreeBSD::Net::Ovpn::Command::NewPeer.value)
+      lines["OVPN_DEL_PEER"].should eq(FreeBSD::Net::Ovpn::Command::DelPeer.value)
+      lines["OVPN_GET_STATS"].should eq(FreeBSD::Net::Ovpn::Command::GetStats.value)
+      lines["OVPN_NEW_KEY"].should eq(FreeBSD::Net::Ovpn::Command::NewKey.value)
+      lines["OVPN_SWAP_KEYS"].should eq(FreeBSD::Net::Ovpn::Command::SwapKeys.value)
+      lines["OVPN_DEL_KEY"].should eq(FreeBSD::Net::Ovpn::Command::DelKey.value)
+      lines["OVPN_SET_PEER"].should eq(FreeBSD::Net::Ovpn::Command::SetPeer.value)
+      lines["OVPN_START_VPN"].should eq(FreeBSD::Net::Ovpn::Command::StartVpn.value)
+      lines["OVPN_POLL_PKT"].should eq(FreeBSD::Net::Ovpn::Command::PollPkt.value)
+      lines["OVPN_GET_PKT"].should eq(FreeBSD::Net::Ovpn::Command::GetPkt.value)
+      lines["OVPN_SET_IFMODE"].should eq(FreeBSD::Net::Ovpn::Command::SetIfmode.value)
+      lines["OVPN_GET_PEER_STATS"].should eq(FreeBSD::Net::Ovpn::Command::GetPeerStats.value)
+      lines["OVPN_MAX_REQUEST_SIZE"].should eq(FreeBSD::Net::Ovpn::MAX_REQUEST_SIZE)
+      lines["OVPN_NOTIF_DEL_PEER"].should eq(FreeBSD::Net::Ovpn::NotificationType::DelPeer.value)
+      lines["OVPN_NOTIF_ROTATE_KEY"].should eq(FreeBSD::Net::Ovpn::NotificationType::RotateKey.value)
+      lines["OVPN_NOTIF_FLOAT"].should eq(FreeBSD::Net::Ovpn::NotificationType::Float.value)
+      lines["OVPN_DEL_REASON_REQUESTED"].should eq(FreeBSD::Net::Ovpn::DelReason::Requested.value)
+      lines["OVPN_DEL_REASON_TIMEOUT"].should eq(FreeBSD::Net::Ovpn::DelReason::Timeout.value)
+      lines["OVPN_KEY_SLOT_PRIMARY"].should eq(FreeBSD::Net::Ovpn::KeySlot::Primary.value)
+      lines["OVPN_KEY_SLOT_SECONDARY"].should eq(FreeBSD::Net::Ovpn::KeySlot::Secondary.value)
+      lines["IFF_POINTOPOINT"].should eq(FreeBSD::Net::Ovpn::IFF_POINTOPOINT)
+      lines["IFF_BROADCAST"].should eq(FreeBSD::Net::Ovpn::IFF_BROADCAST)
+      lines["IFF_MULTICAST"].should eq(FreeBSD::Net::Ovpn::IFF_MULTICAST)
     ensure
       FileUtils.rm_rf(dir) if dir
     end
