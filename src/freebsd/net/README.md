@@ -347,6 +347,41 @@ FreeBSD::Jail.create "vpn" do
 end
 ```
 
+## pfsync
+
+pfsync(4) synchronises the pf state table of a redundant firewall pair
+(together with carp). `Net.create(:pfsync)` loads `pfsync` (and `pf`, which
+it depends on) and creates `pfsync0`, the only one per vnet. Settings go
+through pfsync's nvlist ioctls (`SIOCSETPFSYNCNV` / `SIOCGETPFSYNCNV`):
+
+```crystal
+pfsync = FreeBSD::Net.create(:pfsync) do
+  syncdev "em1"           # or an Interface; nil stops synchronising
+  syncpeer "10.0.0.2"     # unicast (for example over ipsec's enc0); nil: the multicast group
+  maxupd 128              # updates of a state before a packet is sent (0..255)
+  defer true              # hold a new state's first packet until the peer acked
+  pfsync_version 1400     # message format for a peer on an older release
+  up
+end
+
+config = pfsync.pfsync    # ifconfig pfsync0
+config.syncdev            # => "em1"
+config.syncpeer           # => 10.0.0.2/32 (an IPAddress)
+config.maxupdates, config.defer?, config.multicast?, config.version
+
+pfsync.configure_pfsync { maxupd 64 }   # keeps the rest of the configuration
+FreeBSD::Net::PfSync.stats              # net.pfsync.stats, no root needed
+  .output_packets
+FreeBSD::Net::PfSync.stats.received("upd_c")
+```
+
+The kernel replaces the whole configuration on every request and ignores
+a request that lacks `maxupdates`, `flags` or `version`, so changes are sent
+on top of the current settings. It also ignores errors in the sync peer
+and keeps the old peer when none is sent, so `syncpeer nil` goes back to
+the group by sending 0.0.0.0. A sync peer is a host address; link-local
+IPv6 zones are not set.
+
 ## Jails
 
 An interface can be moved into a vnet jail, where it disappears from the

@@ -106,6 +106,41 @@ module FreeBSD::Net
       @wireguard_settings = settings
     end
 
+    # --- pfsync (see `PfSync::Settings`) --------------------------------------
+
+    # The pfsync changes recorded so far (nil when there are none).
+    getter pfsync_settings : PfSync::Settings? = nil
+
+    private def pfsync : PfSync::Settings
+      @pfsync_settings ||= PfSync::Settings.new
+    end
+
+    # The interface pfsync sends states on (nil stops synchronising).
+    def syncdev(value : (String | Interface)?) : Nil
+      pfsync.syncdev(value)
+    end
+
+    # Where pfsync sends states: a unicast host or a multicast group (nil:
+    # the default group).
+    def syncpeer(value : (String | IPAddress)?) : Nil
+      pfsync.syncpeer(value)
+    end
+
+    # Updates of one state before pfsync sends them (0..255).
+    def maxupd(value : Int) : Nil
+      pfsync.maxupd(value)
+    end
+
+    # Hold a new state's first packet until the peer acknowledged it.
+    def defer(value : Bool = true) : Nil
+      pfsync.defer(value)
+    end
+
+    # The pfsync message format: 0, 1301, 1400 or 1500.
+    def pfsync_version(value : Int) : Nil
+      pfsync.pfsync_version(value)
+    end
+
     # :nodoc:
     def apply(iface : Interface) : Interface
       if new_name = @new_name
@@ -119,6 +154,7 @@ module FreeBSD::Net
       apply_bridge(iface)
       apply_bridge_vlans(iface)
       @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
+      @pfsync_settings.try { |settings| iface.configure_pfsync(settings) unless settings.empty? }
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }
       case @state
