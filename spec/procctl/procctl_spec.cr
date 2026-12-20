@@ -1,5 +1,9 @@
 require "./spec_helper"
 
+lib LibC
+  fun setsid : PidT
+end
+
 private alias P = FreeBSD::Procctl
 
 describe "FreeBSD::Procctl" do
@@ -184,7 +188,7 @@ describe "FreeBSD::Procctl" do
           # member, and the child shares the test runner's group (trapcap on
           # the runner would make every fixture it starts die with SIGTRAP
           # at its first capability violation).
-          LibC.setpgid(0, 0).should eq(0)
+          (LibC.setsid > 0).should be_true # a new session: its own group
           P.set_trapcap(true, P::Target.group(LibC.getpgid(0)))
           P.trapcap?.should be_true
         end
