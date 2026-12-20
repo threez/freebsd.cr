@@ -25,7 +25,7 @@ jobs:
 
   spec:
     runs-on: ubuntu-latest
-    name: FreeBSD 15.1 spec
+    name: FreeBSD 15.2 spec
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -34,7 +34,7 @@ jobs:
       - name: Run specs in a FreeBSD VM
         uses: vmactions/freebsd-vm@v1
         with:
-          release: "15.1"
+          release: "15.2"
           usesh: true
           # Install the Crystal toolchain. shard.yml requires Crystal >= 1.19.1;
           # the FreeBSD `crystal` package provides a compatible version.

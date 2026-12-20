@@ -4,7 +4,7 @@ require "../../src/freebsd/fstab"
 
 private alias F = FreeBSD::Fstab
 
-SAMPLE = <<-FSTAB
+FSTAB_SAMPLE = <<-FSTAB
   # Device      Mountpoint  FStype  Options              Dump Pass#
   /dev/ada0p2   /           ufs     rw                   1    1
   /dev/ada0p3   none        swap    sw                   0    0
@@ -30,7 +30,7 @@ end
 
 describe FreeBSD::Fstab do
   it "parses entries with typed fields" do
-    table = F.parse(SAMPLE)
+    table = F.parse(FSTAB_SAMPLE)
     root = table.find_file("/").not_nil!
     root.spec.should eq("/dev/ada0p2")
     root.vfstype.should eq("ufs")
@@ -54,30 +54,30 @@ describe FreeBSD::Fstab do
   end
 
   it "decodes vis encoded fields" do
-    F.parse(SAMPLE).find_file("/a b").not_nil!.spec.should eq("/dev/x")
+    F.parse(FSTAB_SAMPLE).find_file("/a b").not_nil!.spec.should eq("/dev/x")
     F::Vis.decode("a\\040b\\\\c\\tx\\sy").should eq("a b\\c\tx y")
     F::Vis.encode("a b\\c\td").should eq("a\\040b\\134c\\011d")
     F::Vis.decode(F::Vis.encode("sp ace/\t/\\/é")).should eq("sp ace/\t/\\/é")
   end
 
   it "keeps the lines getfsent rejects and reports them" do
-    table = F.parse(SAMPLE)
+    table = F.parse(FSTAB_SAMPLE)
     rejected = table.rejected
     rejected.map(&.[0]).should eq([7, 10])
     rejected[0][2].should contain("rw, ro")
     rejected[1][2].should contain("four fields")
-    table.to_s.should eq(SAMPLE)
+    table.to_s.should eq(FSTAB_SAMPLE)
   end
 
   it "raises on rejected lines in strict mode" do
-    error = expect_raises(F::ParseError) { F.parse(SAMPLE, strict: true) }
+    error = expect_raises(F::ParseError) { F.parse(FSTAB_SAMPLE, strict: true) }
     error.line_number.should eq(7)
     error.line.should contain("noauto")
     error.message.to_s.should contain("fstab:7")
   end
 
   it "classifies entries" do
-    table = F.parse(SAMPLE)
+    table = F.parse(FSTAB_SAMPLE)
     table.mountable.map(&.file).should eq(["/", "/tmp", "/net", "/data"])
     table.swap.map(&.spec).should eq(["/dev/ada0p3"])
     table.find_file("/z").not_nil!.kind.should eq(F::Kind::XX)
@@ -86,22 +86,22 @@ describe FreeBSD::Fstab do
   end
 
   it "round-trips byte for byte, with and without a final newline" do
-    F.parse(SAMPLE).to_s.should eq(SAMPLE)
-    F.parse(SAMPLE + "\n").to_s.should eq(SAMPLE + "\n")
+    F.parse(FSTAB_SAMPLE).to_s.should eq(FSTAB_SAMPLE)
+    F.parse(FSTAB_SAMPLE + "\n").to_s.should eq(FSTAB_SAMPLE + "\n")
     F.parse("").to_s.should eq("")
   end
 
   it "rewrites only the entries that changed" do
-    table = F.parse(SAMPLE)
+    table = F.parse(FSTAB_SAMPLE)
     table.find_file("/tmp").not_nil!.set_option("size", "2g")
     table.find_file("/").not_nil!.passno = 1 # no change
     table.find_file("/net").not_nil!.set_option("noauto")
     lines = table.to_s.lines
-    lines[0].should eq(SAMPLE.lines[0])
-    lines[1].should eq(SAMPLE.lines[1])
+    lines[0].should eq(FSTAB_SAMPLE.lines[0])
+    lines[1].should eq(FSTAB_SAMPLE.lines[1])
     lines[4].should eq("tmpfs\t/tmp\ttmpfs\trw,size=2g,mode=1777\t0\t0")
     lines[8].should eq("host:/export\t/net\tnfs\trw,late,noauto\t0\t0")
-    lines[9].should eq(SAMPLE.lines[9])
+    lines[9].should eq(FSTAB_SAMPLE.lines[9])
   end
 
   it "adds, replaces and deletes entries" do
@@ -135,7 +135,7 @@ describe FreeBSD::Fstab do
   it "writes atomically and only when the text changed" do
     with_dir do |dir|
       path = File.join(dir, "fstab")
-      File.write(path, SAMPLE + "\n")
+      File.write(path, FSTAB_SAMPLE + "\n")
       File.chmod(path, 0o640)
       table = F.read(path)
       table.write.should be_false # unchanged
@@ -164,7 +164,7 @@ describe FreeBSD::Fstab do
     it "agrees with getfsent(3) on what is an entry" do
       with_dir do |dir|
         path = File.join(dir, "fstab")
-        File.write(path, SAMPLE + "\n")
+        File.write(path, FSTAB_SAMPLE + "\n")
         LibC.setfstab(path)
         LibC.setfsent
         theirs = [] of Array(String)

@@ -3,7 +3,7 @@ require "file_utils"
 
 private alias L = FreeBSD::Kenv::LoaderConf
 
-private SAMPLE = <<-CONF
+private LOADER_SAMPLE = <<-CONF
   # boot options
   autoboot_delay="5"   # seconds
   kern.racct.enable=1 # accounting
@@ -14,7 +14,7 @@ private SAMPLE = <<-CONF
 
 describe FreeBSD::Kenv::LoaderConf do
   it "parses assignments, quoted and bare, ignoring comments" do
-    conf = L.parse(SAMPLE + "\n")
+    conf = L.parse(LOADER_SAMPLE + "\n")
     conf.get?("autoboot_delay").should eq("5")
     conf.get?("kern.racct.enable").should eq("1")
     conf["net.fibs"].should eq("2")
@@ -29,18 +29,18 @@ describe FreeBSD::Kenv::LoaderConf do
   end
 
   it "round-trips text unchanged" do
-    L.parse(SAMPLE + "\n").to_s.should eq(SAMPLE + "\n")
+    L.parse(LOADER_SAMPLE + "\n").to_s.should eq(LOADER_SAMPLE + "\n")
     L.parse("").to_s.should eq("")
   end
 
   it "leaves a line alone when the value is already set" do
-    conf = L.parse(SAMPLE + "\n")
+    conf = L.parse(LOADER_SAMPLE + "\n")
     conf.set("autoboot_delay", "5").should be_false
-    conf.to_s.should eq(SAMPLE + "\n")
+    conf.to_s.should eq(LOADER_SAMPLE + "\n")
   end
 
   it "rewrites a changed assignment keeping other lines" do
-    conf = L.parse(SAMPLE + "\n")
+    conf = L.parse(LOADER_SAMPLE + "\n")
     conf.set("autoboot_delay", "10").should be_true
     conf.lines[1].should eq(%(autoboot_delay="10"))
     conf.lines.size.should eq(6)
