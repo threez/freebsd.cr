@@ -35,7 +35,8 @@ describe "FreeBSD::Sandbox.define compose" do
         break if line == "done"
       end
       reader.close
-      process.wait.success?.should be_true
+      status = process.wait
+      fail "fixture exited #{status.inspect} (#{status.exit_reason}); output:\n#{lines.join("\n")}" unless status.success?
 
       out = lines.join('\n')
       out.should contain("net-installed")
