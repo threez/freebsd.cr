@@ -246,6 +246,33 @@ Each stream has its own position and its own libzfs handle. Following
 polls without blocking other fibers; `Events#close` from another fiber
 ends it. `Event#attributes` holds every field of the event.
 
+## Templates and clones
+
+`ZFS::Template` packages the golden-image flow: a sparse volume with
+`volmode=dev`, filled once, snapshotted (`@golden`) and cloned per machine.
+
+```crystal
+tpl = FreeBSD::ZFS::Template.create("tank/tpl/debian", "20G") do |dev|
+  File.open("debian.raw") { |img| IO.copy(img, dev) }
+end                                   # half-made volumes are destroyed on error
+vm = tpl.clone("tank/vm/web1", size: "40G")  # grown, device node ready
+tpl.clones                            # => ["tank/vm/web1"]
+```
+
+Clones pin their origin snapshot. For volumes:
+
+```crystal
+vol.dependents                   # => {"tank/v@s1" => ["tank/c1"], ...}
+vol.rollback_blockers("s1")      # cloned snapshots a destroy_newer rollback would destroy
+vol.release_dependents           # promote clones until none are left; returns moved snapshots
+vol.grow_to("40G")               # InvalidError if smaller (never shrinks)
+vol.wait_device(5.seconds)       # /dev/zvol nodes appear asynchronously
+snap.pending_delete?             # destroyed with defer: true but still pinned
+```
+
+`release_dependents` checks for snapshot name clashes first and raises
+`ExistsError` instead of letting `zfs promote` fail halfway.
+
 ## Jails
 
 A filesystem with `jailed=on` can be handed to a jail, where it can then be

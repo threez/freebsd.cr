@@ -62,6 +62,13 @@ module FreeBSD::ZFS
       clone(target, parents: parents, mount: mount, properties: props)
     end
 
+    # True when the snapshot was destroyed with `defer: true` but is still
+    # pinned by a clone or a hold (`defer_destroy=on`). It goes away on its
+    # own once the last clone or hold is gone.
+    def pending_delete? : Bool
+      int("defer_destroy") != 0
+    end
+
     # Datasets cloned from this snapshot.
     def clones : Array(String)
       (get("clones") || "").split(',', remove_empty: true)
