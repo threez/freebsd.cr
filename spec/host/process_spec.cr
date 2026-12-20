@@ -76,6 +76,10 @@ describe FreeBSD::Host::ProcessSampler do
     sampler = H::ProcessSampler.new
     child = Process.new("/bin/sleep", ["30"])
     begin
+      sampler.sample(child.pid).not_nil!
+      sleep 300.milliseconds
+      # The first sample is the lifetime average, which a fresh fork's exec
+      # work dominates; an idle process is idle over a real interval.
       usage = sampler.sample(child.pid).not_nil!
       usage.command.should eq("sleep")
       usage.cpu_percent.should be < 50.0

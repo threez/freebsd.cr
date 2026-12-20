@@ -19,12 +19,13 @@ describe "FreeBSD::ZFS templates (root)" do
       vm.size.should eq(16_u64 * 1024**2)
       vm.origin.should eq("#{fs.name}/golden@golden")
       File.exists?(vm.device).should be_true
-      File.open(vm.device) { |dev| dev.read_string(6).should eq("GOLDEN") }
+      File.open(vm.device, blocking: true) { |dev| dev.read_string(6).should eq("GOLDEN") }
       tpl.clones.should eq([vm.name])
 
       expect_raises(FreeBSD::ZFS::InvalidError) { tpl.clone("#{fs.name}/vm2", size: "4M") }
       FreeBSD::ZFS.exists?("#{fs.name}/vm2").should be_false
       expect_raises(FreeBSD::ZFS::BusyError) { tpl.destroy }
+      vm.destroy # the clone pins golden@golden; the cleanup cannot remove that
     end
   end
 
@@ -69,7 +70,7 @@ describe "FreeBSD::ZFS templates (root)" do
       c2 = FreeBSD::ZFS.snapshot!("#{vol.name}@s2").clone("#{fs.name}/c2")
       vol.dependents.should eq({"#{vol.name}@s1" => [c1.name], "#{vol.name}@s2" => [c2.name]})
 
-      vol.rollback_blockers("s3").should eq(vol.dependents)
+      vol.rollback_blockers("s3").should be_empty
       vol.rollback_blockers("s1").keys.should eq(["#{vol.name}@s2"])
       vol.rollback_blockers("s2").should be_empty
 

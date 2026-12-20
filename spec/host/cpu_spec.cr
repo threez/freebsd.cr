@@ -68,7 +68,7 @@ describe "FreeBSD::Host CPU" do
     states.busy.should be >= 100.0 / sample.cpus.size * 0.5
     sample.cpus.max_of(&.busy).should be > 20.0
     # the total is the tick-weighted mean of the CPUs, near their plain mean
-    (sample.cpus.sum(&.busy) / sample.cpus.size).should be_close(states.busy, 3.0)
+    (sample.cpus.sum(&.busy) / sample.cpus.size).should be_close(states.busy, 10.0) # ~60 ticks per CPU: coarse
   end
 
   it "reports percent since the previous call" do

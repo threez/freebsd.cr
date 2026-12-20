@@ -59,7 +59,7 @@ module FreeBSD::ZFS
       volume = ZFS.create_volume(name, size, sparse: sparse, properties: with_volmode(properties))
       begin
         volume.wait_device
-        File.open(volume.device, "r+") do |dev|
+        File.open(volume.device, "r+", blocking: true) do |dev| # zvol cdevs reject fcntl(F_SETFL)
           yield dev
           dev.flush
           dev.fsync
@@ -147,6 +147,9 @@ module FreeBSD::ZFS
     # first to keep them.
     def destroy : Nil
       volume.destroy(recursive: true)
+    rescue ex : ExistsError
+      # libzfs reports a snapshot that still has clones as EEXIST.
+      raise BusyError.new("zfs_destroy", "cannot destroy template '#{name}': it has clones (#{ex.message})")
     end
 
     def exists? : Bool
