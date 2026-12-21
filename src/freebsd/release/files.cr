@@ -33,6 +33,15 @@ module FreeBSD::Release
       Identity.of(stat)
     end
 
+    # *name* must be one plain file name: not empty, no `/`, not `.` or
+    # `..`, no NUL. Raises `ArgumentError`.
+    def self.check_name!(name : String) : String
+      if name.empty? || name.includes?('/') || name.includes?('\0') || name.in?(".", "..")
+        raise ArgumentError.new("not a plain file name: #{name.inspect}")
+      end
+      name
+    end
+
     # Opens *path* read-only without following a symlink in the last
     # component. nil when it is missing, a symlink or not a regular file.
     def self.open_regular(path : String, follow_symlinks : Bool = false) : IO::FileDescriptor?
