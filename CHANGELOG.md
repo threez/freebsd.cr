@@ -56,12 +56,41 @@ applicable).
 - **`Pool.create`** raises `BusyError` for a device that is a mount source or active swap (or whose
   partition parent or child is), in addition to a ZFS label; `force: true` overrides.
 - `add_user(create_home: true)` removes the home, account and group it created when a later step fails.
+- **Privsep wire version 2.** Edges speak pure libnv nvlist messages (what `nvlist_send`/`nvlist_recv`
+  produce), so a C client using libnv can talk to a service; the frame header became the keys `_kind`,
+  `_id`, `_op`, `_process`, `_api`, `_wire`. Ops are names (`String`), not numbers: `Dispatcher#dispatch`,
+  `Edge#call`/`emit`/`send_control` and the event/control blocks take the rpc or event name. A raw
+  `Edge#call` payload must be a packed nvlist or empty. `max_frame` bounds the whole message. The receiver
+  reads libnv's header itself and checks size and descriptor count before allocating (libnv's own
+  `nvlist_recv` allocates what the header says). Old and new peers do not talk to each other.
+- **`Privsep.service` is namespace-aware** (declare it inside a module; types in signatures are relative to
+  it). Record types passed over the wire include `FreeBSD::Privsep::Fields` (signed and unsigned ints,
+  Float64, Bool, String, Bytes, enums by member name, Time, `Array(T)`, `Hash(String, T)`, nested records,
+  nilable of all of them; element count capped at 65536); `NVList::Serializable` records still work but
+  support fewer field types.
+- **`serves Api, with: Handler`** takes `args: {...}`, a factory proc, or a per-edge factory
+  `->(edge : Privsep::Edge) { Handler.new(edge) }`; a graph process can be `sandbox false` (privileged, no
+  `cap_enter`, announced on stderr); `error Name, ..., benign: true` does not spend the error budget.
 - **From 15.1.43, restated:** secure defaults with opt-outs for files (`SymlinkError`), `Users`,
   `PF.flush(anchor)`, `ZFS.receive`/`Pool.import`, OCI `Policy`, Casper services, `Kld.load`, `Reaper`
   and more: see the 15.1.43 entry.
 
 ### Added
 
+- **Service processes** (`require "freebsd/services"`, or one by one): `Services::Archive`, `Release`,
+  `CloudInit`, `RcConf`, `RcService`, `Host`, `Unbound`, `Zfs`, `Pkg` and `Sqlite`. Each is a privsep service
+  with an nvlist-only API, deny-all defaults, narrow-only limits where it makes sense, a README and a
+  `THREAT.md`; sandboxed with Capsicum where the work allows it, root or unprivileged without `cap_enter`
+  where it does not (rc_service, zfs, pkg, release, host). The SQLite service works in WAL mode inside
+  capability mode (named statements, or ad-hoc SQL behind an authorizer; one session per client edge,
+  rolled back on disconnect).
+- `Privsep::Daemon.run` and `Api::Client.connect`: a service as a standalone daemon on a Unix socket (peer
+  uid/gid allow-lists checked before the handshake, client cap, per-client limits);
+  `Privsep::Allow`, `NameList`, `NumberList` for narrow-only allow-lists; `Edge#credentials`;
+  `on_edge_opened` / `on_edge_closed`.
+- `SafeFS` descriptor-rooted variants (`write_file_at`, `read_file_at`, `remove_tree_at`, `list_at`, ...),
+  `CloudInit.rearm_at`, `RC::Conf::Roots`, `Unbound::Control.at` / `.connected`, `Archive::Reader`
+  `filters:`, Release `url_check:` and `download_file_at`.
 - `SafeFS.open_beneath`: open once below a root without following the last component, for the
   descriptor forms of `ACL`, `ExtAttr`, `FileFlags`.
 - `Capsicum.open_descriptors`, `Capsicum.close_inherited` and the `close_inherited:`/`keep:` options of

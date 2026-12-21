@@ -27,6 +27,7 @@ Actors and trust boundaries:
 | Bundles and images | the host | OCI `config.json`, release images and mirrors, archives, ZFS send streams, pool metadata on disks |
 | Kernel and daemons | the library | replies from the kernel (nvlist, netlink, sysctl) and from devd, unbound and pkg are trusted for form but not for sizes and strings |
 | Sandboxed children | the main process | privsep and casper children and helpers after `cap_enter`: a compromised child must not forge audit records, exhaust the main process or reach its siblings |
+| Service clients | the service process | whoever can reach a service's socket or edge (a sandboxed worker, another uid): it may send any command, flood, hold sessions open and probe errors; it must get nothing the service's allow-lists do not grant |
 | Local users | root | other local users who can write to a directory the library writes in (`/tmp`, shared state roots) |
 
 Out of scope: a malicious root caller (the library does what root asks), kernel
@@ -77,7 +78,14 @@ The fixes follow a small set of rules, so a reader can check a module against th
    covers the whole `LD_*` family; a sandboxed child cannot choose the identity it is audited under.
 8. **Secrets.** Key and password handling is documented where memory cannot be wiped (Crystal strings,
    libnv copies); files that hold secrets are created 0600 and a key file that others can read is refused.
-9. **Every control has a test that runs the attack.** Each finding's `Test` line names the spec. Specs
+9. **Risky work runs in service processes with an nvlist-only API** (`src/freebsd/services/`, the libcasper model).
+   A service is a privsep service: it speaks pure libnv nvlist messages (a C client using libnv can talk to it),
+   starts with every allow-list empty (deny everything), takes files only as descriptors it was given, and
+   narrows its limits but never widens them. Where its work allows it, the process runs in Capsicum capability
+   mode; the few that must exec, open `/dev/zfs` or reach the network run without `cap_enter` (`sandbox false`)
+   and say so loudly. A daemon checks the peer's uid/gid before the handshake, and per-edge state is rolled
+   back when the client goes away. See [Service processes](#service-processes).
+10. **Every control has a test that runs the attack.** Each finding's `Test` line names the spec. Specs
    that need root, a pool or a live kernel are marked, and are the first place to look after a kernel
    upgrade.
 
@@ -273,6 +281,29 @@ Each module keeps its own findings and controls next to its README; this file ke
 | SBX-16 | info | partly-fixed | this file | Smaller items |
 | SYS-14 | info | accepted | [inotify](src/freebsd/inotify/THREAT.md) | Inotify events report a path string, not the object that was watched |
 | SYS-15 | info | fixed | [kqueue](src/freebsd/kqueue/THREAT.md) | Kqueue max event count and fiber polling have no upper bound (callers only) |
+
+## Service processes
+
+Each service is its own process with an nvlist-only API (see Controls, rule 9). Module notes: the
+`THREAT.md` next to each README; the protocol and process kinds are in
+[`privsep/THREAT.md`](src/freebsd/privsep/THREAT.md) (SVC-1 to SVC-10).
+
+| Service | Process | Why | Notes |
+|---|---|---|---|
+| [archive](src/freebsd/services/archive/THREAT.md) | Capsicum, no privileges | parses untrusted archives; works only on descriptors it is given | limits: filters, entries, entry size, total bytes (decompression bombs); CPU and memory per call must be bounded by the launcher (rlimits) |
+| [release](src/freebsd/services/release/THREAT.md) | unprivileged, no `cap_enter` | needs the network | https-only mirror allow-list (also for redirects), version and size limits, destination only through a directory descriptor |
+| [cloud_init](src/freebsd/services/cloud_init/THREAT.md) | Capsicum | seed building is pure computation; `rearm` works through a rights-limited directory descriptor | in-memory ISO writer (libarchive's needs a path after `cap_enter`); plaintext passwords and private keys refused |
+| [rc_conf](src/freebsd/services/rc_conf/THREAT.md) | Capsicum | edits rc.conf through a directory descriptor | operator policy: `*_flags` and `*_program` allowed means code execution as root at the next service start |
+| [rc_service](src/freebsd/services/rc_service/THREAT.md) | root, no `cap_enter` | runs rc scripts (`exec`) | service-name and action allow-lists, bounded output; no script timeout; scripts of an untrusted root need the explicit trusted flag |
+| [host](src/freebsd/services/host/THREAT.md) | unprivileged, no `cap_enter` | sysctl, devstat, memstat and procstat do not work in capability mode | metric-group allow-list; `process_usage` for allowed uids/pids only (default none) |
+| [unbound](src/freebsd/services/unbound/THREAT.md) | Capsicum | control socket through `connectat` on a directory descriptor, conf.d through a directory descriptor | zone-suffix, record-type, TTL and record-count limits |
+| [zfs](src/freebsd/services/zfs/THREAT.md) | root, no `cap_enter` | libzfs opens `/dev/zfs` and zvol nodes by path | dataset-prefix containment, size and count caps, never mounts, send or receive; open risks SZ-3 (no pool quota), SZ-4 (a never-ending image pipe holds the lock) |
+| [pkg](src/freebsd/services/pkg/THREAT.md) | root, no `cap_enter` | runs package scripts, network, new paths | package-name and repository allow-lists, fixed jail or chroot target; open risk SP-1 (dependencies of an allowed package are not checked against the list) |
+| [sqlite](src/freebsd/services/sqlite/THREAT.md) | Capsicum | database held through a directory descriptor, WAL included | named statements by default, ad-hoc SQL behind an authorizer; one session per edge, rolled back on disconnect |
+
+Defaults to know: an empty `Handler` configuration allows nothing; a `limit` command can only narrow; refusals
+are declared `benign: true` errors so a probing client does not spend the error budget, while undeclared
+errors always count.
 
 ## General issues
 
