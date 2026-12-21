@@ -155,18 +155,20 @@ module FreeBSD::Release
 
     # Fetches and parses the CHECKSUM file. **Not signed**: see the module
     # documentation; only TLS vouches for it.
-    def fetch_checksums(algorithm : Algorithm = Algorithm::Sha256, *, timeout : Time::Span = Http::DEFAULT_TIMEOUT) : Checksums
-      Checksums.parse(Http.get_string(checksum_url(algorithm), timeout: timeout))
+    def fetch_checksums(algorithm : Algorithm = Algorithm::Sha256, *, timeout : Time::Span = Http::DEFAULT_TIMEOUT,
+                        url_check : UrlCheck? = nil) : Checksums
+      Checksums.parse(Http.get_string(checksum_url(algorithm), timeout: timeout, url_check: url_check))
     end
 
     # The checksum of this image from the mirror's CHECKSUM file.
-    def fetch_checksum(algorithm : Algorithm = Algorithm::Sha256, *, timeout : Time::Span = Http::DEFAULT_TIMEOUT) : Checksum
-      fetch_checksums(algorithm, timeout: timeout)[file_name]
+    def fetch_checksum(algorithm : Algorithm = Algorithm::Sha256, *, timeout : Time::Span = Http::DEFAULT_TIMEOUT,
+                       url_check : UrlCheck? = nil) : Checksum
+      fetch_checksums(algorithm, timeout: timeout, url_check: url_check)[file_name]
     end
 
     # The compressed size on the mirror (HEAD), nil when unknown.
-    def size(*, timeout : Time::Span = Http::DEFAULT_TIMEOUT) : Int64?
-      Http.content_length(url, timeout: timeout)
+    def size(*, timeout : Time::Span = Http::DEFAULT_TIMEOUT, url_check : UrlCheck? = nil) : Int64?
+      Http.content_length(url, timeout: timeout, url_check: url_check)
     end
 
     # Downloads the image into *directory* (created with mode 0700 when
@@ -191,9 +193,10 @@ module FreeBSD::Release
     def download(directory : String, *, verify : Bool = true, resume : Bool = true,
                  timeout : Time::Span = Http::DEFAULT_TIMEOUT, max_redirects : Int = Http::DEFAULT_REDIRECTS,
                  checksum : Checksum? = nil, progress : Progress? = nil,
-                 max_bytes : Int = Http::DEFAULT_MAX_DOWNLOAD, deadline : Time::Span? = nil) : String
+                 max_bytes : Int = Http::DEFAULT_MAX_DOWNLOAD, deadline : Time::Span? = nil,
+                 url_check : UrlCheck? = nil) : String
       download_file(directory, verify: verify, resume: resume, timeout: timeout, max_redirects: max_redirects,
-        checksum: checksum, progress: progress, max_bytes: max_bytes, deadline: deadline).close
+        checksum: checksum, progress: progress, max_bytes: max_bytes, deadline: deadline, url_check: url_check).close
       File.join(directory, file_name)
     end
 
@@ -204,25 +207,50 @@ module FreeBSD::Release
     def download_file(directory : String, *, verify : Bool = true, resume : Bool = true,
                       timeout : Time::Span = Http::DEFAULT_TIMEOUT, max_redirects : Int = Http::DEFAULT_REDIRECTS,
                       checksum : Checksum? = nil, progress : Progress? = nil,
-                      max_bytes : Int = Http::DEFAULT_MAX_DOWNLOAD, deadline : Time::Span? = nil) : IO::FileDescriptor
+                      max_bytes : Int = Http::DEFAULT_MAX_DOWNLOAD, deadline : Time::Span? = nil,
+                      url_check : UrlCheck? = nil) : IO::FileDescriptor
       Dir.mkdir_p(directory, 0o700)
       path = File.join(directory, file_name)
       expected = checksum
-      expected ||= fetch_checksum(timeout: timeout) if verify
-      if expected && (existing = Files.open_regular(path))
-        begin
-          if Checksum.of(existing, expected.algorithm) == expected
-            existing.rewind
-            return existing
-          end
-        rescue ex
-          existing.close
-          raise ex
-        end
-        existing.close
+      expected ||= fetch_checksum(timeout: timeout, url_check: url_check) if verify
+      if reused = verified_existing(expected, expected ? Files.open_regular(path) : nil)
+        return reused
       end
       Http.download_file(url, path, resume: resume, timeout: timeout, max_redirects: max_redirects,
-        progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: expected)
+        progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: expected, url_check: url_check)
+    end
+
+    # Like `#download_file`, for the directory descriptor *dir* (not closed):
+    # the image is `file_name` in it, and every file operation is relative
+    # to *dir*; no path is resolved and the directory is not created.
+    def download_file_at(dir : Int32, *, verify : Bool = true, resume : Bool = true,
+                         timeout : Time::Span = Http::DEFAULT_TIMEOUT, max_redirects : Int = Http::DEFAULT_REDIRECTS,
+                         checksum : Checksum? = nil, progress : Progress? = nil,
+                         max_bytes : Int = Http::DEFAULT_MAX_DOWNLOAD, deadline : Time::Span? = nil,
+                         url_check : UrlCheck? = nil) : IO::FileDescriptor
+      expected = checksum
+      expected ||= fetch_checksum(timeout: timeout, url_check: url_check) if verify
+      if reused = verified_existing(expected, expected ? Files.open_regular(dir, file_name) : nil)
+        return reused
+      end
+      Http.download_file_at(url, dir, file_name, resume: resume, timeout: timeout, max_redirects: max_redirects,
+        progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: expected, url_check: url_check)
+    end
+
+    # *existing* rewound when it matches *expected*, else closed and nil.
+    private def verified_existing(expected : Checksum?, existing : IO::FileDescriptor?) : IO::FileDescriptor?
+      return unless expected && existing
+      begin
+        if Checksum.of(existing, expected.algorithm) == expected
+          existing.rewind
+          return existing
+        end
+      rescue ex
+        existing.close
+        raise ex
+      end
+      existing.close
+      nil
     end
 
     # Decompresses the downloaded `.xz` at *source* into *destination*: a

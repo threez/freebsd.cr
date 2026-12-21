@@ -8,6 +8,11 @@ module FreeBSD::Release
   # total when the server told it.
   alias Progress = Int64, Int64? -> Nil
 
+  # Called with every URL before it is requested, the first one and each
+  # redirect target; raise (`DownloadError`) to refuse it. The service
+  # (`Services::Release`) uses it to pin the mirror host and `https`.
+  alias UrlCheck = String -> Nil
+
   # A small HTTP(S) downloader: redirects, resume, progress, timeouts.
   #
   # Safety properties (THREAT.md, CORE-7 / PKG-3 / PKG-4 / PKG-5):
@@ -38,7 +43,7 @@ module FreeBSD::Release
     # many redirects and a redirect from `https` to `http`.
     def self.get(url : String, headers : HTTP::Headers = HTTP::Headers.new, *,
                  timeout : Time::Span = DEFAULT_TIMEOUT, max_redirects : Int = DEFAULT_REDIRECTS,
-                 method : String = "GET", & : HTTP::Client::Response ->) : Nil
+                 method : String = "GET", url_check : UrlCheck? = nil, & : HTTP::Client::Response ->) : Nil
       current = url
       secure = false
       (max_redirects + 1).times do
@@ -49,6 +54,7 @@ module FreeBSD::Release
         if secure && uri.scheme == "http"
           raise DownloadError.new("refusing redirect from https to http: #{current}", current)
         end
+        url_check.try &.call(current)
         secure = uri.scheme == "https"
         target = nil
         begin
@@ -85,10 +91,10 @@ module FreeBSD::Release
     # when it is larger than *max_bytes* or takes longer than *deadline*.
     def self.get_string(url : String, *, timeout : Time::Span = DEFAULT_TIMEOUT,
                         max_redirects : Int = DEFAULT_REDIRECTS, max_bytes : Int = DEFAULT_MAX_STRING,
-                        deadline : Time::Span? = nil) : String
+                        deadline : Time::Span? = nil, url_check : UrlCheck? = nil) : String
       body = nil
       started = Time.instant
-      get(url, timeout: timeout, max_redirects: max_redirects) do |response|
+      get(url, timeout: timeout, max_redirects: max_redirects, url_check: url_check) do |response|
         unless response.success?
           raise DownloadError.new("GET #{url}: HTTP #{response.status_code}", url, response.status_code)
         end
@@ -107,9 +113,9 @@ module FreeBSD::Release
     # The size of *url* from a HEAD request, nil when the server sends no
     # Content-Length.
     def self.content_length(url : String, *, timeout : Time::Span = DEFAULT_TIMEOUT,
-                            max_redirects : Int = DEFAULT_REDIRECTS) : Int64?
+                            max_redirects : Int = DEFAULT_REDIRECTS, url_check : UrlCheck? = nil) : Int64?
       length = nil
-      get(url, timeout: timeout, max_redirects: max_redirects, method: "HEAD") do |response|
+      get(url, timeout: timeout, max_redirects: max_redirects, method: "HEAD", url_check: url_check) do |response|
         unless response.success?
           raise DownloadError.new("HEAD #{url}: HTTP #{response.status_code}", url, response.status_code)
         end
@@ -135,9 +141,9 @@ module FreeBSD::Release
     def self.download(url : String, path : String, *, resume : Bool = true,
                       timeout : Time::Span = DEFAULT_TIMEOUT, max_redirects : Int = DEFAULT_REDIRECTS,
                       progress : Progress? = nil, max_bytes : Int = DEFAULT_MAX_DOWNLOAD,
-                      deadline : Time::Span? = nil, checksum : Checksum? = nil) : String
+                      deadline : Time::Span? = nil, checksum : Checksum? = nil, url_check : UrlCheck? = nil) : String
       download_file(url, path, resume: resume, timeout: timeout, max_redirects: max_redirects,
-        progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: checksum).close
+        progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: checksum, url_check: url_check).close
       path
     end
 
@@ -149,33 +155,48 @@ module FreeBSD::Release
     def self.download_file(url : String, path : String, *, resume : Bool = true,
                            timeout : Time::Span = DEFAULT_TIMEOUT, max_redirects : Int = DEFAULT_REDIRECTS,
                            progress : Progress? = nil, max_bytes : Int = DEFAULT_MAX_DOWNLOAD,
-                           deadline : Time::Span? = nil, checksum : Checksum? = nil) : IO::FileDescriptor
+                           deadline : Time::Span? = nil, checksum : Checksum? = nil,
+                           url_check : UrlCheck? = nil) : IO::FileDescriptor
       SafeFS.with_parent(nil, path) do |dir, name|
-        part_name = name + ".part"
-        part, offset = Files.open_part(dir, part_name, resume, url)
-        begin
-          fetch_into(url, part, offset, part_name, dir, timeout, max_redirects, progress, max_bytes, deadline)
-          part.flush
-          part.fsync
-          verify_part(part, checksum, File.basename(path), progress, dir, part_name)
-          finish(part, dir, part_name, name, url)
-        rescue ex
-          # Nothing was received: do not leave an empty part behind.
-          discard(dir, part_name) if part.info.size == 0
-          raise ex
-        ensure
-          part.close
-        end
+        download_file_at(url, dir, name, resume: resume, timeout: timeout, max_redirects: max_redirects,
+          progress: progress, max_bytes: max_bytes, deadline: deadline, checksum: checksum, url_check: url_check)
+      end
+    end
+
+    # Like `download_file`, with the target given as a directory descriptor
+    # *dir* and a plain file *name* in it (no `/`): the file and its `.part`
+    # are created, resumed, verified and renamed relative to *dir* only, so
+    # no path is ever resolved. *dir* is not closed.
+    def self.download_file_at(url : String, dir : Int32, name : String, *, resume : Bool = true,
+                              timeout : Time::Span = DEFAULT_TIMEOUT, max_redirects : Int = DEFAULT_REDIRECTS,
+                              progress : Progress? = nil, max_bytes : Int = DEFAULT_MAX_DOWNLOAD,
+                              deadline : Time::Span? = nil, checksum : Checksum? = nil,
+                              url_check : UrlCheck? = nil) : IO::FileDescriptor
+      Files.check_name!(name)
+      part_name = name + ".part"
+      part, offset = Files.open_part(dir, part_name, resume, url)
+      begin
+        fetch_into(url, part, offset, part_name, dir, timeout, max_redirects, progress, max_bytes, deadline, url_check)
+        part.flush
+        part.fsync
+        verify_part(part, checksum, name, progress, dir, part_name)
+        finish(part, dir, part_name, name, url)
+      rescue ex
+        # Nothing was received: do not leave an empty part behind.
+        discard(dir, part_name) if part.info.size == 0
+        raise ex
+      ensure
+        part.close
       end
     end
 
     private def self.fetch_into(url : String, part : IO::FileDescriptor, offset : Int64, part_name : String, dir : Int32,
                                 timeout : Time::Span, max_redirects : Int, progress : Progress?,
-                                max_bytes : Int, deadline : Time::Span?) : Nil
+                                max_bytes : Int, deadline : Time::Span?, url_check : UrlCheck?) : Nil
       headers = HTTP::Headers.new
       headers["Range"] = "bytes=#{offset}-" if offset > 0
       started = Time.instant
-      get(url, headers, timeout: timeout, max_redirects: max_redirects) do |response|
+      get(url, headers, timeout: timeout, max_redirects: max_redirects, url_check: url_check) do |response|
         case response.status_code
         when 200, 206
           if response.status_code == 206
