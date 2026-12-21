@@ -61,7 +61,17 @@ describe "FreeBSD::Sandbox.define hardening" do
       end
     }
 
-    it_on_capsicum "keeps inherited descriptors open by default" do
+    it_on_capsicum "closes inherited descriptors by default" do
+      lines = run_inherit_fixture.call("sbx_default_sweep.cr")
+      lines.should contain("sandboxed=true")
+      lines.should contain("fd3=false")
+      lines.should contain("fd4=false")
+      lines.should contain("fd5=false")
+      lines.should contain("data=payload")
+      lines.should contain("done")
+    end
+
+    it_on_capsicum "keeps inherited descriptors open with close_inherited false" do
       lines = run_inherit_fixture.call("sbx_keep_inherited.cr")
       lines.should contain("sandboxed=true")
       lines.should contain("fd3=true")

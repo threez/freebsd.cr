@@ -91,14 +91,12 @@ it ran after policy installation.
   for the "let me reach these hosts" `system.net` policy (resolve + connect).
   `ports` is an `Int`/`String` or array (`connect_dns "example.com", [80, 443]`).
 - `pwd { |s| s.limit_users(...) }`, `grp { |s| s.limit_groups(...) }`, `sysctl { |s| s.limit({...}) }` — lookups. The block must narrow the service (default-deny): a service left unlimited raises at startup. Pass `unrestricted: true` (e.g. `pwd unrestricted: true`) to accept the whole user/group database or every sysctl (read and write).
-- `close_inherited` / `close_inherited keep: [fd, ...]` — opt-in sweep right
-  before `cap_enter`: closes the descriptors the process inherited from its
-  parent (non-close-on-exec fds above stderr that existed at process start,
-  recorded before the runtime or any helper ran), except those in `keep`.
-  `cap_enter` does not restrict existing descriptors, so without this every
-  inherited fd (a daemon wrapper's logfile, a `3<file` redirection) keeps all
-  its rights in the sandbox. Descriptors this library or the runtime create
-  later are never touched. Audit first with `Capsicum.open_descriptors`.
+- `close_inherited` / `close_inherited keep: [fd, ...]` / `close_inherited false` — on by
+  default: right before `cap_enter`, close the descriptors the process inherited from its parent
+  (non-close-on-exec fds above stderr that existed at process start, before the runtime or any
+  helper ran), except those in `keep`. This library's own descriptors are created later and are
+  never touched. `close_inherited false` keeps every inherited fd with its full rights inside the
+  sandbox (see THREAT.md, SBX-8).
 - `tz_data` — prime the local timezone (`/etc/localtime`) before cap_enter so
   `Time.local` keeps working in the sandbox. No arguments. Idempotent
   shorthand for `Sandbox.prime_tz_data!` — call that directly instead if

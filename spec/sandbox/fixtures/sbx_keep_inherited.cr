@@ -1,9 +1,10 @@
-# Fixture for spec/sandbox/sbx_hardening_spec.cr: without `close_inherited`
+# Fixture for spec/sandbox/sbx_hardening_spec.cr: with `close_inherited false`
 # the descriptors the shell handed over (3, 4, 5) stay open in the sandbox.
 
 require "../../../src/freebsd/sandbox"
 
 FreeBSD::Sandbox.define do
+  close_inherited false
   open("data", File) { File.open(ENV["SBX_FILE"], "r") }
 end
 
