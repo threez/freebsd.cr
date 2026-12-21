@@ -327,6 +327,12 @@ module FreeBSD::Privsep
         # yields).
         outcome = begin
           dispatcher.dispatch(frame.op, frame.payload, frame.fds)
+        rescue ex
+          # The request payload (a heap copy made on receive) may hold a
+          # secret. On success it is wiped after the reply is sent (a
+          # dispatcher may return it as the reply).
+          Privsep.wipe(frame.payload)
+          raise ex
         ensure
           @unsent += 1
           @guard.finish_call
@@ -343,6 +349,8 @@ module FreeBSD::Privsep
         ensure
           @unsent -= 1
           outcome.fds.each { |handle| LibC.close(handle) }
+          Privsep.wipe(outcome.payload)
+          Privsep.wipe(frame.payload)
         end
         @guard.record_error! if outcome.kind.error?
       rescue ex : BudgetError
@@ -379,7 +387,11 @@ module FreeBSD::Privsep
         return
       end
       spawn(name: "privsep event #{@peer}->#{@local} op=#{frame.op}") do
-        handler.call(frame.op, frame.payload, frame.fds)
+        begin
+          handler.call(frame.op, frame.payload, frame.fds)
+        ensure
+          Privsep.wipe(frame.payload)
+        end
       rescue ex : ProtocolError
         trap(TrapKind::Violation, ex.message || "protocol violation")
       rescue ex

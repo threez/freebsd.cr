@@ -82,7 +82,9 @@ module FreeBSD::Privsep
     # buffered `io` (a `File`) has its read buffering switched off for the
     # call, otherwise a short read would pass through the IO's heap buffer,
     # which is never wiped. Bytes the `io` had already buffered before the
-    # call stay in that heap buffer: pass a fresh `io`.
+    # call stay in that heap buffer (Crystal gives no way to inspect or wipe
+    # it): pass a fresh `io`. Anything that is a `String` or a Crystal IO
+    # buffer cannot be wiped; keep key material in `Secret`/`Bytes`.
     def self.read(io : IO, size : Int) : self
       secret = new(size)
       buffering = io.is_a?(IO::Buffered) ? io.read_buffering? : false
@@ -146,7 +148,9 @@ module FreeBSD::Privsep
 
     # :nodoc:
     # Wire decoding (see `#to_nvlist`). The transient heap copy made by the
-    # parser is wiped once copied into secret memory.
+    # parser is wiped once copied into secret memory. Remaining copies the
+    # code cannot reach: libnv's own unpacked nvlist (freed, not zeroed, by
+    # `nvlist_destroy`).
     def self.new(pull : ::FreeBSD::NVList::PullParser) : self
       new(pull.read_binary("secret"))
     end

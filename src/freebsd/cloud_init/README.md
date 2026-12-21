@@ -109,6 +109,13 @@ say so). Everything in the guest that can read the CD-ROM can read them.
 pass `mode:` when a hypervisor running as another user must read it. Prefer
 `Crypt.sha512` hashes and detach the seed after the first boot.
 
+In memory the image is a `Bytes` buffer. `Seed#write_file` zeroes it after
+writing; for `Seed#to_slice` use `seed.with_image { |image| ... }` (zeroes the
+buffer after the block, also on error) or call `Seed.wipe(image)` yourself.
+`Crypt.crypt` zeroes the crypt(3) work buffer. Crystal `String`s (the
+password you pass in, the YAML text, libarchive's own temporary file) cannot
+be wiped and stay until the GC reuses them.
+
 All fields of `UserData` (`sudo`/`doas` rules, `write_files.path`, user and
 file names, `runcmd`, `bootcmd`, `power_state.condition`) are passed to
 nuageinit as given and run as root on first boot: treat them as trusted

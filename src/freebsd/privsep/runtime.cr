@@ -13,6 +13,18 @@ module FreeBSD::Privsep
   @@trap_handler : Proc(TrapEvent, Nil)? = nil
   @@peer_gone_handler : Proc(TrapEvent, Nil)? = nil
 
+  # Zero `bytes` in a way the compiler cannot drop (`explicit_bzero(3)`).
+  # Used on buffers that may have carried secret material. Read-only slices
+  # are left alone.
+  def self.wipe(bytes : Bytes) : Nil
+    return if bytes.empty? || bytes.read_only?
+    {% if flag?(:freebsd) || flag?(:dragonfly) %}
+      LibPrivsep.explicit_bzero(bytes.to_unsafe.as(Void*), bytes.size)
+    {% else %}
+      bytes.fill(0_u8)
+    {% end %}
+  end
+
   # Name of the current process in the privsep graph: `"main"` for the root
   # process, the `process :name` of a child otherwise.
   def self.process_name : String

@@ -58,11 +58,39 @@ module FreeBSD::CloudInit
       end
     end
 
-    # The image as bytes.
+    # The image as bytes. The image holds everything in the seed in clear
+    # text (see `#write_file`): pass the slice to `Seed.wipe` when done, or
+    # use `#with_image`, which does it for you.
     def to_slice(*, mtime : Time = Time.utc) : Bytes
-      io = IO::Memory.new
+      io = IO::Memory.new(INITIAL_CAPACITY)
       write(io, mtime: mtime)
       io.to_slice
+    end
+
+    # Yields the image and zeroes the buffer afterwards (also when the block
+    # raises). Do not keep the slice past the block.
+    #
+    # ```
+    # seed.with_image { |image| upload(image) }
+    # ```
+    def with_image(*, mtime : Time = Time.utc, & : Bytes -> T) : T forall T
+      image = to_slice(mtime: mtime)
+      begin
+        yield image
+      ensure
+        Seed.wipe(image)
+      end
+    end
+
+    # Zeroes *bytes* with a write the compiler cannot drop
+    # (`explicit_bzero(3)`). Read-only slices are left alone.
+    def self.wipe(bytes : Bytes) : Nil
+      return if bytes.empty? || bytes.read_only?
+      {% if flag?(:freebsd) %}
+        LibCrypt.explicit_bzero(bytes.to_unsafe.as(Void*), LibC::SizeT.new(bytes.size))
+      {% else %}
+        bytes.fill(0_u8)
+      {% end %}
     end
 
     # Writes the image to *path*: a new file next to it (random name,
@@ -73,8 +101,15 @@ module FreeBSD::CloudInit
     # another non-regular file at *path* raises `FreeBSD::SafeFS::Error`
     # instead of being written through or replaced.
     def write_file(path : String, *, mtime : Time = Time.utc, mode : Int32 = 0o600) : Nil
-      SafeFS.write_file(nil, path, to_slice(mtime: mtime), mode: mode)
+      with_image(mtime: mtime) do |image|
+        SafeFS.write_file(nil, path, image, mode: mode)
+      end
     end
+
+    # Room for a typical image so the in-memory buffer is not regrown (a
+    # regrow leaves the old, un-wiped copy on the heap; a seed larger than
+    # this still works, with that caveat).
+    private INITIAL_CAPACITY = 1 << 20
 
     private def text(value : MetaData | UserData | NetworkConfig | String) : String
       value.is_a?(String) ? value : value.to_yaml
