@@ -48,9 +48,11 @@ OCI_PODMAN_CONFIG = <<-JSON
   }
   JSON
 
-# Parses and converts *json* as container "ct" in bundle /bundle.
-def oci_convert(json : String = OCI_PODMAN_CONFIG)
-  FreeBSD::OCI.convert(FreeBSD::OCI::Config.parse(json), "ct", "/bundle")
+# Parses and converts *json* as container "ct" in bundle /bundle. The mapping
+# specs use `Policy.trusted`: they test what each setting turns into, not what
+# a policy lets through (see policy_spec.cr for that).
+def oci_convert(json : String = OCI_PODMAN_CONFIG, policy : FreeBSD::OCI::Policy = FreeBSD::OCI::Policy.trusted)
+  FreeBSD::OCI.convert(FreeBSD::OCI::Config.parse(json), "ct", "/bundle", policy)
 end
 
 def oci_minimal(extra : String = "") : String

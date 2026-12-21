@@ -39,6 +39,7 @@ module FreeBSD::ZFS
     def clone(target : String, *, parents : Bool = false, mount : Bool = true,
               properties : Hash | NamedTuple | Properties? = nil) : Dataset
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(target)
         pairs = ZFS.property_pairs(properties)
         nvl = pairs.empty? ? nil : NvList.strings(pairs)
         begin
@@ -79,6 +80,7 @@ module FreeBSD::ZFS
     # same-named snapshot of all descendants too.
     def hold(tag : String, *, recursive : Bool = false) : self
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(tag, "hold tag")
         owner = dataset
         begin
           ZFS.with_handle do |hdl|
@@ -96,6 +98,7 @@ module FreeBSD::ZFS
     # Removes hold *tag* (`zfs release`).
     def release(tag : String, *, recursive : Bool = false) : self
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(tag, "hold tag")
         owner = dataset
         begin
           ZFS.with_handle do |hdl|

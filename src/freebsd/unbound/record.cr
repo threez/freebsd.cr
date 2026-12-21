@@ -4,6 +4,9 @@ module FreeBSD::Unbound
   #
   # Build records with the typed constructors; they validate names and
   # addresses so a rendered line can never break out of its config string.
+  # The raw constructor (and `Record.parse`) takes *rdata* as written: it
+  # refuses quotes, line breaks, NUL and an unpaired trailing backslash, but
+  # does not check that the data is valid for the record type.
   #
   # ```
   # Record.a("web.lab.example", "10.0.0.5").to_s
@@ -24,6 +27,18 @@ module FreeBSD::Unbound
       raise InvalidError.new("bad TTL #{@ttl}") if @ttl < 0
       raise InvalidError.new("bad record type #{@type.inspect}") unless @type.matches?(/\A[A-Z0-9]+\z/)
       raise InvalidError.new("bad record data #{@rdata.inspect}") if @rdata.empty? || @rdata.matches?(/['\n\r\x00]/)
+      raise InvalidError.new("bad record data #{@rdata.inspect}: unpaired backslash") if Record.dangling_backslash?(@rdata)
+    end
+
+    # True when *text* ends in a backslash that escapes nothing: inside the
+    # single-quoted `local-data:` string it would escape the closing quote
+    # and swallow the following config lines. A backslash followed by any
+    # character (`\"`, `\\`, `\039`) is an escape pair and fine.
+    # :nodoc:
+    def self.dangling_backslash?(text : String) : Bool
+      pending = false
+      text.each_char { |char| pending = pending ? false : char == '\\' }
+      pending
     end
 
     def self.a(name : String, address : String, ttl : Int32 = DEFAULT_TTL) : Record

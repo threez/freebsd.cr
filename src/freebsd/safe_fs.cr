@@ -1,0 +1,413 @@
+# Descriptor-based file system operations that do not follow symlinks and do
+# not race: the base of every place in this library that reads or writes files
+# a less trusted party can influence (a mounted guest disk, a jail root, a
+# directory other users can write to). See THREAT.md.
+#
+# Three rules hold everywhere in this module:
+#
+# - Paths are walked one component at a time with `openat(2)` on directory
+#   descriptors, never by handing a long path to the kernel. With `root:`, the
+#   walk starts at the root's descriptor and can never leave it: `..` and empty
+#   components are refused, and by default no symlink is followed
+#   (`Resolve::NoFollow`); `Resolve::Beneath` lets symlinks that stay inside
+#   the root work (`O_RESOLVE_BENEATH`).
+# - The last component is never followed: a symlink there is an error
+#   (`SymlinkError`), not something to write through or replace silently.
+# - Files are created with `O_EXCL | O_NOFOLLOW` and fixed up through the
+#   descriptor (`fchmod`, `fchown`), so nothing is looked up by name twice.
+#
+# ```
+# require "freebsd/safe_fs"
+#
+# # Write into an untrusted guest's root, whatever symlinks it planted:
+# FreeBSD::SafeFS.write_file("/mnt/guest", "etc/ssh/sshd_config", text, mode: 0o644)
+# FreeBSD::SafeFS.remove_tree("/mnt/guest", "home/alice")
+# ```
+module FreeBSD::SafeFS
+  class Error < Exception
+    getter errno : Errno?
+
+    def initialize(message : String, @errno : Errno? = nil)
+      super(message)
+    end
+  end
+
+  # The last component is a symlink (or an intermediate one, in `NoFollow` mode).
+  class SymlinkError < Error; end
+
+  # The path is not usable: NUL byte, `..`, empty component, outside the root.
+  class PathError < Error; end
+
+  # The target exists and is not a regular file (or not a directory).
+  class NotRegularError < Error; end
+
+  # The file is larger than the limit given to `read_file`.
+  class TooLargeError < Error; end
+
+  # How intermediate path components are resolved below a root.
+  enum Resolve
+    # No symlink at all: every component must be a real directory.
+    NoFollow
+    # Symlinks may be used as long as they stay below the root
+    # (`O_RESOLVE_BENEATH`; absolute and escaping links fail).
+    Beneath
+  end
+
+  lib LibSafeFS
+    fun openat(fd : Int32, path : UInt8*, flags : Int32, ...) : Int32
+    fun fstatat(fd : Int32, path : UInt8*, buf : LibC::Stat*, flag : Int32) : Int32
+    fun unlinkat(fd : Int32, path : UInt8*, flag : Int32) : Int32
+    fun renameat(from_fd : Int32, from : UInt8*, to_fd : Int32, to : UInt8*) : Int32
+    fun mkdirat(fd : Int32, path : UInt8*, mode : UInt16) : Int32
+    fun fdopendir(fd : Int32) : LibC::DIR*
+  end
+
+  O_RDONLY            =     0x0000
+  O_WRONLY            =     0x0001
+  O_NONBLOCK          =     0x0004
+  O_NOFOLLOW          =     0x0100
+  O_CREAT             =     0x0200
+  O_EXCL              =     0x0800
+  O_NOCTTY            =     0x8000
+  O_DIRECTORY         = 0x00020000
+  O_CLOEXEC           = 0x00100000
+  O_RESOLVE_BENEATH   = 0x00800000
+  AT_SYMLINK_NOFOLLOW =     0x0200
+  AT_REMOVEDIR        =     0x0800
+
+  # Largest file `read_file` returns unless told otherwise.
+  DEFAULT_MAX_READ = 16 * 1024 * 1024
+
+  # Raises `PathError` for an empty string or one with a NUL byte (the kernel
+  # would silently read only up to the NUL, so the checked value and the used
+  # value would differ).
+  def self.check_string!(value : String, what : String = "path") : String
+    raise PathError.new("#{what} is empty") if value.empty?
+    raise PathError.new("#{what} contains a NUL byte") if value.byte_index(0_u8)
+    value
+  end
+
+  # Splits *path* into components for a walk below a root: leading slashes
+  # and `.` are dropped; `..` and empty components inside the path are refused.
+  def self.components(path : String) : Array(String)
+    check_string!(path)
+    parts = [] of String
+    path.split('/') do |part|
+      next if part.empty? || part == "."
+      raise PathError.new("#{path.inspect}: '..' is not allowed") if part == ".."
+      parts << part
+    end
+    parts
+  end
+
+  # Opens a directory descriptor (`O_DIRECTORY | O_CLOEXEC`). The path is
+  # resolved by the kernel as usual: use it for paths the caller owns; for
+  # anything below an untrusted root, `with_parent` walks it safely.
+  def self.open_dir(path : String, *, nofollow : Bool = false) : Int32
+    check_string!(path)
+    flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC
+    flags |= O_NOFOLLOW if nofollow
+    fd = LibSafeFS.openat(AT_FDCWD, path, flags)
+    raise error("open #{path}") if fd < 0
+    fd
+  end
+
+  AT_FDCWD = -100
+  # errno of a path that leaves the root under O_RESOLVE_BENEATH
+  ENOTCAPABLE = 93
+  EMLINK      = 31
+
+  # Walks *relative* (components only) from the directory *fd* and returns a
+  # new descriptor for the deepest directory. With *create* missing
+  # directories are made with *mode*. The caller closes the result; *fd* is
+  # not closed.
+  def self.walk(fd : Int32, parts : Array(String), *, resolve : Resolve = Resolve::NoFollow,
+                create : Bool = false, mode : Int32 = 0o755, owner : {Int, Int}? = nil) : Int32
+    current = LibSafeFS.openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    raise error("dup") if current < 0
+    begin
+      parts.each do |part|
+        current = step(current, part, resolve, create, mode, owner)
+      end
+      current
+    rescue ex
+      LibC.close(current)
+      raise ex
+    end
+  end
+
+  private def self.step(dir : Int32, part : String, resolve : Resolve, create : Bool, mode : Int32, owner : {Int, Int}?) : Int32
+    flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC
+    flags |= resolve.no_follow? ? O_NOFOLLOW : O_RESOLVE_BENEATH
+    2.times do |attempt|
+      opened = LibSafeFS.openat(dir, part, flags)
+      if opened >= 0
+        LibC.close(dir)
+        return opened
+      end
+      errno = Errno.value
+      if errno.enoent? && create && attempt == 0
+        make_dir(dir, part, flags, mode, owner)
+        next
+      end
+      LibC.close(dir)
+      if symlink_errno?(errno) || errno.enotdir?
+        raise SymlinkError.new("#{part.inspect} is not a plain directory (symlink or not a directory)", errno)
+      end
+      raise error("open directory #{part}", errno)
+    end
+    LibC.close(dir)
+    raise Error.new("cannot create directory #{part}")
+  end
+
+  # mkdirat(2), then the mode and owner through a descriptor (mkdir applies
+  # the umask). Closes *dir* and raises when the directory cannot be made.
+  private def self.make_dir(dir : Int32, part : String, flags : Int32, mode : Int32, owner : {Int, Int}?) : Nil
+    if LibSafeFS.mkdirat(dir, part, mode.to_u16) != 0 && !Errno.value.eexist?
+      failure = error("mkdir #{part}")
+      LibC.close(dir)
+      raise failure
+    end
+    return unless owner
+    fresh = LibSafeFS.openat(dir, part, flags)
+    return if fresh < 0
+    LibC.fchown(fresh, owner[0].to_u32, owner[1].to_u32)
+    LibC.fchmod(fresh, LibC::ModeT.new(mode))
+    LibC.close(fresh)
+  end
+
+  # Yields a descriptor for the directory that contains *path* and the name
+  # of the last component, then closes the descriptor.
+  #
+  # With *root* the path is taken below it (a leading `/` is dropped) and
+  # walked without following symlinks (or `Resolve::Beneath`); without it,
+  # *path* is opened as given (the caller trusts its own directories) and
+  # only the last component is protected.
+  def self.with_parent(root : String?, path : String, *, resolve : Resolve = Resolve::NoFollow,
+                       create : Bool = false, mode : Int32 = 0o755, owner : {Int, Int}? = nil, & : Int32, String -> T) : T forall T
+    check_string!(path)
+    if root
+      parts = components(path)
+      raise PathError.new("#{path.inspect} names the root itself") if parts.empty?
+      name = parts.pop
+      root_fd = open_dir(root)
+      begin
+        dir = walk(root_fd, parts, resolve: resolve, create: create, mode: mode, owner: owner)
+      ensure
+        LibC.close(root_fd)
+      end
+    else
+      name = File.basename(path)
+      raise PathError.new("#{path.inspect} has no file name") if name.empty? || name.in?(".", "..", "/")
+      dirname = File.dirname(path)
+      if create && !Dir.exists?(dirname)
+        Dir.mkdir_p(dirname, mode)
+      end
+      dir = open_dir(dirname)
+    end
+    begin
+      yield dir, name
+    ensure
+      LibC.close(dir)
+    end
+  end
+
+  # What open(2) answers for a symlink under `O_NOFOLLOW` (FreeBSD: EMLINK,
+  # other systems ELOOP) or a path that leaves the root (`O_RESOLVE_BENEATH`:
+  # ENOTCAPABLE).
+  def self.symlink_errno?(errno : Errno) : Bool
+    errno.eloop? || errno.value == EMLINK || errno.value == ENOTCAPABLE
+  end
+
+  # A second descriptor for the directory *fd* (re-opened as `.`, so the
+  # two do not share an offset; `dup(2)` is not declared here because it
+  # clashes with other platforms' LibC).
+  def self.reopen_dir(fd : Int32) : Int32
+    LibSafeFS.openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+  end
+
+  # `fstatat(2)` without following the last component. nil when it does not exist.
+  def self.lstat(dir : Int32, name : String) : LibC::Stat?
+    stat = uninitialized LibC::Stat
+    if LibSafeFS.fstatat(dir, name, pointerof(stat), AT_SYMLINK_NOFOLLOW) != 0
+      errno = Errno.value
+      return if errno.enoent?
+      raise error("stat #{name}", errno)
+    end
+    stat
+  end
+
+  def self.regular?(stat : LibC::Stat) : Bool
+    (stat.st_mode & LibC::S_IFMT) == LibC::S_IFREG
+  end
+
+  def self.directory?(stat : LibC::Stat) : Bool
+    (stat.st_mode & LibC::S_IFMT) == LibC::S_IFDIR
+  end
+
+  def self.symlink?(stat : LibC::Stat) : Bool
+    (stat.st_mode & LibC::S_IFMT) == LibC::S_IFLNK
+  end
+
+  # Reads a regular file below *root* (or at *path*) without following a
+  # symlink in the last component and without blocking on a FIFO or device.
+  # nil when it does not exist. `TooLargeError` above *max* bytes.
+  def self.read_file(root : String?, path : String, *, max : Int = DEFAULT_MAX_READ, resolve : Resolve = Resolve::NoFollow) : String?
+    with_parent(root, path, resolve: resolve) do |dir, name|
+      fd = LibSafeFS.openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+      if fd < 0
+        errno = Errno.value
+        next if errno.enoent?
+        raise SymlinkError.new("#{path.inspect} is a symlink", errno) if symlink_errno?(errno)
+        raise error("open #{path}", errno)
+      end
+      begin
+        stat = uninitialized LibC::Stat
+        raise error("fstat #{path}") if LibC.fstat(fd, pointerof(stat)) != 0
+        raise NotRegularError.new("#{path.inspect} is not a regular file") unless regular?(stat)
+        raise TooLargeError.new("#{path.inspect} is #{stat.st_size} bytes (limit #{max})") if stat.st_size > max
+        out = IO::Memory.new
+        buffer = Bytes.new(16384)
+        loop do
+          n = LibC.read(fd, buffer.to_unsafe, buffer.size)
+          if n < 0
+            next if Errno.value.eintr?
+            raise error("read #{path}")
+          end
+          break if n == 0
+          out.write(buffer[0, n])
+          raise TooLargeError.new("#{path.inspect} grew beyond #{max} bytes") if out.bytesize > max
+        end
+        out.to_s
+      ensure
+        LibC.close(fd)
+      end
+    end
+  end
+
+  # Writes *content* to a new file next to *name* (exclusive, not following
+  # anything), applies *mode* and *owner* through the descriptor, syncs and
+  # renames it over *name* inside the directory *dir*. The temporary file is
+  # removed on any failure. `SymlinkError` / `NotRegularError` when *name*
+  # exists as a symlink or something that is not a regular file.
+  def self.replace_file(dir : Int32, name : String, content : Bytes, *, mode : Int32, owner : {Int, Int}? = nil, sync : Bool = true) : Nil
+    if existing = lstat(dir, name)
+      raise SymlinkError.new("#{name.inspect} is a symlink") if symlink?(existing)
+      raise NotRegularError.new("#{name.inspect} is not a regular file") unless regular?(existing)
+    end
+    tmp = ".#{name}.#{Process.pid}.#{Random::Secure.hex(6)}.tmp"
+    fd = LibSafeFS.openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    raise error("create #{tmp}") if fd < 0
+    begin
+      prepare(fd, tmp, mode, owner)
+      write_all(fd, tmp, content)
+      raise error("fsync #{tmp}") if sync && LibC.fsync(fd) != 0
+      LibC.close(fd)
+      fd = -1
+      raise error("rename #{tmp}") if LibSafeFS.renameat(dir, tmp, dir, name) != 0
+      LibC.fsync(dir) if sync
+      tmp = nil
+    ensure
+      LibC.close(fd) if fd >= 0
+      LibSafeFS.unlinkat(dir, tmp, 0) if tmp
+    end
+  end
+
+  # Mode and owner of a new temporary file, through its descriptor. A
+  # failing fchown is an error; an owner that is right already is not touched.
+  private def self.prepare(fd : Int32, tmp : String, mode : Int32, owner : {Int, Int}?) : Nil
+    raise error("fchmod #{tmp}") if LibC.fchmod(fd, LibC::ModeT.new(mode)) != 0
+    return unless owner
+    stat = uninitialized LibC::Stat
+    LibC.fstat(fd, pointerof(stat))
+    return if stat.st_uid == owner[0] && stat.st_gid == owner[1]
+    raise error("fchown #{tmp}") if LibC.fchown(fd, owner[0].to_u32, owner[1].to_u32) != 0
+  end
+
+  private def self.write_all(fd : Int32, tmp : String, content : Bytes) : Nil
+    written = 0
+    while written < content.size
+      n = LibC.write(fd, content.to_unsafe + written, content.size - written)
+      if n < 0
+        next if Errno.value.eintr?
+        raise error("write #{tmp}")
+      end
+      written += n
+    end
+  end
+
+  # Writes a file below *root* (or at *path*): see `replace_file`. *create*
+  # makes missing parent directories.
+  def self.write_file(root : String?, path : String, content : String | Bytes, *, mode : Int32 = 0o644,
+                      owner : {Int, Int}? = nil, create : Bool = false, resolve : Resolve = Resolve::NoFollow, sync : Bool = true) : Nil
+    bytes = content.is_a?(String) ? content.to_slice : content
+    with_parent(root, path, resolve: resolve, create: create, owner: owner) do |dir, name|
+      replace_file(dir, name, bytes, mode: mode, owner: owner, sync: sync)
+    end
+  end
+
+  # Makes *path* (and missing parents) below *root* as real directories.
+  def self.mkdir_p(root : String, path : String, *, mode : Int32 = 0o755, owner : {Int, Int}? = nil, resolve : Resolve = Resolve::NoFollow) : Nil
+    parts = components(path)
+    root_fd = open_dir(root)
+    begin
+      LibC.close(walk(root_fd, parts, resolve: resolve, create: true, mode: mode, owner: owner))
+    ensure
+      LibC.close(root_fd)
+    end
+  end
+
+  # Removes *path* below *root*: a file or symlink is unlinked (never
+  # followed), a directory is emptied and removed through descriptors, without
+  # following symlinks or crossing onto another file system. `PathError` for
+  # the root itself. true when something was removed.
+  def self.remove_tree(root : String, path : String, *, resolve : Resolve = Resolve::NoFollow) : Bool
+    with_parent(root, path, resolve: resolve) do |dir, name|
+      stat = lstat(dir, name)
+      next false unless stat
+      remove_entry(dir, name, stat, stat.st_dev)
+      true
+    end
+  end
+
+  private def self.remove_entry(dir : Int32, name : String, stat : LibC::Stat, device : LibC::DevT) : Nil
+    unless directory?(stat)
+      raise error("unlink #{name}") if LibSafeFS.unlinkat(dir, name, 0) != 0
+      return
+    end
+    raise Error.new("#{name.inspect} is on another file system") if stat.st_dev != device
+    fd = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    raise error("open #{name}") if fd < 0
+    entries = [] of String
+    begin
+      handle = LibSafeFS.fdopendir(fd)
+      if handle.null?
+        LibC.close(fd)
+        raise error("fdopendir #{name}")
+      end
+      begin
+        while entry = LibC.readdir(handle)
+          child = String.new(entry.value.d_name.to_unsafe)
+          entries << child unless child == "." || child == ".."
+        end
+      ensure
+        LibC.closedir(handle) # closes fd
+      end
+    end
+    inner = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    raise error("open #{name}") if inner < 0
+    begin
+      entries.each do |entry_name|
+        child_stat = lstat(inner, entry_name)
+        remove_entry(inner, entry_name, child_stat, device) if child_stat
+      end
+    ensure
+      LibC.close(inner)
+    end
+    raise error("rmdir #{name}") if LibSafeFS.unlinkat(dir, name, AT_REMOVEDIR) != 0
+  end
+
+  private def self.error(what : String, errno : Errno = Errno.value) : Error
+    Error.new("#{what}: #{errno.message}", errno)
+  end
+end

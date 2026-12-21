@@ -54,6 +54,25 @@ describe "FreeBSD::Net routes (root)" do
     end
   end
 
+  it "puts a replaced route back when a later entry of the set fails" do
+    pending!("requires root") unless NET_ROOT
+    with_cleanup do |created|
+      a, _b = FreeBSD::Net.epair
+      created << a
+      a.update { address "192.0.2.1/24"; up }
+      FreeBSD::Net.add_route("198.51.100.0/24", "192.0.2.254")
+      expect_raises(FreeBSD::Net::Error) do
+        FreeBSD::Net.add_routes do
+          route "198.51.100.0/24", via: "192.0.2.253", replace: true
+          route "203.0.113.0/24", via: "192.0.2.77", interface: "crnosuch0"
+        end
+      end
+      # the original route is back, not deleted and not the replacement
+      FreeBSD::Net.route?("198.51.100.0/24").try(&.gateway).should eq("192.0.2.254")
+      FreeBSD::Net.route?("203.0.113.0/24").should be_nil
+    end
+  end
+
   it "adds a set of routes all or nothing" do
     pending!("requires root") unless NET_ROOT
     with_cleanup do |created|

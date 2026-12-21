@@ -6,6 +6,7 @@ private alias O = FreeBSD::OCI
 private def with_state_root(& : String ->)
   root = File.join(Dir.tempdir, "oci-runtime-spec-#{Process.pid}-#{Random::Secure.hex(3)}")
   Dir.mkdir_p(root)
+  File.chmod(root, 0o700)
   begin
     yield root
   ensure

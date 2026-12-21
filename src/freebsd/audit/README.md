@@ -123,7 +123,7 @@ end
 | Method | BSM token | Notes |
 |--------|-----------|-------|
 | `r.subject(uid:, pid:, session:, terminal:)` | `subject32` / `subject32_ex` | All params optional; defaults to current process |
-| `r.text(message)` | `text` | Arbitrary UTF-8 string |
+| `r.text(message)` | `text` | UTF-8 string, written as given; NUL raises `InvalidArgumentError`. Use `r.text(key: value)` for untrusted values (quoted, never adds fields) |
 | `r.address(ip)` | `in_addr` / `in_addr_ex` | IPv4 or IPv6 string |
 | `r.return_success(ret: 0)` | `return32` status=0 | |
 | `r.return_failure(errno: 0)` | `return32` status=1 | Also accepts `Errno` directly: `r.return_failure(Errno::EACCES)` |
@@ -149,7 +149,9 @@ end
 
 By default token-write failures increment `record.write_failures` and
 execution continues. Pass `strict: true` to raise `TokenWriteError` on the
-first failure instead:
+first failure instead. A record that the kernel does not accept at commit
+(`au_close(3)` fails: auditing disabled, no privilege, queue full) always
+raises `CommitError`, in either mode.
 
 ```crystal
 FreeBSD::Audit::Event.write_activity(

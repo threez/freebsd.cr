@@ -8,7 +8,8 @@ module FreeBSD::RC
   #
   # With `jail:` the script runs inside that jail (`Jail::Handle#run`) and
   # files are looked up under the jail's path; with `root:` alone it runs
-  # under `chroot(8)`. Both need root. Scripts get the environment
+  # under `chroot(8)`, which is *not* a confinement for a root process:
+  # never run scripts of an untrusted tree that way, use `jail:`. Both need root. Scripts get the environment
   # `service` gives them (`PATH`, `HOME=/`, `TERM`).
   #
   # ```
@@ -41,6 +42,8 @@ module FreeBSD::RC
     PATH         = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
     ACTION_RE    = /\A[A-Za-z][A-Za-z0-9_]*\z/
     SYSTEM_RCDIR = "/etc/rc.d"
+    # Largest rc script read to find its `name=` and `rcvar=` (bytes).
+    MAX_SCRIPT = 1024 * 1024
 
     getter name : String
     getter root : String
@@ -56,7 +59,7 @@ module FreeBSD::RC
     def script : String?
       rc_directories.each do |dir|
         path = File.join(dir, @name)
-        return path if File.file?(host_path(path))
+        return path if Conf.entry_kind(path, @root) == :file
       end
       nil
     end
@@ -70,7 +73,7 @@ module FreeBSD::RC
     # as in rc.subr.
     def enabled? : Bool
       path = script || raise NotFoundError.new(@name)
-      text = File.read(host_path(path))
+      text = Conf.read_text(path, @root, MAX_SCRIPT) || raise NotFoundError.new(@name)
       script_name = literal(text, "name") || @name
       var = rcvar_of(text, script_name)
       return true unless var
@@ -134,10 +137,6 @@ module FreeBSD::RC
     # `/etc/rc.d` plus the `local_startup` directories.
     def rc_directories : Array(String)
       [SYSTEM_RCDIR] + Conf.local_dirs(Conf.load(@root))
-    end
-
-    private def host_path(path : String) : String
-      @root == "/" ? path : File.join(@root, path)
     end
 
     # The value of a literal `key="value"` line of a script, nil when it

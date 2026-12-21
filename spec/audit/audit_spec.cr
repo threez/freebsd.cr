@@ -171,10 +171,15 @@ describe FreeBSD::Audit do
 
     it_on_capsicum "Event.write commits record when block succeeds" do
       next unless audit_running?
-      # Just verify no exception is raised — praudit verification is manual.
-      FreeBSD::Audit::Event.write(test_event) do |r|
-        r.text "spec integration event"
-        r.return_success
+      # Either the record is committed, or (auditing disabled in the kernel,
+      # not root) the failed commit is reported instead of lost silently.
+      begin
+        FreeBSD::Audit::Event.write(test_event) do |r|
+          r.text "spec integration event"
+          r.return_success
+        end
+      rescue ex : FreeBSD::Audit::CommitError
+        ex.errno.should_not be_nil
       end
     end
   end
@@ -283,10 +288,14 @@ describe FreeBSD::Audit do
 
     it_on_capsicum "write_activity commits record for Authentication::Logon" do
       next unless audit_running?
-      FreeBSD::Audit::Event.write_activity(FreeBSD::Audit::Authentication::Activity::Logon) do |r|
-        r.subject
-        r.text "user=spec"
-        r.return_success
+      begin
+        FreeBSD::Audit::Event.write_activity(FreeBSD::Audit::Authentication::Activity::Logon) do |r|
+          r.subject
+          r.text "user=spec"
+          r.return_success
+        end
+      rescue ex : FreeBSD::Audit::CommitError
+        ex.errno.should_not be_nil
       end
     end
 

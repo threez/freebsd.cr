@@ -261,7 +261,7 @@ describe FreeBSD::Net::WireGuard do
     spec.add_addresses.map(&.to_s).should eq(["10.0.0.1/24"])
 
     path = File.tempname("crwg", ".conf")
-    File.write(path, "[Interface]\nPrivateKey = #{key(ALICE_PRIVATE)}\nAddress = 10.0.0.1/24\nMTU = 1380\n")
+    File.write(path, "[Interface]\nPrivateKey = #{key(ALICE_PRIVATE)}\nAddress = 10.0.0.1/24\nMTU = 1380\n", perm: 0o600)
     begin
       quick = FreeBSD::Net::Spec.new
       quick.wireguard_config(path)

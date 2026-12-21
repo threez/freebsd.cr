@@ -405,7 +405,8 @@ module FreeBSD::Net
   end
 
   # Adds the routes declared in the block, all or nothing: if one fails,
-  # those added before it are deleted again. Returns the added routes.
+  # those added before it are undone again (a replaced route is restored,
+  # see `Routes#apply`). Returns the added routes.
   #
   # ```
   # FreeBSD::Net.add_routes(fib: 1) do
@@ -472,17 +473,55 @@ module FreeBSD::Net
       @entries << Entry.new(destination, via, interface.try(&.to_s), table, kind, mtu.try(&.to_i32), weight.try(&.to_i32), replace)
     end
 
-    # Adds the routes; on failure deletes those added before and raises.
+    # Adds the routes; on failure undoes those added before and raises: a
+    # new route is deleted, a route that replaced another one is put back
+    # as it was (read before the replacement). Undo is best effort, errors
+    # while undoing are swallowed so the original error is the one raised.
     def apply : Array(Route)
       added = [] of Route
+      undo = [] of {Route, Route?}
       @entries.each do |entry|
-        added << Net.add_route(entry.destination, entry.gateway, interface: entry.interface, fib: entry.fib,
+        previous = entry.replace ? Net.previous_route(entry.destination, entry.gateway, entry.fib) : nil
+        route = Net.add_route(entry.destination, entry.gateway, interface: entry.interface, fib: entry.fib,
           kind: entry.kind, mtu: entry.mtu, weight: entry.weight, replace: entry.replace)
+        added << route
+        undo << {route, previous}
       end
       added
     rescue ex
-      added.try &.reverse_each { |route| Net.delete_route(route) rescue nil }
+      undo.try &.reverse_each do |(route, previous)|
+        previous ? Net.restore_route(previous) : Net.delete_route(route)
+      rescue
+        # best effort
+      end
       raise ex
+    end
+  end
+
+  # :nodoc:
+  # The route `Net.add_route(replace: true)` to `destination` is about to
+  # replace, or nil when there is none.
+  def self.previous_route(destination : String, gateway : String?, fib : Int) : Route?
+    gw, _ = split_scope(gateway)
+    family = gw.try { |text| IPAddress.parse(text).family } || 0
+    lookup(parse_destination(destination, family), fib, exact: true)
+  rescue Error
+    nil
+  end
+
+  # :nodoc:
+  # Puts a route read earlier back (all paths of a multipath route).
+  def self.restore_route(route : Route) : Nil
+    if route.nexthop_id
+      add_route(route.destination, fib: route.fib, kind: route.kind, replace: true, nexthop: route.nexthop_id)
+    elsif route.nexthops.size > 1
+      route.nexthops.each_with_index do |path, index|
+        add_route(route.destination, path.gateway, interface: path.interface, fib: route.fib, kind: route.kind,
+          weight: path.weight.try(&.to_i32), replace: index == 0, append: index > 0)
+      end
+    else
+      add_route(route.destination, route.gateway, interface: route.interface, fib: route.fib, kind: route.kind,
+        mtu: route.mtu.try(&.to_i32), weight: route.weight.try(&.to_i32), replace: true)
     end
   end
 

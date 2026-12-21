@@ -118,7 +118,13 @@ module FreeBSD::Privsep
       FORMAT.encode(payload.size.to_u32, buf[12, 4])
       payload.copy_to(buf[HEADER_SIZE, payload.size]) unless payload.empty?
 
-      @wmutex.synchronize { send_record(buf, fds) }
+      begin
+        @wmutex.synchronize { send_record(buf, fds) }
+      ensure
+        {% if flag?(:freebsd) || flag?(:dragonfly) %}
+          LibPrivsep.explicit_bzero(buf.to_unsafe.as(Void*), buf.size)
+        {% end %}
+      end
     end
 
     # Receive one frame. Returns `nil` on clean EOF (peer closed between
@@ -169,6 +175,20 @@ module FreeBSD::Privsep
           violation!(fds, "record exceeds max_frame (#{@max_frame} bytes)") if offset >= @rbuf.size
         end
 
+        begin
+          parse_frame(offset, fds)
+        ensure
+          # The receive buffer is reused for every frame and may have carried
+          # secret material (an `allow_secret` rpc): do not leave it behind.
+          LibPrivsep.explicit_bzero(@rbuf.to_unsafe.as(Void*), offset)
+        end
+      {% else %}
+        raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    private def parse_frame(offset : Int32, fds : Array(Int32)) : Frame
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
         violation!(fds, "short header (#{offset} bytes)") if offset < HEADER_SIZE
         violation!(fds, "wire version #{@rbuf[0]} != #{VERSION}") if @rbuf[0] != VERSION
         kind = FrameKind.from_value?(@rbuf[1]) || violation!(fds, "unknown frame kind #{@rbuf[1]}")
@@ -176,6 +196,7 @@ module FreeBSD::Privsep
         id = FORMAT.decode(UInt32, @rbuf[4, 4])
         op = FORMAT.decode(UInt32, @rbuf[8, 4])
         len = FORMAT.decode(UInt32, @rbuf[12, 4])
+        violation!(fds, "payload of #{len} bytes exceeds max_frame #{@max_frame}") if len > @max_frame
         violation!(fds, "length field #{len} != payload size #{offset - HEADER_SIZE}") if len.to_i64 != offset - HEADER_SIZE
         violation!(fds, "header announces #{nfds} fds, got #{fds.size}") if nfds != fds.size
 

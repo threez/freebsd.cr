@@ -47,6 +47,28 @@ db.update_group("ops", new_name: "operations")
 db.delete_group("operations")
 ```
 
+Safety rules of the editing calls:
+
+- Names made only of dots (`.`, `..`) and homes that are not plain absolute
+  paths (`..`, `.`, empty components, trailing slash) raise `InvalidError`.
+- `password:` must be `*`, a `*LOCKED*...` form or a crypt(3) hash; `""`
+  (login without password) needs `allow_empty_password: true`
+  (`set_password(..., allow_empty: true)`). `change_password` uses
+  100000 SHA-512 rounds by default. The plain text stays an ordinary
+  String in memory (it cannot be wiped).
+- uid 0 / gid 0 needs `allow_zero_id: true`.
+- `create_home` / `remove_home` work below `root` with descriptors: a
+  relative symlink that stays inside the root (`home -> usr/home`) is
+  followed, anything that leaves it or is absolute is refused
+  (`Database.new(root, SafeFS::Resolve::NoFollow)` refuses all symlinks).
+  The home is created owned by the user, the skeleton is copied without
+  following symlinks (regular files and directories only, no setuid bits),
+  and `remove_home` deletes only a home two levels deep or more, unlinks a
+  symlinked home instead of following it, and does not cross file systems.
+  It is checked before the account is touched. A failed `add_user`
+  removes the user, memberships and private group again.
+- `User#inspect` / `to_s` hide the password hash.
+
 `add_user` without `gid` creates a private group named like the user
 (same number when free). Renaming a user updates the member lists;
 deleting one removes it from every group and deletes its private group

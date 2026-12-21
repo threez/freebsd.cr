@@ -28,7 +28,9 @@ Unb.ptr_zone("10.0.0.0/24")    # => "0.0.10.in-addr.arpa"
 ```
 
 Names, addresses and TXT text are validated and escaped, so a record can
-never end its `local-data:` string early (`InvalidError`). `ptr_zone`
+never end its `local-data:` string early (`InvalidError`). The raw
+`Record.new` / `Record.parse` take the data as given and refuse only quotes,
+line breaks, NUL and an unpaired trailing backslash. `ptr_zone`
 needs an octet (IPv4) or nibble (IPv6) boundary; classless delegations
 raise `InvalidError`.
 
@@ -86,7 +88,14 @@ server closes. local_unbound listens on a unix socket with
 `control-use-cert: no` (`/var/unbound/control.conf`), so no TLS is
 involved. For a TCP control interface pass `"host@port"` and a context
 from `Control.tls_context(cert:, key:, ca:)` (untested against a live TLS
-server).
+server); the server certificate is checked against the `host` of the
+address. A TCP address **without** a context raises `InvalidError`: the
+protocol is unauthenticated and in clear text then, so it needs an explicit
+`insecure: true`.
+
+`Config#option(name, value)` checks only the shape of the name: options that
+load files or code (`include`, `chroot`, `python-script`, `module-config`,
+`*-file`) render too, so never pass an option name from untrusted input.
 
 Replies starting with `error` raise `CommandError`; an unreachable socket
 raises `ConnectionError`.

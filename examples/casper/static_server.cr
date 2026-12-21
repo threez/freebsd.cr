@@ -45,9 +45,9 @@
 #
 # ## Run it (root needed for the privileged bind + privdrop)
 #
-#   mkdir -p /tmp/static_site
-#   echo '<h1>hello from the sandbox</h1>' > /tmp/static_site/index.html
-#   echo 'body { font-family: sans-serif }' > /tmp/static_site/style.css
+#   sudo mkdir -p /usr/local/www/static_site   # root-owned: it is opened as root
+#   echo '<h1>hello from the sandbox</h1>' | sudo tee /usr/local/www/static_site/index.html
+#   echo 'body { font-family: sans-serif }' | sudo tee /usr/local/www/static_site/style.css
 #   crystal build examples/casper/static_server.cr -o /tmp/static_server
 #   sudo /tmp/static_server &
 #   curl 127.0.0.1:8080/               # index.html, served from the carried fd
@@ -68,7 +68,22 @@ require "../../src/freebsd/capsicum/integrate/dir"
 
 # The document root served by this process. Opened as a directory fd before the
 # sandbox is entered; nothing outside it is reachable once sandboxed.
-DOCROOT = "/tmp/static_site"
+DOCROOT = "/usr/local/www/static_site"
+
+# The root opens DOCROOT and its index.html before dropping privileges, so both
+# must be trusted: a root-owned directory nobody else can write to, and an index
+# that is a plain file (a planted symlink in a /tmp-style docroot would make
+# root serve /etc/master.passwd).
+def check_docroot!(root : String) : Nil
+  info = File.info?(root, follow_symlinks: false)
+  unless info && info.directory? && info.owner_id == "0" && (info.permissions.value & 0o022) == 0
+    abort "#{root} must be a root-owned directory that others cannot write to"
+  end
+  index = File.info?(File.join(root, "index.html"), follow_symlinks: false)
+  abort "#{root}/index.html must be a regular file (not a symlink)" unless index && index.file?
+end
+
+check_docroot!(DOCROOT)
 
 FreeBSD::Sandbox.define do
   # Pre-open the document root as a directory fd, rights-limited to read-only

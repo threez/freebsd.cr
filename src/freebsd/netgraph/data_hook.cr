@@ -21,6 +21,7 @@ module FreeBSD::Netgraph
     # The socket node's hook name.
     getter hook : String
     getter? closed : Bool = false
+    private F_DUPFD_CLOEXEC = 17 # the copy is close-on-exec (NET-1)
     @io : IO::FileDescriptor
 
     # :nodoc:
@@ -31,8 +32,8 @@ module FreeBSD::Netgraph
     # :nodoc:
     def self.reader(fd : Int32) : IO::FileDescriptor
       {% if flag?(:freebsd) %}
-        copy = LibNetgraph.dup(fd)
-        raise Error.from_errno("dup", Errno.value) if copy < 0
+        copy = LibNetgraph.fcntl(fd, F_DUPFD_CLOEXEC, 0)
+        raise Error.from_errno("fcntl(F_DUPFD_CLOEXEC)", Errno.value) if copy < 0
         ::Socket.set_blocking(copy, false)
         IO::FileDescriptor.new(copy)
       {% else %}

@@ -76,6 +76,7 @@
     fun NgSendData(ds : LibC::Int, hook : LibC::Char*, buf : UInt8*, len : LibC::SizeT) : LibC::Int
     fun NgRecvData(ds : LibC::Int, buf : UInt8*, len : LibC::SizeT, hook : LibC::Char*) : LibC::Int
     fun dup(fd : LibC::Int) : LibC::Int
+    fun fcntl(fd : LibC::Int, cmd : LibC::Int, ...) : LibC::Int
     fun NgSetDebug(level : LibC::Int) : LibC::Int
     fun NgSetErrLog(log : Void*, logx : Void*) : Void
   end

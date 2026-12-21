@@ -29,7 +29,7 @@ describe "FreeBSD::Kld (root)" do
     K.find?("if_disc").should be_nil
     expect_raises(K::NotFoundError) { K.unload("if_disc") }
 
-    K.ensure_loaded("/boot/kernel/if_disc.ko").should be_true
+    K.ensure_loaded("/boot/kernel/if_disc.ko", path: true).should be_true
     K.find("if_disc").path.should eq("/boot/kernel/if_disc.ko")
     K.unload("if_disc.ko")
     K.loaded?("if_disc").should be_false
@@ -38,7 +38,7 @@ describe "FreeBSD::Kld (root)" do
   it "reports missing files and files in use" do
     pending!("requires root") unless KLD_ROOT
     expect_raises(K::NotFoundError) { K.load("no_such_module_xyz") }
-    expect_raises(K::InvalidError, /not a loadable kernel module/) { K.load("/etc/rc.conf") }
+    expect_raises(K::InvalidError, /not a loadable kernel module/) { K.load("/etc/rc.conf", path: true) }
     # The kernel itself is never unloaded.
     expect_raises(K::Error) { K.unload("kernel") }
   end

@@ -1,7 +1,10 @@
 module FreeBSD::Archive
   # Reads an archive from an `IO`. All formats (tar, cpio, zip, 7z, ISO
-  # 9660, ar, ...) and all compressions (xz, zstd, gzip, bzip2, lzma, ...)
-  # libarchive supports are detected automatically.
+  # 9660, ar, ...) libarchive supports are detected automatically, and these
+  # compressions: gzip, bzip2, xz, lzma, zstd, lz4 and compress(1) (`.Z`).
+  # Compressions that libarchive implements by running an external program
+  # (`lrzip`, `grzip`, `lzop`, found through `PATH`) are **not** enabled,
+  # because the input may be untrusted: it would pick which helper runs.
   #
   # A reader is itself an `IO` for the data of the current entry: call
   # `#next_entry`, then read. Moving on skips what was not read.
@@ -40,6 +43,21 @@ module FreeBSD::Archive
       @eof = false
       @entry_open = false
 
+      # The decompressors that are part of libarchive itself. Deliberately
+      # not `archive_read_support_filter_all`, which also registers the ones
+      # that fork and exec a helper program found through `PATH`
+      # (`lrzip`, `grzip`, `lzop`, and `lzip` when built without liblzma).
+      # :nodoc:
+      def self.enable_filters(handle : LibArchive::Handle) : Nil
+        LibArchive.archive_read_support_filter_gzip(handle)
+        LibArchive.archive_read_support_filter_bzip2(handle)
+        LibArchive.archive_read_support_filter_xz(handle)
+        LibArchive.archive_read_support_filter_lzma(handle)
+        LibArchive.archive_read_support_filter_zstd(handle)
+        LibArchive.archive_read_support_filter_lz4(handle)
+        LibArchive.archive_read_support_filter_compress(handle)
+      end
+
       # Opens the archive in *io* (read from its current position).
       # `raw` treats it as a single stream instead of an archive.
       # Raises `ReadError` when libarchive cannot start (it reads the
@@ -49,7 +67,7 @@ module FreeBSD::Archive
         @box = Box(Source).box(@source)
         @handle = LibArchive.archive_read_new
         raise ReadError.new("archive_read_new failed") if @handle.null?
-        LibArchive.archive_read_support_filter_all(@handle)
+        Reader.enable_filters(@handle)
         if raw
           LibArchive.archive_read_support_format_raw(@handle)
         else

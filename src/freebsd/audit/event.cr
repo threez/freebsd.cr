@@ -17,6 +17,9 @@ module FreeBSD::Audit
     # `au_open(3)` returns -1 and `RecordOpenError` is raised before the block
     # is entered.
     #
+    # A failing commit (`au_close(3)` returns -1) raises `CommitError`
+    # (a `SystemError`) regardless of `strict`.
+    #
     # Pass `strict: true` to raise `TokenWriteError` on any `au_write` failure
     # instead of silently counting it in `record.write_failures`.
     def self.write(event : AUE, strict : Bool = false, & : Record ->) : Nil
@@ -30,7 +33,12 @@ module FreeBSD::Audit
           LibBsm.au_close(d, LibBsm::AU_TO_NO_WRITE, event.value)
           raise ex
         end
-        LibBsm.au_close(d, LibBsm::AU_TO_WRITE, event.value)
+        # au_close(3) is the call that submits the record to the kernel; a
+        # failure (auditing off, no privilege, queue full) must not pass as
+        # a written record.
+        if LibBsm.au_close(d, LibBsm::AU_TO_WRITE, event.value) == -1
+          raise CommitError.from_errno("au_close")
+        end
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}

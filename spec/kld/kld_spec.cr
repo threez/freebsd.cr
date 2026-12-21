@@ -96,3 +96,28 @@ describe FreeBSD::Kld do
     {% end %}
   end
 end
+
+describe "FreeBSD::Kld name hardening (SYS-7, SYS-8)" do
+  it "refuses paths, leading dashes and NUL in a module name before calling the kernel" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    ["../../tmp/evil.ko", "/home/u/evil.ko", "a/b", "-x", "", "if_bridge\0/tmp/x.ko"].each do |name|
+      expect_raises(FreeBSD::Kld::InvalidError) { K.load(name) }
+    end
+    expect_raises(FreeBSD::Kld::InvalidError) { K.ensure_loaded("/tmp/evil.ko") }
+    expect_raises(FreeBSD::Kld::InvalidError) { K.find?("kernel\0x") }
+    expect_raises(FreeBSD::Kld::InvalidError) { K.loaded?("if_lo\0x") }
+    expect_raises(FreeBSD::Kld::InvalidError) { K.symbol?("a\0b") }
+  end
+
+  it "still accepts a plain name and the explicit path form reaches the kernel" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    K.loaded?("if_lo").should be_true
+    # not a file: the kernel, not the validator, rejects it
+    expect_raises(FreeBSD::Kld::Error) { K.load("/nonexistent/none.ko", path: true) }
+    expect_raises(FreeBSD::Kld::InvalidError) { K.load("bad\0.ko", path: true) }
+  end
+end

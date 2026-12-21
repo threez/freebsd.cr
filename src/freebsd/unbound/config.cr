@@ -94,6 +94,12 @@ module FreeBSD::Unbound
     # Sets any other `server:` option (`do-ip6`, `cache-min-ttl`, ...).
     # A repeated name is rendered once per call, which suits list options
     # (`private-address`); use `yes` / `no` for booleans.
+    #
+    # *name* is only checked to be a plain option name, not against a list
+    # of allowed options: `include`, `chroot`, `directory`, `username`,
+    # `python-script`, `module-config` and the `*-file` options all render
+    # (they can load files or code into unbound). Never pass an option name
+    # from untrusted input.
     def option(name : String, value : String | Int32 | Bool) : self
       raise InvalidError.new("bad option name #{name.inspect}") unless name.matches?(/\A[a-z0-9\-]+\z/)
       text = value.is_a?(Bool) ? (value ? "yes" : "no") : value.to_s

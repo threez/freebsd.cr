@@ -39,6 +39,14 @@ describe "FreeBSD::Unbound::Record" do
     expect_raises(U::InvalidError) { R.new("x.example", 60, "A", "1.2.3.4'\nlocal-data: 'x") }
   end
 
+  it "refuses an unpaired backslash that would escape the closing quote of local-data" do
+    expect_raises(U::InvalidError, /backslash/) { R.new("x.example", 60, "TXT", %("foo\\)) }
+    expect_raises(U::InvalidError, /backslash/) { R.parse(%(x.example. 60 IN TXT "a\\\\\\)) }
+    # Escape pairs, as made by Record.txt and printed by unbound, stay valid.
+    R.new("x.example", 60, "TXT", %("a\\\\")).rdata.should eq(%("a\\\\"))
+    R.txt("x.example", "back\\slash\\").to_s.should contain(%(back\\\\slash\\\\"))
+  end
+
   it "allows wildcards and service labels" do
     R.a("*.lab.example", "10.0.0.9").name.should eq("*.lab.example.")
     R.new("_sip._tcp.lab.example", 60, "SRV", "0 5 5060 sip.lab.example.").to_s.should start_with("_sip._tcp.lab.example. 60 IN SRV")

@@ -71,7 +71,7 @@ misspelled directive is a compile error and a bad value raises
 | `memory_disk 1024` | nvme backed by 1024 MB of host memory |
 | `network "tap0", type: :virtio \| :e1000, mac:, mtu:` | virtio-net / e1000 with a tap, netgraph or netmap backend |
 | `network :slirp, hostfwd: ["tcp::2222-:22"]` | user space networking, host port forwards |
-| `framebuffer vnc: "127.0.0.1:5900", width:, height:, wait:, password:` | fbuf, plus an xhci tablet |
+| `framebuffer vnc: "127.0.0.1:5900", width:, height:, wait:, password:` | fbuf, plus an xhci tablet; `Guest` hands the password to bhyve in a private 0600 file (`-k`), not on the command line |
 | `random` | virtio-rnd |
 | `share "src", "/usr/src", readonly: true` | virtio-9p |
 | `passthru "2/0/0"` / `passthru "ppt0", rom: "/vm/gpu.rom"` | ppt(4) pass-through, optionally with an option ROM |

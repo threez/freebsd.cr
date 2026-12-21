@@ -116,6 +116,60 @@ module FreeBSD::BE
     name.each_char.all? { |char| char.ascii_alphanumeric? || char.in?('-', '_', '.') }
   end
 
+  # libbe's BE_ERR_INVALIDNAME
+  INVALID_NAME_CODE = 1
+
+  # :nodoc:
+  def self.check_no_nul!(value : String, what : String = "name") : String
+    raise ArgumentError.new("#{what} contains a NUL byte") if value.byte_index(0_u8)
+    value
+  end
+
+  # Raises `InvalidNameError` unless *name* is a boot environment name
+  # (`valid_name?`): no `/`, `@`, `..`, blanks or NUL, so a name cannot
+  # address a dataset outside the BE root. Returns *name*.
+  def self.check_name!(name : String) : String
+    unless valid_name?(name)
+      raise InvalidNameError.new("be", "invalid boot environment name #{name.inspect}", INVALID_NAME_CODE)
+    end
+    name
+  end
+
+  # Raises `InvalidNameError` unless *snapshot* is a snapshot name part
+  # (`daily`: letters, digits, `-`, `_`, `.`, `:`; no `/`, `@`, blanks, NUL).
+  def self.check_snapshot_name!(snapshot : String) : String
+    ok = !snapshot.empty? && snapshot.bytesize <= MAX_NAME &&
+         snapshot.each_char.all? { |char| char.ascii_alphanumeric? || char.in?('-', '_', '.', ':') }
+    raise InvalidNameError.new("be", "invalid snapshot name #{snapshot.inspect}", INVALID_NAME_CODE) unless ok
+    snapshot
+  end
+
+  # Raises `InvalidNameError` unless *reference* is `name@snapshot` below
+  # the BE root *root*: either relative (`be@snap`, both parts checked) or
+  # a full dataset path that starts with `<root>/`. A path to a dataset
+  # anywhere else on the pool is refused.
+  def self.check_snapshot_ref!(root : String, reference : String) : String
+    if reference.includes?('/')
+      check_snapshot_path!(root, reference)
+    else
+      name, at, snap = reference.partition('@')
+      check_name!(name)
+      check_snapshot_name!(snap) unless at.empty?
+    end
+    reference
+  end
+
+  private def self.check_snapshot_path!(root : String, reference : String) : Nil
+    prefix = "#{root}/"
+    dataset, at, snap = reference.partition('@')
+    name = dataset.starts_with?(prefix) ? dataset[prefix.size..] : ""
+    bad = reference.byte_index(0_u8) || at.empty? || name.empty? || name.includes?('/') ||
+          reference.count('@') != 1 || reference.split('/').any? { |part| part.empty? || part.in?(".", "..") }
+    raise InvalidNameError.new("be", "snapshot #{reference.inspect} is not below #{root}", INVALID_NAME_CODE) if bad
+    check_name!(name)
+    check_snapshot_name!(snap)
+  end
+
   # Opens libbe on *root*, a BE root dataset such as `"zroot/ROOT"`, or on
   # the BE root of the running system (`nil`). Raises `NoPoolError` when
   # the host did not boot from a ZFS boot environment.
@@ -171,8 +225,13 @@ module FreeBSD::BE
         init
       end
 
+      # Closes libbe's handle when collected, in a single-threaded build only
+      # (a finalizer runs on any thread; libbe/libzfs are not thread-safe).
+      # In a multi-threaded build call `close` or use `BE.open { }`.
       def finalize
-        close
+        {% unless flag?(:preview_mt) || flag?(:execution_context) %}
+          close
+        {% end %}
       end
 
       # Releases libbe's resources; the handle is unusable afterwards.
@@ -227,11 +286,13 @@ module FreeBSD::BE
       # True when a boot environment of that name exists (with
       # `mountpoint=/`).
       def exists?(name : String) : Bool
+        return false unless BE.valid_name?(name)
         LibBe.be_exists(live, name) == LibBe::ERR_SUCCESS
       end
 
       # Snapshots of the boot environment *name*, oldest first.
       def snapshots(name : String) : Array(Snapshot)
+        BE.check_name!(name)
         snaps = [] of Snapshot
         dataset = concat(name)
         with_list("be_get_dataset_snapshots") do |nvl|
@@ -244,6 +305,8 @@ module FreeBSD::BE
       # Snapshots *name* as `name@snapshot` (a date-based name when
       # *snapshot* is nil) and returns that full name.
       def snapshot(name : String, snapshot : String? = nil, *, recursive : Bool = false) : String
+        BE.check_name!(name)
+        BE.check_snapshot_name!(snapshot) if snapshot
         result = Bytes.new(LibBe::MAXPATHLEN + 1)
         check "be_snapshot", name, LibBe.be_snapshot(live, name, snapshot, recursive, result.to_unsafe)
         String.new(result.to_unsafe)
@@ -278,6 +341,7 @@ module FreeBSD::BE
           snapshot = from
           from = nil
         end
+        BE.check_name!(from) if from
         if empty
           check "be_create_empty", name, LibBe.be_create_empty(live, name)
         elsif snapshot
@@ -298,6 +362,7 @@ module FreeBSD::BE
       # Boots *name* next time; with *temporary* only once (zfsbootcfg(8)
       # style boot-once), after which the previous choice applies again.
       def activate(name : String, *, temporary : Bool = false) : Nil
+        BE.check_name!(name)
         check "be_activate", name, LibBe.be_activate(live, name, temporary)
         refresh
       end
@@ -307,6 +372,7 @@ module FreeBSD::BE
       # 15.2 answers it with an error (bectl has no such command): activate
       # another boot environment instead.
       def deactivate(name : String, *, temporary : Bool = false) : Nil
+        BE.check_name!(name)
         check "be_deactivate", name, LibBe.be_deactivate(live, name, temporary)
         refresh
       end
@@ -314,6 +380,8 @@ module FreeBSD::BE
       # Mounts *name* at *at* (a fresh directory below $TMPDIR when nil)
       # and returns the mount point. *deep* also mounts child datasets.
       def mount(name : String, *, at : String? = nil, force : Bool = false, deep : Bool = false) : String
+        BE.check_name!(name)
+        BE.check_no_nul!(at, "mount point") if at
         flags = (force ? LibBe::MNT_FORCE : 0) | (deep ? LibBe::MNT_DEEP : 0)
         result = Bytes.new(LibBe::MAXPATHLEN + 1)
         check "be_mount", name, LibBe.be_mount(live, name, at, flags, result.to_unsafe)
@@ -322,17 +390,33 @@ module FreeBSD::BE
 
       # Unmounts *name* (and removes a mount point libbe created).
       def unmount(name : String, *, force : Bool = false) : Nil
+        BE.check_name!(name)
         check "be_unmount", name, LibBe.be_unmount(live, name, force ? LibBe::MNT_FORCE : 0)
       end
 
       # Mounts *name*, yields the mount point (e.g. as a jail `path`, or to
-      # edit files in it) and unmounts afterwards.
-      def with_mounted(name : String, *, at : String? = nil, deep : Bool = false, & : String -> T) : T forall T
+      # edit files in it) and unmounts afterwards. A normal unmount is tried
+      # first and its failure (busy mount) is raised; only when the block
+      # itself raised is the unmount forced (and its own failure ignored so
+      # the block's exception is the one you see). `force_unmount: true`
+      # forces the unmount after a successful block too.
+      def with_mounted(name : String, *, at : String? = nil, deep : Bool = false, force_unmount : Bool = false, & : String -> T) : T forall T
         path = mount(name, at: at, deep: deep)
+        completed = false
         begin
-          yield path
+          result = yield path
+          completed = true
+          result
         ensure
-          unmount(name, force: true)
+          if completed
+            unmount(name, force: force_unmount)
+          else
+            begin
+              unmount(name, force: true)
+            rescue
+              # keep the exception of the block
+            end
+          end
         end
       end
 
@@ -351,6 +435,8 @@ module FreeBSD::BE
 
       # Renames *old* to *new* without unmounting it.
       def rename(old : String, new : String) : Nil
+        BE.check_name!(old)
+        BE.check_name!(new)
         check "be_rename", old, LibBe.be_rename(live, old, new)
       end
 
@@ -359,6 +445,7 @@ module FreeBSD::BE
       # snapshot only when libbe created it automatically. The running BE
       # raises `ActiveError`.
       def destroy(name : String, *, force : Bool = false, origin : Bool = false, auto_origin : Bool = false) : Nil
+        BE.check_name!(name)
         opts = 0
         opts |= LibBe::DESTROY_FORCE if force
         opts |= LibBe::DESTROY_ORIGIN if origin
@@ -368,16 +455,24 @@ module FreeBSD::BE
 
       # Writes a snapshot stream of *name* to *io* (`bectl export`).
       def export(name : String, io : IO::FileDescriptor) : Nil
+        BE.check_name!(name)
         check "be_export", name, LibBe.be_export(live, name, io.fd)
       end
 
       # Creates *name* from a stream written by `export`.
+      #
+      # The stream is applied like `zfs receive`: only import streams you
+      # made yourself (a foreign stream can carry its own `mountpoint`,
+      # `setuid` and `devices`; libbe's handling of those was not verified).
+      # Mount the result with `mount` (at a directory you choose) to look at it.
       def import(name : String, io : IO::FileDescriptor) : Nil
+        BE.check_name!(name)
         check "be_import", name, LibBe.be_import(live, name, io.fd)
       end
 
       # Appends *message* to the pool history (zpool history).
       def log_history(message : String) : Nil
+        BE.check_no_nul!(message, "message")
         check "be_log_history", message, LibBe.be_log_history(live, message)
       end
 
@@ -409,6 +504,7 @@ module FreeBSD::BE
 
       # `be@snap` is relative to the BE root; names with `/` are full.
       private def snapshot_path(snapshot : String) : String
+        BE.check_snapshot_ref!(@root, snapshot)
         snapshot.includes?('/') ? snapshot : concat(snapshot)
       end
 

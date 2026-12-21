@@ -15,6 +15,37 @@ module FreeBSD::Net
   # :nodoc:
   # Shared plumbing of the nvlist-over-ioctl drivers (pfsync, ovpn).
   module NV
+    # :nodoc:
+    # Overwrites every binary payload of the nvlist (nested lists too) in
+    # place. libnv does not wipe on destroy, and keys go in as binaries
+    # (a copy of the caller's). Call before the builder is closed.
+    def self.wipe(builder : NVList::Builder) : Nil
+      {% if flag?(:freebsd) %}
+        wipe_nvlist(builder.to_unsafe)
+      {% end %}
+    end
+
+    {% if flag?(:freebsd) %}
+      private NV_TYPE_NVLIST = 5
+      private NV_TYPE_BINARY = 7
+
+      # :nodoc:
+      def self.wipe_nvlist(nvl : LibNv::Nvlist) : Nil
+        cookie = Pointer(Void).null
+        type = 0
+        while name = LibNv.nvlist_next(nvl, pointerof(type), pointerof(cookie))
+          case type
+          when NV_TYPE_BINARY
+            size = LibC::SizeT.new(0)
+            data = LibNv.nvlist_get_binary(nvl, name, pointerof(size))
+            LibNet.explicit_bzero(data, size) unless data.null?
+          when NV_TYPE_NVLIST
+            wipe_nvlist(LibNv.nvlist_get_nvlist(nvl, name))
+          end
+        end
+      end
+    {% end %}
+
     # Packs `builder` and yields the bytes; they are wiped and freed
     # afterwards (they may carry key material).
     def self.pack(op : String, builder : NVList::Builder, & : Bytes ->)
@@ -27,6 +58,7 @@ module FreeBSD::Net
         ensure
           LibNet.explicit_bzero(packed, size)
           LibC.free(packed)
+          wipe(builder)
         end
       {% else %}
         raise UnsupportedPlatformError.new

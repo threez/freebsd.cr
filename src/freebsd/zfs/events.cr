@@ -150,8 +150,14 @@ module FreeBSD::ZFS
       {% end %}
     end
 
+    # Closes the libzfs handle when the object is collected, but only in a
+    # single-threaded build: a finalizer runs on any thread without the
+    # libzfs lock, and libzfs shares allocator state between handles. In a
+    # multi-threaded build call `close` yourself (or use the block forms).
     def finalize
-      close
+      {% unless flag?(:preview_mt) || flag?(:execution_context) %}
+        close
+      {% end %}
     end
 
     # :nodoc:

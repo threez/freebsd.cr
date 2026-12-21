@@ -7,9 +7,11 @@ module FreeBSD::Privsep
   #
   # * lives in its own anonymous `mmap` region, outside the GC heap, so the
   #   collector never copies or scans it;
-  # * `mlock`ed (best effort — see `#locked?`) so it is never written to swap;
-  # * `madvise(MADV_NOCORE)` so it is excluded from core dumps;
-  # * `minherit(INHERIT_NONE)` so a later `fork` does not map it in the child;
+  # * `mlock`ed (best effort — see `#locked?`, or `require_lock: true` to
+  #   refuse a secret that cannot be locked) so it is never written to swap;
+  # * `madvise(MADV_NOCORE)` so it is excluded from core dumps (failure raises);
+  # * `minherit(INHERIT_NONE)` so a later `fork` does not map it in the child
+  #   (failure raises);
   # * wiped with `explicit_bzero` on `#close` (and on finalize);
   # * `#inspect` / `#to_s` print `[SECRET]`, so logging or `p!` never shows it.
   #
@@ -33,8 +35,11 @@ module FreeBSD::Privsep
     @map_size = 0
     @closed = false
 
-    # Allocate a zero-filled secret of `size` bytes.
-    def initialize(size : Int)
+    # Allocate a zero-filled secret of `size` bytes. `madvise(NOCORE)` and
+    # `minherit(NONE)` must succeed or this raises (the region is unmapped
+    # again): a secret that a fork would copy or a core dump would include is
+    # refused. `mlock` is best effort unless `require_lock: true`.
+    def initialize(size : Int, *, require_lock : Bool = false)
       raise ArgumentError.new("secret size must be positive") unless size > 0
       @size = size.to_i32
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
@@ -45,8 +50,20 @@ module FreeBSD::Privsep
         raise ::FreeBSD::Capsicum::Error.from_errno("mmap") if mem == LibC::MAP_FAILED
         @ptr = mem.as(UInt8*)
         @locked = LibPrivsep.mlock(mem, @map_size) == 0
-        LibC.madvise(mem, @map_size, LibPrivsep::MADV_NOCORE)
-        LibPrivsep.minherit(mem, @map_size, LibPrivsep::INHERIT_NONE)
+        problem = if LibC.madvise(mem, @map_size, LibPrivsep::MADV_NOCORE) != 0
+                    "madvise(MADV_NOCORE)"
+                  elsif LibPrivsep.minherit(mem, @map_size, LibPrivsep::INHERIT_NONE) != 0
+                    "minherit(INHERIT_NONE)"
+                  elsif require_lock && !@locked
+                    "mlock"
+                  end
+        if problem
+          error = ::FreeBSD::Capsicum::Error.from_errno(problem)
+          LibPrivsep.munlock(mem, @map_size) if @locked
+          LibC.munmap(mem, @map_size)
+          @closed = true
+          raise error
+        end
       {% else %}
         raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
       {% end %}
@@ -61,15 +78,22 @@ module FreeBSD::Privsep
       secret
     end
 
-    # Read exactly `size` bytes from `io` straight into secret memory (no
-    # intermediate heap copy).
+    # Read exactly `size` bytes from `io` straight into secret memory. A
+    # buffered `io` (a `File`) has its read buffering switched off for the
+    # call, otherwise a short read would pass through the IO's heap buffer,
+    # which is never wiped. Bytes the `io` had already buffered before the
+    # call stay in that heap buffer: pass a fresh `io`.
     def self.read(io : IO, size : Int) : self
       secret = new(size)
+      buffering = io.is_a?(IO::Buffered) ? io.read_buffering? : false
+      io.read_buffering = false if io.is_a?(IO::Buffered)
       begin
         secret.use_mutable { |dst| io.read_fully(dst) }
       rescue ex
         secret.close
         raise ex
+      ensure
+        io.read_buffering = buffering if io.is_a?(IO::Buffered)
       end
       secret
     end

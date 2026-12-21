@@ -49,4 +49,13 @@ module FreeBSD::Capsicum
   # Raised for any other errno from a Capsicum or Casper syscall.
   class SystemError < Error
   end
+
+  # Refuses a path with a NUL byte. The kernel reads a C string only up to the
+  # NUL, so a caller that checked `"evil\0.png"` (suffix, allow-list) would
+  # open `evil`. Crystal's own `File.open` does this check; the Capsicum
+  # hooks and `Directory` methods call it too. Raises `ArgumentError`.
+  def self.check_path!(path : String) : String
+    raise ArgumentError.new("string contains null byte") if path.byte_index(0_u8)
+    path
+  end
 end

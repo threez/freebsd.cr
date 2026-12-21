@@ -6,6 +6,11 @@
 # The fiber polls readiness with poll(2) at zero timeout and sleeps between
 # polls, backing off from 1 ms to 10 ms, so other fibers run while it waits.
 # Latency is therefore at most about 10 ms when the descriptor was idle.
+#
+# Cost: every waiting fiber wakes up to 100 times a second for as long as it
+# waits, and `wait` without a timeout never gives up (only the owner closing,
+# which the block reports, ends it). Pass a timeout when the peer is not
+# trusted to produce events.
 module FreeBSD::FiberPoll
   lib LibPoll
     struct PollFd

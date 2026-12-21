@@ -216,3 +216,25 @@ describe FreeBSD::Procstat do
     end
   end
 end
+
+describe "FreeBSD::Procstat::Process detail calls (SYS-10, SYS-11)" do
+  it "raises NotFoundError for a snapshot whose process is gone" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    child = Process.new("/bin/sleep", ["30"])
+    snapshot = PS.process(child.pid)
+    snapshot.arguments.should eq(["/bin/sleep", "30"])
+    child.terminate
+    child.wait
+    expect_raises(PS::NotFoundError) { snapshot.arguments }
+    expect_raises(PS::NotFoundError) { snapshot.environment }
+  end
+
+  it "still reads the memory map of this process" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    PS.current.memory_map.should_not be_empty
+  end
+end

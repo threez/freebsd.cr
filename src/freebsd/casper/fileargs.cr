@@ -11,7 +11,7 @@ require "./integrate/file"
     FA_LSTAT    = 0x00000002
     FA_REALPATH = 0x00000004
 
-    # struct cap_rights is opaque to us here; pass nil for "all rights".
+    # `rightsp` is a `cap_rights_t *` limiting every opened fd (nil = all rights).
     fun fileargs_init(argc : Int32,
                       argv : LibC::Char**,
                       flags : Int32,
@@ -77,14 +77,26 @@ module FreeBSD::Casper
 
     # Create a fileargs handle that may open the listed `paths`. Opens its own
     # connection to the Casper daemon — equivalent to `fileargs_init(3)`.
+    #
+    # Every descriptor handed out is limited to *rights*. The default is
+    # read-only (`read`, `seek`, `fstat`, `fcntl`, `event`, `mmap`;
+    # plus `write` when *flags* open for writing), so a compromised sandbox
+    # cannot `fchmod`, `fchown`, `ftruncate` or map the file executable. Pass
+    # *rights* to choose another set, or `unlimited_rights: true` for the old
+    # all-rights behaviour. The helper follows symlinks in a declared path:
+    # add `LibC::O_NOFOLLOW` to *flags* for paths under a directory other
+    # users can write to.
     def self.create(paths : Enumerable(String),
                     flags : Int32 = 0,
                     mode : UInt16 = 0o644_u16,
-                    fa_flags : Int32 = OPEN) : FileArgs
+                    fa_flags : Int32 = OPEN,
+                    rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
+                    unlimited_rights : Bool = false) : FileArgs
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        limit = file_rights(flags, rights, unlimited_rights)
         fa = build_argv(paths) do |argv, count|
           LibCapFileArgs.fileargs_init(count, argv, flags, mode,
-            Pointer(Void).null, fa_flags)
+            limit ? limit.to_unsafe.as(Void*) : Pointer(Void).null, fa_flags)
         end
         new(fa, paths.to_set)
       {% else %}
@@ -97,11 +109,14 @@ module FreeBSD::Casper
                     paths : Enumerable(String),
                     flags : Int32 = 0,
                     mode : UInt16 = 0o644_u16,
-                    fa_flags : Int32 = OPEN) : FileArgs
+                    fa_flags : Int32 = OPEN,
+                    rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
+                    unlimited_rights : Bool = false) : FileArgs
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        limit = file_rights(flags, rights, unlimited_rights)
         fa = build_argv(paths) do |argv, count|
           LibCapFileArgs.fileargs_cinit(channel.to_unsafe, count, argv,
-            flags, mode, Pointer(Void).null, fa_flags)
+            flags, mode, limit ? limit.to_unsafe.as(Void*) : Pointer(Void).null, fa_flags)
         end
         new(fa, paths.to_set)
       {% else %}
@@ -117,6 +132,7 @@ module FreeBSD::Casper
     # Open a declared path and return the raw file descriptor. The caller owns
     # the fd and is responsible for closing it.
     def open_fd(path : String) : Int32
+      ::FreeBSD::Capsicum.check_path!(path)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         fd = LibCapFileArgs.fileargs_open(@handle, path)
@@ -150,6 +166,7 @@ module FreeBSD::Casper
     # Resolve a declared path's canonical form via `fileargs_realpath(3)`.
     # Requires `REALPATH` in `fa_flags` at creation.
     def realpath(path : String) : String
+      ::FreeBSD::Capsicum.check_path!(path)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         buf = Bytes.new(LibC::PATH_MAX)
@@ -165,6 +182,7 @@ module FreeBSD::Casper
 
     # lstat a declared path. Requires `LSTAT` in `fa_flags` at creation.
     def lstat(path : String) : ::File::Info?
+      ::FreeBSD::Capsicum.check_path!(path)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         stat = uninitialized LibC::Stat
@@ -197,6 +215,18 @@ module FreeBSD::Casper
     {% if flag?(:freebsd) || flag?(:dragonfly) %}
       private def check_open!
         raise ::FreeBSD::Capsicum::Error.new("fileargs is closed") if @closed
+      end
+
+      # The rights every descriptor from the helper is limited to; nil means
+      # unlimited.
+      private def self.file_rights(flags : Int32, rights : ::FreeBSD::Capsicum::Capability::Rights?,
+                                   unlimited : Bool) : ::FreeBSD::Capsicum::Capability::Rights?
+        return if unlimited
+        return rights if rights
+        set = ::FreeBSD::Capsicum::Capability::Rights.new(
+          :read, :seek, :fstat, :fcntl, :event, :mmap)
+        set.set(:write) if (flags & 3) != LibC::O_RDONLY # 3 = O_ACCMODE
+        set
       end
 
       # Build a NULL-terminated argv from `paths`, hand it to the block, raise
@@ -236,8 +266,11 @@ module FreeBSD::Casper
   def self.install_fileargs!(paths : Enumerable(String),
                              flags : Int32 = 0,
                              mode : UInt16 = 0o644_u16,
-                             fa_flags : Int32 = Service::FileArgs::OPEN) : Service::FileArgs
-    install_fileargs(Service::FileArgs.create(paths, flags: flags, mode: mode, fa_flags: fa_flags))
+                             fa_flags : Int32 = Service::FileArgs::OPEN,
+                             rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
+                             unlimited_rights : Bool = false) : Service::FileArgs
+    install_fileargs(Service::FileArgs.create(paths, flags: flags, mode: mode, fa_flags: fa_flags,
+      rights: rights, unlimited_rights: unlimited_rights))
   end
 
   def self.uninstall_fileargs : Nil
@@ -260,10 +293,11 @@ module FreeBSD::Casper
   # FreeBSD::Capsicum.sandbox!
   # File.read("/etc/hosts") # works — routed through fileargs
   # ```
-  macro register_fileargs(paths, flags = 0, mode = 0o644_u16, fa_flags = FreeBSD::Casper::Service::FileArgs::OPEN)
+  macro register_fileargs(paths, flags = 0, mode = 0o644_u16, fa_flags = FreeBSD::Casper::Service::FileArgs::OPEN, rights = nil, unlimited_rights = false)
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
       # Plain top-level install (runtime up); no main_user_code override. See net.cr.
-      FreeBSD::Casper.install_fileargs!({{ paths }}, flags: {{ flags }}, mode: {{ mode }}, fa_flags: {{ fa_flags }})
+      FreeBSD::Casper.install_fileargs!({{ paths }}, flags: {{ flags }}, mode: {{ mode }}, fa_flags: {{ fa_flags }},
+        rights: {{ rights }}, unlimited_rights: {{ unlimited_rights }})
     \{% end %}
   end
 end

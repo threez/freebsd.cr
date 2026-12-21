@@ -165,8 +165,19 @@ module FreeBSD::ZFS
       self
     end
 
+    # The paths of every leaf device in the spec (data, log, cache, spare).
+    def device_paths : Array(String)
+      (@vdevs + @logs + @caches + @spares).flat_map { |spec| spec.children.empty? ? [spec] : spec.children }
+        .compact_map(&.path)
+    end
+
     private def leaf(device : String | Path) : VdevSpec
       path = device.to_s
+      raise InvalidError.new("zpool_create", "device name contains a NUL byte") if path.byte_index(0_u8)
+      raise InvalidError.new("zpool_create", "device name is empty") if path.empty?
+      if path.split('/').includes?("..")
+        raise InvalidError.new("zpool_create", "device name #{path.inspect} must not contain '..'")
+      end
       path = "/dev/#{path}" unless path.starts_with?('/')
       type = File.file?(path) ? "file" : "disk"
       VdevSpec.new(type, path)
@@ -230,21 +241,29 @@ module FreeBSD::ZFS
     # Creates pool *name* (`zpool create`) from the DSL (see `PoolSpec`)
     # and mounts its root filesystem unless `mount: false`.
     #
+    # Like `zpool create` without `-f`, it first asks libzfs (`zpool_in_use`)
+    # whether a device already carries the label of another pool (active,
+    # exported, spare or cache device) and raises `BusyError` instead of
+    # overwriting it; `force: true` skips the check. A device that holds a
+    # mounted UFS or swap is not detected: check that yourself.
+    #
     # ```
     # pool = FreeBSD::ZFS::Pool.create "scratch" do
     #   vdev "/var/tmp/scratch.img" # a pre-allocated file
     #   mountpoint "/scratch"
     # end
     # ```
-    def self.create(name : String, *, mount : Bool = true, &) : Pool
+    def self.create(name : String, *, mount : Bool = true, force : Bool = false, &) : Pool
       spec = PoolSpec.new
       with spec yield spec
-      create(name, spec, mount: mount)
+      create(name, spec, mount: mount, force: force)
     end
 
     # :ditto:
-    def self.create(name : String, spec : PoolSpec, *, mount : Bool = true) : Pool
+    def self.create(name : String, spec : PoolSpec, *, mount : Bool = true, force : Bool = false) : Pool
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(name)
+        refuse_devices_in_use(spec) unless force
         nvroot = spec.nvroot
         pool_props = Pool.with_default_features(spec.properties)
         props = pool_props.empty? ? nil : NvList.strings(pool_props)
@@ -291,16 +310,36 @@ module FreeBSD::ZFS
     end
 
     # Imports pool *pool* (a name or guid) found on the devices in
-    # *directories* (`zpool import`). *new_name* renames it on import,
-    # *altroot* mounts everything below a different root (`-R`), and with
-    # `mount: false` no datasets are mounted (`-N`).
+    # *directories* (`zpool import`). *new_name* renames it on import and
+    # *altroot* mounts everything below a different root (`-R`; the pool is
+    # then not added to the cache file either).
+    #
+    # **The pool's metadata is input from whoever made the disk.** It names
+    # the mountpoint of every dataset (`/etc`, `/boot` ...), and `zpool
+    # import` mounts them there. So unless *trusted* is true: datasets are
+    # only mounted when an *altroot* confines them (`mount:` nil means
+    # `altroot` given or *trusted*), `mount: true` without *altroot* raises
+    # `ArgumentError`, the cache file is not written, and mounted datasets
+    # get *mount_options* (default `nosuid`). `readonly: true` imports the
+    # pool read-only (`-o readonly=on`). Without altroot and *trusted* the
+    # pool is imported but not mounted: inspect it, then `Filesystem#mount`.
+    # *properties* are extra pool properties (`-o`). `trusted: true` is the
+    # old behaviour (what `zpool import` does).
     #
     # ```
-    # pool = FreeBSD::ZFS::Pool.import("backup", ["/dev/gpt"])
+    # pool = FreeBSD::ZFS::Pool.import("backup", ["/dev/gpt"], altroot: "/mnt/backup", readonly: true)
+    # own = FreeBSD::ZFS::Pool.import("tank", ["/dev/gpt"], trusted: true)
     # ```
     def self.import(pool : String | UInt64, directories : Enumerable(String) = ["/dev"], *,
-                    new_name : String? = nil, altroot : String? = nil, mount : Bool = true,
-                    destroyed : Bool = false) : Pool
+                    new_name : String? = nil, altroot : String? = nil, mount : Bool? = nil,
+                    destroyed : Bool = false, trusted : Bool = false, readonly : Bool = false,
+                    properties : Hash | NamedTuple | Properties? = nil, mount_options : String? = nil) : Pool
+      plan = import_plan(altroot: altroot, mount: mount, trusted: trusted, readonly: readonly,
+        properties: properties, mount_options: mount_options)
+      directories = directories.to_a
+      directories.each { |directory| ZFS.check_no_nul!(directory, "directory") }
+      ZFS.check_no_nul!(pool) if pool.is_a?(String)
+      ZFS.check_no_nul!(new_name) if new_name
       {% if flag?(:freebsd) %}
         imported = search(directories, pool.is_a?(String) ? pool : nil, destroyed) do |pools|
           match = nil
@@ -312,23 +351,71 @@ module FreeBSD::ZFS
           end
           found_name, config = match || raise NotFoundError.new("zpool_import", "cannot import '#{pool}': no such pool available")
           target = new_name || found_name
-          ZFS.with_handle do |hdl|
-            ret = LibZFS.zpool_import(hdl, config.ptr, ZFS.cstr(new_name),
-              ZFS.cstr(altroot))
-            ZFS.check("zpool_import", hdl, ret)
+          props = plan.properties.empty? ? nil : NvList.strings(plan.properties)
+          begin
+            ZFS.with_handle do |hdl|
+              ret = LibZFS.zpool_import_props(hdl, config.ptr, ZFS.cstr(new_name),
+                props.try(&.ptr) || LibNvpair::Nvlist.null, LibZFS::ZFS_IMPORT_NORMAL)
+              ZFS.check("zpool_import", hdl, ret)
+            end
+          ensure
+            props.try &.free
           end
           target
         end
         result = open(imported)
-        if mount
+        if plan.mount
           ZFS.with_handle do |hdl|
-            ZFS.check("zpool_enable_datasets", hdl, LibZFS.zpool_enable_datasets(result.handle, Pointer(LibC::Char).null, 0, 1))
+            ZFS.check("zpool_enable_datasets", hdl,
+              LibZFS.zpool_enable_datasets(result.handle, ZFS.cstr(plan.mount_options), 0, 1))
           end
         end
         result
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}
+    end
+
+    # What `import` hands to libzfs.
+    record ImportPlan, properties : Array({String, String}), mount : Bool, mount_options : String?
+
+    # Works out the safe parameters of an import (pure, no libzfs; used by
+    # `import`, see there for the rules). Raises `ArgumentError` for
+    # `mount: true` without an *altroot* on an untrusted pool.
+    def self.import_plan(*, altroot : String? = nil, mount : Bool? = nil, trusted : Bool = false, readonly : Bool = false,
+                         properties : Hash | NamedTuple | Properties? = nil, mount_options : String? = nil) : ImportPlan
+      props = import_properties(altroot, trusted, readonly, properties)
+      if mount && !altroot && !trusted
+        raise ArgumentError.new("mounting an imported pool needs altroot: (or trusted: true): its datasets name their own mountpoints")
+      end
+      mounted = mount.nil? ? (!altroot.nil? || trusted) : mount
+      options = mount_options || (trusted ? nil : "nosuid")
+      ZFS.check_no_nul!(options, "mount options") if options
+      ImportPlan.new(props, mounted, options)
+    end
+
+    private def self.import_properties(altroot : String?, trusted : Bool, readonly : Bool,
+                                       properties : Hash | NamedTuple | Properties?) : Array({String, String})
+      given = case properties
+              when Properties then properties.to_a
+              when Nil        then [] of {String, String}
+              else                 ZFS.normalize(properties)
+              end
+      props = [] of {String, String}
+      if altroot
+        props << {"altroot", ZFS.check_no_nul!(altroot, "altroot")}
+      end
+      props << {"cachefile", "none"} if altroot || !trusted
+      props << {"readonly", "on"} if readonly
+      given.each do |key, value|
+        props.reject! { |name, _| name == key }
+        props << {key, value}
+      end
+      props.each do |key, value|
+        ZFS.check_no_nul!(key, "property name")
+        ZFS.check_no_nul!(value, "property value")
+      end
+      props
     end
 
     {% if flag?(:freebsd) %}
@@ -364,6 +451,27 @@ module FreeBSD::ZFS
             yield entries
           ensure
             pools.free
+          end
+        end
+      end
+
+      # Raises `BusyError` when libzfs finds another pool's label on a device
+      # of *spec* (what zpool(8) refuses without `-f`).
+      private def self.refuse_devices_in_use(spec : PoolSpec) : Nil
+        ZFS.with_handle do |hdl|
+          spec.device_paths.each do |path|
+            fd = LibC.open(path, LibC::O_RDONLY | LibC::O_CLOEXEC)
+            next if fd < 0 # zpool_create reports a missing or unreadable device
+            begin
+              state = 0
+              owner = Pointer(LibC::Char).null
+              inuse = 0
+              next unless LibZFS.zpool_in_use(hdl, fd, pointerof(state), pointerof(owner), pointerof(inuse)) == 0 && inuse != 0
+              holder = owner.null? ? "another pool" : String.new(owner).tap { LibC.free(owner.as(Void*)) }
+              raise BusyError.new("zpool_create", "#{path} is in use by #{holder} (force: true overrides)")
+            ensure
+              LibC.close(fd)
+            end
           end
         end
       end

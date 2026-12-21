@@ -89,7 +89,11 @@ Writes need root (inside a jail, only OIDs the jail may change:
 `jail_writable?`). Before writing, `set` checks the OID: a node, a
 read-only OID, or a boot-time tunable (`CTLFLAG_RDTUN`, set it in
 `/boot/loader.conf`) raise `InvalidError`, as do a string for an integer
-kind and integers outside the kind's range (`Kind#range`).
+kind and integers outside the kind's range (`Kind#range`). String values
+are written with a terminating NUL, and a string with a NUL inside raises
+`InvalidError`. `set` does not restrict which OIDs it writes (the kernel
+enforces root, securelevel and jail rights): a program that takes OID names
+from untrusted input must check them against an allowlist.
 
 ## Errors
 

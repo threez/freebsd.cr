@@ -96,6 +96,22 @@ describe FreeBSD::BE do
     end
   end
 
+  it "refuses names and snapshot references that leave the BE root" do
+    expect_raises(B::InvalidNameError) { B.check_name!("../other") }
+    expect_raises(B::InvalidNameError) { B.check_name!("a/b") }
+    expect_raises(B::InvalidNameError) { B.check_name!("a\0b") }
+    B.check_name!("default").should eq("default")
+
+    B.check_snapshot_ref!("zroot/ROOT", "default@daily").should eq("default@daily")
+    B.check_snapshot_ref!("zroot/ROOT", "zroot/ROOT/default@daily")
+    ["other/pool/ds@x", "zroot/ROOT/../other@x", "zroot/ROOT/a/b@x", "zroot/ROOT/default", "zroot/ROOT/x@a@b",
+     "zroot/ROOT2/x@a", "zroot/ROOT/x@a/b", "a/b@c", "default@da ily", "def\0ault@x"].each do |bad|
+      expect_raises(B::InvalidNameError, message: /./) { B.check_snapshot_ref!("zroot/ROOT", bad) }
+    end
+    expect_raises(B::InvalidNameError) { B.check_snapshot_name!("a/b") }
+    expect_raises(ArgumentError) { B.check_no_nul!("a\0b") }
+  end
+
   it "has a platform flag" do
     B::SUPPORTED.should eq({{ flag?(:freebsd) }})
   end

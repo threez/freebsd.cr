@@ -408,6 +408,7 @@ module FreeBSD::Pkg
     def update_repo(repo : Repo, force : Bool = false) : Nil
       {% if flag?(:freebsd) %}
         rc = LibPkg.pkg_update(repo.to_unsafe, force)
+        EventCallbacks.raise_pending!
         check_rc_or_uptodate!(rc, "pkg_update")
       {% else %}
         raise UnsupportedPlatformError.new
@@ -424,6 +425,7 @@ module FreeBSD::Pkg
       {% if flag?(:freebsd) %}
         check_open!
         rc = LibPkg.pkg_add(@handle, path, AddFlags.from(flags).value, location)
+        EventCallbacks.raise_pending!
         check_rc!(rc, "pkg_add")
       {% else %}
         raise UnsupportedPlatformError.new

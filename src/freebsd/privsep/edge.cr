@@ -102,6 +102,8 @@ module FreeBSD::Privsep
     @event_handler : Proc(UInt32, Bytes, Array(Int32), Nil)?
     @control_handler : Proc(UInt32, Bytes, Nil)?
     @close_handlers = [] of Proc(Nil)
+    # Replies dispatched but not yet written to the socket.
+    @unsent = 0
 
     def initialize(socket : UNIXSocket, *, @peer : String,
                    @local : String = Privsep.process_name,
@@ -274,6 +276,11 @@ module FreeBSD::Privsep
       trap(TrapKind::Violation, ex.message || "protocol violation")
     rescue ex : IO::Error
       peer_gone(ex.message || "I/O error") unless @closed
+    rescue ex : Exception
+      # Anything else escaping a frame handler (an overflow while reading a
+      # control report, a bug in a user handler) must not silently end the
+      # reader of an edge that is still open: trap it, fail closed.
+      trap(TrapKind::Violation, "reader failed: #{ex.class}")
     end
 
     private def handle(frame : Frame) : Nil
@@ -321,11 +328,20 @@ module FreeBSD::Privsep
         outcome = begin
           dispatcher.dispatch(frame.op, frame.payload, frame.fds)
         ensure
+          @unsent += 1
           @guard.finish_call
         end
         begin
+          # A peer that sends calls but never reads replies parks every reply
+          # fiber on the write mutex. An honest caller holds a slot until it
+          # has read the reply, so at most `max_in_flight` replies are ever
+          # unsent; more than twice that is a peer that does not drain.
+          if @unsent > 2 * @limits.max_in_flight
+            raise BudgetError.new("peer does not read replies (#{@unsent} unsent, max_in_flight #{@limits.max_in_flight})")
+          end
           @wire.send(outcome.kind, frame.id, frame.op, outcome.payload, outcome.fds) unless @closed
         ensure
+          @unsent -= 1
           outcome.fds.each { |handle| LibC.close(handle) }
         end
         @guard.record_error! if outcome.kind.error?
@@ -333,7 +349,9 @@ module FreeBSD::Privsep
         trap(TrapKind::Budget, ex.message || "budget exceeded")
       rescue ex : ProtocolError
         trap(TrapKind::Violation, ex.message || "protocol violation")
-      rescue PeerGoneError
+      rescue PeerGoneError | IO::Error
+        # The socket closed under a reply that was waiting to be written
+        # (peer gone, or this edge trapped): nothing is left to deliver.
         shutdown
       end
     end

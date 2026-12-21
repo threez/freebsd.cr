@@ -4,6 +4,87 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.1.43] - 2026-12-21
+
+Security hardening release. `THREAT.md` is new: the threat model, 115 review findings
+(1 high, 28 medium, 61 low, 25 info) and, for each, the control that now exists, its
+test, and what remains. 87 are fixed, 20 partly fixed, 6 accepted (documented), 2 not
+applicable. Several secure defaults change behaviour; each has an opt-out, listed below.
+
+### Added
+
+- `FreeBSD::SafeFS`: symlink-safe, descriptor-based file operations (`write_file`, `read_file`,
+  `remove_tree`, `mkdir_p`, `with_parent`) that stay below a root and never follow the last component.
+- `Privdrop::NotDroppedError`, `Procctl::NotReaperError`, `Audit::CommitError`, `Devd::LineTooLongError`,
+  `Devfs::RestoreError`, `OCI::PolicyError` and `OCI::Policy`, `Netlink::InvalidError`, and many
+  more specific validation errors (NUL bytes, `..`, out-of-range values) across modules.
+
+### Fixed
+
+- `CloudInit.rearm` followed symlinks in a guest-controlled mounted root, so a guest could make the
+  host delete or truncate host files (high). It now works through `SafeFS` and stops on a link that
+  leaves the root.
+- `Users#delete_user(remove_home: true)` could delete outside the home (name `..`, non-canonical homes).
+- `Pkg::Event` kinds and payload offsets did not match pkg.h (wrong values, wild pointers).
+- The BSM exec-args/env token allocated a count taken from the file before reading (out-of-memory abort).
+- Kernel-facing strings with an embedded NUL were silently truncated in pf, netlink, sysctl, kld and
+  others; they now raise.
+- The privileged netlink, netgraph, dummynet and jail launcher descriptors leaked into exec'd children
+  (now close-on-exec), the audit helper leaked a descriptor per failed request, and a malformed
+  supervisor frame silently stopped supervision.
+- `Privdrop.drop` now checks its result; `Privdrop::Env.scrub` removes the whole `LD_*` family.
+- The release downloader accepted https to http redirects, had no size cap and a predictable `.part`
+  file; libarchive could run external decompressors from `PATH` on untrusted input.
+
+### Changed (behaviour that can break callers)
+
+- **Files.** `AtomicFile.write_if_changed` raises `SafeFS::SymlinkError` for a symlink at the target
+  (`follow_symlinks: true` resolves a trusted host path once), `NotRegularError` for a non-regular file,
+  creates new files 0600 then sets the mode, `fsync`s, and raises when `fchown` fails. Same for
+  `Fstab::Table#write` (also refuses blanks, `#`, `,` and control bytes in vfstype/options),
+  `Kenv::LoaderConf`, `Seed#write_file` (now mode 0600), `Image#extract` / `Image.decompress`
+  (`follow_symlinks: true` restores the old behaviour). Below a non-host `root:`, `RC`, `Users` and
+  `CloudInit` refuse any symlink; files above 4 MiB (rc.conf) / 1 MiB (rc scripts) are refused.
+- **Users.** Homes must be plain absolute paths; uid or gid 0 needs `allow_zero_id: true`; `password:`
+  must be `*`, a `*LOCKED*` form or a crypt hash (empty needs `allow_empty_password: true`);
+  `change_password` uses 100000 SHA-512 rounds; `User#inspect` hides the hash.
+- **pf.** `PF.flush(anchor)` needs the anchor (`""` needs `main: true`); anchor names with empty, `.`
+  or `..` components or a leading/trailing `/` raise; list reads are capped.
+- **ZFS.** `ZFS.receive` no longer mounts and ignores the stream's mountpoint/sharing/jailed properties
+  and forces setuid/devices off unless `trusted_stream: true`; `Pool.import` without `altroot:` does not
+  mount (`mount: true` needs `altroot:` or `trusted: true`), sets `cachefile=none` and mounts nosuid;
+  `Pool.create` raises `BusyError` for a device with another pool's label (`force: true`).
+- **OCI.** `OCI.convert` and `Runtime.new` default to `Policy.default` and raise `PolicyError` for bind
+  sources outside the bundle, `allow.*`, devfs ruleset 0 or custom rules/devices, host interfaces, a
+  parent jail or fixed jid; bind mounts are `nosuid`. Use `Policy.new(...)` or `Policy.trusted`.
+  config.json must be a regular file up to 4 MiB; the state root must be owned by the runtime and not
+  group/other writable.
+- **Jails.** `Handle#spawn/run/fork` run in a new session (`new_session: false` opts out) and no longer
+  pass descriptors above 2 that lack close-on-exec. bhyve VM names starting with `-` are refused; the
+  VNC password goes through a 0600 file.
+- **Sandboxing.** Casper `sysctl`, `pwd` and `grp` services and the Sandbox directives of the same name
+  fail closed (narrow them, or `unrestricted: true`). The audit helper takes the subject's identity from
+  the kernel and accepts only event numbers 32768..65535 unless `events:` is given. `Helper::Server`
+  rejects requests above 256 bytes of op or 1 MiB of payload (`max_payload=`). The Sandbox `open`
+  directive limits rights to what the open mode needs; `FileArgs` descriptors are read-only by default;
+  `Capsicum.pdfork` defaults to `cloexec: true`; received descriptors are closed after the handler.
+- **Net.** `Ovpn::Device#new_key` with cipher `none` needs `allow_none: true`; WireGuard key files
+  readable by others, owned by someone else or symlinked are refused (`check_permissions: false` skips
+  the mode check); `IPAddress.new` validates length, family and prefix; a netgraph request without a
+  reply raises after 30 s (`reply_timeout`); netlink replies are bounded by a deadline.
+  `Net.in_vnet` needs `-D without_mt`.
+- **System.** `Reaper.kill`, `terminate_all`, `reap` and `pids` raise `NotReaperError` unless the caller
+  is a reaper; `Kld.load` accepts only plain module names (`path: true` for a file); `Audit::Event.write`
+  raises `CommitError` when the record cannot be committed; `Kqueue#watch_vnode(path)` opens
+  non-blocking and refuses special files unless `special: true`; devd closes the connection on a line
+  over 64 KiB; `Sysctl.set` terminates strings with NUL and rejects embedded NUL.
+- **Packages and images.** `Archive::Reader` no longer decompresses lzop, grzip or lrzip; `Pkg::Event::Kind`
+  values follow pkg.h (`PkgFetchBegin` was missing); `Pkg.bootstrap!` runs with a cleared environment
+  (`env_passthrough:`); `Unbound::Control` over TCP without TLS needs `insecure: true`, with TLS it checks the
+  hostname; the downloader caps bodies (16 GiB image, 1 MiB checksum file) and refuses https to http.
+- Handle finalizers of ZFS and BE objects no longer close handles in multi-threaded builds; call `close`.
+- CI: the specs workflow has `permissions: contents: read` and all actions are pinned to commit SHAs.
+
 ## [15.1.42] - 2026-12-21
 
 ### Added

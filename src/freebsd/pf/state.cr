@@ -201,8 +201,8 @@ module FreeBSD::PF
           child.number("port_op", ports.op.value.to_u64)
         end
       end
-      input.string("ifname", interface || "")
-      input.string("label", label || "")
+      PF.nv_string(input, "ifname", interface || "")
+      PF.nv_string(input, "label", label || "")
       input.bool("kill_match", both)
       nv_ioctl(op, request, input) { |reply| (reply.read_number?("killed") || 0_u64).to_i32 }
     ensure

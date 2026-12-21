@@ -198,6 +198,56 @@ describe FreeBSD::Fstab do
   {% end %}
 end
 
+describe "FreeBSD::Fstab hardening" do
+  it "refuses options and vfstype that would inject a line or field" do
+    ["\n/dev/ada1 / ufs rw 1 1", "a b", "x#y", "a,b", "", "a\tb", "a\0b"].each do |bad|
+      entry = F::Entry.new("/dev/ada0p2", "/data", "ufs", ["rw", bad])
+      expect_raises(ArgumentError) { entry.to_s }
+      expect_raises(ArgumentError) { F::Entry.new("/dev/ada0p2", "/data", "ufs").set_option(bad) }
+    end
+    ["ufs zfs", "ufs\n", "u#", "", "u,v"].each do |bad|
+      expect_raises(ArgumentError) { F::Entry.new("/dev/ada0p2", "/data", bad).to_s }
+    end
+    expect_raises(ArgumentError) { F::Entry.new("", "/data", "ufs").to_s }
+    expect_raises(ArgumentError) { F::Entry.new("/dev/x", "", "ufs").to_s }
+  end
+
+  it "encodes a leading # so the line is not a comment" do
+    entry = F::Entry.new("#/dev/x", "#mnt", "ufs", "rw")
+    line = entry.to_s
+    line.should start_with("\\043")
+    F::Entry.parse(line).not_nil!.spec.should eq("#/dev/x")
+    F::Entry.parse(line).not_nil!.file.should eq("#mnt")
+  end
+
+  it "does not write anything when an entry is invalid" do
+    with_dir do |dir|
+      path = File.join(dir, "fstab")
+      File.write(path, "/dev/a / ufs rw 1 1\n")
+      table = F.read(path)
+      table.set(F::Entry.new("/dev/b", "/b", "ufs", ["rw", "x\n/dev/c / ufs rw"]))
+      expect_raises(ArgumentError) { table.write }
+      File.read(path).should eq("/dev/a / ufs rw 1 1\n")
+    end
+  end
+
+  it "does not replace a symlinked fstab unless asked" do
+    with_dir do |dir|
+      real = File.join(dir, "real")
+      link = File.join(dir, "fstab")
+      File.write(real, "/dev/a / ufs rw 1 1\n")
+      File.symlink(real, link)
+      table = F.read(link)
+      table.set(F::Entry.new("/dev/b", "/b", "ufs", "rw"))
+      expect_raises(FreeBSD::SafeFS::SymlinkError) { table.write }
+      File.read(real).should eq("/dev/a / ufs rw 1 1\n")
+      table.write(follow_symlinks: true).should be_true
+      File.symlink?(link).should be_true
+      File.read(real).should contain("/dev/b")
+    end
+  end
+end
+
 {% if flag?(:freebsd) %}
   lib LibC
     struct Fstab

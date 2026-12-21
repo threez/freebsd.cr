@@ -50,9 +50,14 @@ module FreeBSD::Unbound
     getter timeout : Time::Span
 
     # *address* is a unix socket path or `host@port` / `host:port`.
-    # A *tls* context is used for the TCP form only.
+    # A *tls* context is used for the TCP form only, and the TCP form
+    # **requires** it: the control protocol (local data, reload, ...) is
+    # unauthenticated without TLS client certificates, so a TCP address
+    # without a context raises `InvalidError` unless *insecure* is true
+    # (loopback tests, a network you fully control). The server
+    # certificate must be valid for the *host* of the address.
     def initialize(@address : String = DEFAULT_SOCKET, @timeout : Time::Span = 5.seconds,
-                   @tls : OpenSSL::SSL::Context::Client? = nil)
+                   @tls : OpenSSL::SSL::Context::Client? = nil, *, @insecure : Bool = false)
     end
 
     # A client context for a TLS control interface: client *cert* and
@@ -159,10 +164,15 @@ module FreeBSD::Unbound
       else
         host, _, port = @address.rpartition(/[@:]/)
         raise InvalidError.new("control address needs host@port: #{@address.inspect}") if host.empty? || port.to_i?.nil?
+        context = @tls
+        unless context || @insecure
+          raise InvalidError.new("control address #{@address.inspect} is TCP: pass a TLS context (Control.tls_context) or insecure: true")
+        end
         tcp = TCPSocket.new(host, port.to_i, connect_timeout: @timeout)
         tcp.read_timeout = tcp.write_timeout = @timeout
-        if context = @tls
-          OpenSSL::SSL::Socket::Client.new(tcp, context, sync_close: true, hostname: nil)
+        if context
+          context.verify_mode = OpenSSL::SSL::VerifyMode::PEER
+          OpenSSL::SSL::Socket::Client.new(tcp, context, sync_close: true, hostname: host)
         else
           tcp
         end

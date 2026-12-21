@@ -85,6 +85,7 @@ module FreeBSD::Kld
   # The loaded file by name, or nil.
   def self.find?(name : String) : LinkerFile?
     {% if flag?(:freebsd) %}
+      check_name!("kldfind", name)
       id = LibKld.kldfind(name)
       if id < 0
         return nil if Errno.value.enoent?
@@ -105,13 +106,34 @@ module FreeBSD::Kld
     !module_id?(base).nil?
   end
 
-  # Loads a kernel module file by name (searched in `kern.module_path`)
-  # or path, with its dependencies, like kldload(8). Raises
+  # A module name: letters, digits, `_`, `.`, `+`, `-`, not starting with
+  # `-` or `.`; no `/`, so it cannot name a file outside `kern.module_path`.
+  MODULE_NAME = /\A[A-Za-z0-9_][A-Za-z0-9_.+-]*\z/
+
+  # Raises `InvalidError` for a name with a NUL byte (the C call would use
+  # only the text before it, so a check made on the full string and the name
+  # the kernel sees would differ).
+  private def self.check_name!(op : String, name : String) : String
+    raise InvalidError.new(op, "#{op}: name contains a NUL byte", Errno::EINVAL) if name.includes?('\0')
+    name
+  end
+
+  # Loads a kernel module file by name (searched in `kern.module_path`),
+  # with its dependencies, like kldload(8). Raises
   # `AlreadyLoadedError` when it (or a module in it) is loaded already,
   # `NotFoundError` when there is no such file, `PermissionError` without
   # root, in a jail or at a raised securelevel.
-  def self.load(name : String) : LinkerFile
+  #
+  # *name* must be a plain module name (`MODULE_NAME`): a name with `/`
+  # would make kldload(2) load an arbitrary file into the kernel, so it
+  # raises `InvalidError` unless *path* is true, which says the caller means
+  # a file path (give only paths you control, never external input).
+  def self.load(name : String, *, path : Bool = false) : LinkerFile
     {% if flag?(:freebsd) %}
+      check_name!("kldload", name)
+      if name.empty? || name.starts_with?('-') || (!path && !name.matches?(MODULE_NAME))
+        raise InvalidError.new("kldload", "kldload #{name.inspect}: not a module name (pass path: true to load a file by path)", Errno::EINVAL)
+      end
       id = LibKld.kldload(name)
       raise Error.from_errno("kldload", name) if id < 0
       file(id)
@@ -122,9 +144,10 @@ module FreeBSD::Kld
 
   # Loads `name` unless it is available already (`loaded?`), like
   # `kldload -n`. Returns true when it was loaded now.
-  def self.ensure_loaded(name : String) : Bool
+  # *path* is as for `load`.
+  def self.ensure_loaded(name : String, *, path : Bool = false) : Bool
     return false if loaded?(name)
-    load(name)
+    load(name, path: path)
     true
   rescue AlreadyLoadedError
     false
@@ -179,6 +202,7 @@ module FreeBSD::Kld
   # The symbol, or nil when unknown.
   def self.symbol?(name : String, file : String | Int32? = nil) : KernelSymbol?
     {% if flag?(:freebsd) %}
+      check_name!("kldsym", name)
       id = case file
            in String then find(file).id
            in Int32  then file
@@ -236,6 +260,7 @@ module FreeBSD::Kld
     end
 
     private def self.module_id?(name : String) : Int32?
+      check_name!("modfind", name)
       id = LibKld.modfind(name)
       return id if id >= 0
       return nil if Errno.value.enoent?

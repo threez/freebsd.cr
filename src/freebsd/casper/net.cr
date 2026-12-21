@@ -61,9 +61,10 @@ module FreeBSD::Casper
   # mode for ordinary IP sockets — the value of `system.net` is the policy
   # layer, not the syscalls themselves.
   class Service::Net < Service
-    # Bitmask passed to `#limit` indicating which operations the limit set
-    # constrains. Operations not selected here keep their current limit
-    # (initially: unrestricted) on the helper side.
+    # Bitmask passed to `#limit` naming the operations the limit set *grants*.
+    # It is an allow-list: an operation not selected here is not granted once
+    # the limit is applied (a `Connect`/`ConnectDNS`/`Name2Addr` policy does
+    # not grant `Bind`, which is why `Sandbox.define` binds listeners first).
     @[Flags]
     enum Mode : UInt64
       Addr2Name           = 0x01

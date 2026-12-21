@@ -16,7 +16,16 @@ module FreeBSD::Netgraph
   class Socket
     getter control : Int32 = -1
     getter data : Int32 = -1
+    # How long a request waits for its reply before raising `SystemError`
+    # (ETIMEDOUT); a node that never answers must not hang the process.
+    property reply_timeout : Time::Span = 30.seconds
     @lock = Mutex.new
+
+    private F_SETFD         =     2
+    private FD_CLOEXEC      =     1
+    private POLLIN          =     1
+    private NGF_RESP        = 1_u32 # ng_message.h: the message is a response
+    private MAX_ASCII_REPLY = 16 * 1024
 
     def initialize(name : String? = nil)
       {% if flag?(:freebsd) %}
@@ -24,6 +33,9 @@ module FreeBSD::Netgraph
         cs = ds = -1
         name_ptr = name ? name.to_unsafe : Pointer(LibC::Char).null
         raise Error.from_errno("NgMkSockNode") if LibNetgraph.NgMkSockNode(name_ptr, pointerof(cs), pointerof(ds)) < 0
+        # libnetgraph does not set close-on-exec: do it so a later exec'd
+        # child cannot inherit the (privileged) control socket (NET-1).
+        {cs, ds}.each { |fd| LibNetgraph.fcntl(fd, F_SETFD, FD_CLOEXEC) }
         @control = cs
         @data = ds
       {% else %}
@@ -44,26 +56,68 @@ module FreeBSD::Netgraph
         Netgraph.check_path!(path)
         @lock.synchronize do
           argp = arg.empty? ? Pointer(Void).null : arg.to_unsafe.as(Void*)
-          if LibNetgraph.NgSendMsg(@control, path, cookie.to_i32!, cmd.to_i32!, argp, arg.size) < 0
-            raise Error.from_errno(op, Errno.value, path)
-          end
+          token = LibNetgraph.NgSendMsg(@control, path, cookie.to_i32!, cmd.to_i32!, argp, arg.size)
+          raise Error.from_errno(op, Errno.value, path) if token < 0
           return nil unless reply
-          response = Pointer(Void).null
           # libnetgraph writes the sender path here (NG_PATHSIZ bytes).
           from = Bytes.new(LibNetgraph::NG_PATHSIZ)
-          length = LibNetgraph.NgAllocRecvMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
-          raise Error.from_errno(op, Errno.value, path) if length < 0
-          begin
+          receive_reply(op, path, token.to_u32!) do |response, length|
             header = response.as(LibNetgraph::NgMsghdr*).value
-            data = Bytes.new(response.as(UInt8*) + sizeof(LibNetgraph::NgMsghdr), header.arglen)
-            data.dup
-          ensure
-            LibC.free(response)
+            head = sizeof(LibNetgraph::NgMsghdr)
+            # The data must lie inside the message the kernel delivered.
+            raise SystemError.new(op, "#{op}: #{path}: reply is truncated") if header.arglen > length - head
+            Bytes.new(response.as(UInt8*) + head, header.arglen).dup
           end
         end
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}
+    end
+
+    # Waits (bounded by `reply_timeout` overall) for the message that
+    # answers the request with `token`, discarding anything else that
+    # arrives on the socket, and yields it with its total length. Called
+    # with the lock held.
+    private def receive_reply(op : String, path : String, token : UInt32, ascii : Bool = false, & : Void*, Int32 -> T) : T forall T
+      deadline = Netgraph.monotonic + @reply_timeout
+      loop do
+        remaining = (deadline - Netgraph.monotonic).total_milliseconds.ceil.to_i
+        if remaining <= 0
+          raise SystemError.new(op, "#{op}: #{path}: no reply within #{@reply_timeout}", Errno::ETIMEDOUT)
+        end
+        poll = FiberPoll::LibPoll::PollFd.new(fd: @control, events: POLLIN.to_i16, revents: 0_i16)
+        ready = FiberPoll::LibPoll.poll(pointerof(poll), 1_u32, Math.min(remaining, Int32::MAX))
+        if ready < 0
+          next if Errno.value.eintr?
+          raise Error.from_errno(op, Errno.value, path)
+        end
+        next if ready == 0
+        response = Pointer(Void).null
+        from = Bytes.new(LibNetgraph::NG_PATHSIZ)
+        length = if ascii
+                   LibNetgraph.NgAllocRecvAsciiMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
+                 else
+                   LibNetgraph.NgAllocRecvMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
+                 end
+        raise Error.from_errno(op, Errno.value, path) if length < 0
+        begin
+          # NgAllocRecvAsciiMsg returns the length of the text, not of the
+          # message: only a binary reply can be checked against the header size.
+          next if !ascii && length < sizeof(LibNetgraph::NgMsghdr)
+          header = response.as(LibNetgraph::NgMsghdr*).value
+          if ascii
+            # libnetgraph converts the text with messages of its own, so the
+            # token NgSendAsciiMsg returns is not the reply's: take the next
+            # response (stray requests and notifications are skipped).
+            next unless header.flags & NGF_RESP != 0
+          else
+            next if header.token != token
+          end
+          return yield response, length
+        ensure
+          LibC.free(response)
+        end
+      end
     end
 
     # Names the node at `path` (libnetgraph's `NgNameNode`).
@@ -87,30 +141,32 @@ module FreeBSD::Netgraph
         Netgraph.check_path!(path)
         op = "msg #{path} #{message.split(' ', 2).first}"
         @lock.synchronize do
-          if LibNetgraph.NgSendAsciiMsg(@control, path, "%s", message) < 0
-            raise Error.from_errno(op, Errno.value)
-          end
+          token = LibNetgraph.NgSendAsciiMsg(@control, path, "%s", message)
+          raise Error.from_errno(op, Errno.value) if token < 0
           return nil unless reply
-          response = Pointer(Void).null
-          # NgRecvAsciiMsg reuses the sender path to ask for the text form,
-          # so it needs a real NG_PATHSIZ buffer.
-          from = Bytes.new(LibNetgraph::NG_PATHSIZ)
-          length = LibNetgraph.NgAllocRecvAsciiMsg(@control, pointerof(response), from.to_unsafe.as(LibC::Char*))
-          raise Error.from_errno(op, Errno.value) if length < 0
-          begin
+          receive_reply(op, path, token.to_u32!, ascii: true) do |response, length|
             # The header is the binary reply's: its arglen is not the length
             # of the text, which libnetgraph NUL-terminates.
             header = response.as(LibNetgraph::NgMsghdr*).value
-            return nil if header.arglen == 0
-            String.new(response.as(UInt8*) + sizeof(LibNetgraph::NgMsghdr))
-          ensure
-            LibC.free(response)
+            next nil if header.arglen == 0
+            head = sizeof(LibNetgraph::NgMsghdr)
+            # The returned length is not the message's: the text is NUL
+            # terminated by libnetgraph (a node's text reply is at most
+            # NG_TEXTRESPONSE = 1024 bytes); the cap is only a safety net.
+            text = response.as(UInt8*) + head
+            String.new(text, Netgraph.strnlen(text, MAX_ASCII_REPLY))
           end
         end
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}
     end
+  end
+
+  # :nodoc:
+  def self.monotonic : Time::Span
+    seconds, nanoseconds = Crystal::System::Time.monotonic
+    Time::Span.new(seconds: seconds, nanoseconds: nanoseconds)
   end
 
   @@socket : Socket? = nil
@@ -188,6 +244,10 @@ module FreeBSD::Netgraph
     return [] of Node if data.size < 4
     count = IO::ByteFormat::SystemEndian.decode(UInt32, data[0, 4])
     size = sizeof(LibNetgraph::Nodeinfo)
+    # Never trust the count beyond the bytes actually delivered.
+    if 4_u64 + count.to_u64 * size > data.size
+      raise SystemError.new("list", "list: reply holds fewer nodes than it claims")
+    end
     Array(Node).new(count) do |index|
       raw = (data.to_unsafe + 4 + index * size).as(LibNetgraph::Nodeinfo*).value
       Node.new(node_info(raw))
@@ -269,6 +329,9 @@ module FreeBSD::Netgraph
       return [] of Hook if data.size < head
       info = data.to_unsafe.as(LibNetgraph::Nodeinfo*).value
       size = sizeof(LibNetgraph::Linkinfo)
+      if head.to_u64 + info.hooks.to_u64 * size > data.size
+        raise SystemError.new("show", "show: reply holds fewer hooks than it claims")
+      end
       Array(Hook).new(info.hooks) do |index|
         link = (data.to_unsafe + head + index * size).as(LibNetgraph::Linkinfo*).value
         Hook.new(Netgraph.read_fixed(link.ourhook.to_unsafe), Netgraph.read_fixed(link.peerhook.to_unsafe),

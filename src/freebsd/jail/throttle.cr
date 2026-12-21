@@ -129,10 +129,36 @@ module FreeBSD::Jail
       raise ThrottleError.new("no free dummynet pipe numbers in #{PIPES}")
     end
 
+    # The lock file that serialises choosing and releasing pipe numbers
+    # between processes (the pipe numbers are one kernel-wide namespace).
+    LOCK_PATH = "/var/run/freebsd-cr-throttle.lock"
+
+    # Runs the block holding an exclusive `flock(2)` on *path*, so two
+    # concurrent `throttle` / `unthrottle` calls (in any process) cannot pick
+    # the same free pipe pair. The lock file is opened without following a
+    # symlink.
+    # :nodoc:
+    def self.locked(path : String = LOCK_PATH, & : -> T) : T forall T
+      fd = LibC.open(path, LibC::O_RDWR | LibC::O_CREAT | LibC::O_NOFOLLOW | 0x00100000, 0o600)
+      raise ThrottleError.new("cannot open #{path}: #{Errno.value.message}") if fd < 0
+      file = IO::FileDescriptor.new(fd)
+      begin
+        file.flock_exclusive { yield }
+      ensure
+        file.close
+      end
+    end
+
     # :nodoc:
     def self.configure(jail : String, *, interfaces : Array(String), addresses : Array(String),
                        download : Int?, upload : Int?, delay : Time::Span?, packet_loss : Float64?,
                        queue_size : Int?) : Nil
+      locked { configure_locked(jail, interfaces, addresses, download, upload, delay, packet_loss, queue_size) }
+    end
+
+    private def self.configure_locked(jail : String, interfaces : Array(String), addresses : Array(String),
+                                      download : Int?, upload : Int?, delay : Time::Span?, packet_loss : Float64?,
+                                      queue_size : Int?) : Nil
       down, up = pipe_numbers(anchor_rules(jail))
       unless down && up
         used = Dummynet.pipes.map(&.number) + Dummynet.schedulers.map(&.number)
@@ -164,6 +190,10 @@ module FreeBSD::Jail
 
     # :nodoc:
     def self.remove_network(jail : String, addresses : Enumerable(String)) : Nil
+      locked { remove_network_locked(jail, addresses) }
+    end
+
+    private def self.remove_network_locked(jail : String, addresses : Enumerable(String)) : Nil
       rules = anchor_rules(jail)
       return if rules.empty?
       PF.flush(anchor(jail))

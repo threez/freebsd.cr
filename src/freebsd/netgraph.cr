@@ -21,6 +21,7 @@ end
 
 require "./net"
 require "./kld"
+require "./fiber_poll"
 require "./netgraph/errors"
 require "./netgraph/lib_netgraph"
 require "./netgraph/node"

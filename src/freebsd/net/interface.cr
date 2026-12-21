@@ -46,6 +46,13 @@ module FreeBSD::Net
 
     IFT_BRIDGE = 0xd1
 
+    # A string attribute; a NUL byte in it raises `InvalidError`.
+    def self.attr_string(io : IO, type : Int, value : String) : Nil
+      FreeBSD::Netlink.attr_string(io, type, value)
+    rescue ex : FreeBSD::Netlink::InvalidError
+      raise InvalidError.new("netlink", ex.message || "NUL byte in string", Errno::EINVAL)
+    end
+
     # ifinfomsg: family, pad, type, index, flags, change.
     def self.link_header(index : Int = 0, flags : UInt32 = 0_u32, change : UInt32 = 0_u32) : IO::Memory
       io = IO::Memory.new
@@ -233,7 +240,7 @@ module FreeBSD::Net
     # Sets the description (`ifconfig name description …`); `nil` or `""`
     # clears it.
     def description=(value : String?) : String?
-      modify { |io| FreeBSD::Netlink.attr_string(io, RT::IFLA_IFALIAS, value || "") }
+      modify { |io| RT.attr_string(io, RT::IFLA_IFALIAS, value || "") }
       value
     end
 
@@ -437,7 +444,8 @@ module FreeBSD::Net
   # :nodoc:
   # Creates a cloned interface of `kind` ("bridge", "tap", "epair", …),
   # loading its kernel module first like ifconfig(8) does. Returns the
-  # name the kernel chose.
+  # name the kernel chose. `kind` selects the kernel module `if_<kind>` to
+  # load: do not pass untrusted strings (only the shape is checked).
   def self.clone(kind : String, vlan : {UInt16, UInt32}? = nil) : String
     unless kind =~ /\A[a-z][a-z0-9_]*\z/ && kind.bytesize < LibNet::IFNAMSIZ
       raise InvalidError.new("create", "invalid interface kind #{kind.inspect}")
@@ -452,9 +460,9 @@ module FreeBSD::Net
     {% end %}
     # A vlan's parent goes in the header's ifi_index (if_vlan.c).
     payload = RT.link_header(vlan ? vlan[1] : 0)
-    FreeBSD::Netlink.attr_string(payload, RT::IFLA_IFNAME, kind)
+    RT.attr_string(payload, RT::IFLA_IFNAME, kind)
     FreeBSD::Netlink.nested(payload, RT::IFLA_LINKINFO) do |info|
-      FreeBSD::Netlink.attr_string(info, RT::IFLA_INFO_KIND, kind)
+      RT.attr_string(info, RT::IFLA_INFO_KIND, kind)
       if vlan
         FreeBSD::Netlink.nested(info, RT::IFLA_INFO_DATA) do |data|
           FreeBSD::Netlink.attr_u16(data, RT::IFLA_VLAN_ID, vlan[0])

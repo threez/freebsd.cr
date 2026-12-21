@@ -143,10 +143,25 @@ module FreeBSD::Privsep
         edge.on_control do |op, payload|
           raise ProtocolError.new("unknown control op #{op}") unless op == CONTROL_TRAP
           report = Codec.decode(payload, TrapReport)
-          kind = TrapKind.from_value?(report.kind.to_i) || TrapKind::Violation
-          fail!(TrapEvent.new(report.process, report.peer, report.reason, kind), 70)
+          kind = TrapKind.from_value?(report.kind.to_i64) || TrapKind::Violation
+          # The child chooses these strings: attribute the report to the edge
+          # it arrived on (not to the name it claims) and keep log injection
+          # and oversize text out of main's log and audit record.
+          fail!(TrapEvent.new(edge.peer, sanitize(report.peer, MAX_PEER), sanitize(report.reason, MAX_REASON), kind), 70)
         end
       end
+    end
+
+    # Longest `peer` / `reason` text of a child's trap report that is logged.
+    MAX_PEER   =  64
+    MAX_REASON = 256
+
+    # :nodoc:
+    # Replaces control characters (newlines, escapes) and truncates to *max*
+    # characters, marking the cut.
+    def self.sanitize(text : String, max : Int32) : String
+      clean = text.scrub.gsub(/[[:cntrl:]]/, "?")
+      clean.size > max ? "#{clean[0, max]}..." : clean
     end
 
     # :nodoc:

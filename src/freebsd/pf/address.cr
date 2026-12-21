@@ -169,6 +169,8 @@ module FreeBSD::PF
     # :nodoc:
     def self.parse_ip(text : String, original : String = text) : {Family, Bytes}
       bytes = Bytes.new(16)
+      # inet_pton stops at a NUL, so "1.2.3.4\0junk" would parse as 1.2.3.4.
+      raise ArgumentError.new("#{original.inspect} is not an address: it contains a NUL byte") if text.includes?('\0')
       {% if flag?(:freebsd) %}
         if text.includes?(':')
           if LibPF.inet_pton(K::AF_INET6, text, bytes.to_unsafe) == 1
@@ -336,8 +338,8 @@ module FreeBSD::PF
       v = union_bytes(family)
       builder.number("type", kernel_type.to_u64)
       builder.number("iflags", @interface_flags.value.to_u64)
-      builder.string("ifname", @name || "") if @kind.interface?
-      builder.string("tblname", @name || "") if @kind.table?
+      PF.nv_string(builder, "ifname", @name || "") if @kind.interface?
+      PF.nv_string(builder, "tblname", @name || "") if @kind.table?
       # The kernel copies the name first and the addr/mask binaries over it
       # (they share a union), so they must carry the name's bytes.
       builder.nvlist("addr", &.binary("addr", v[0, 16]))
@@ -530,10 +532,10 @@ module FreeBSD::PF
         return number(number)
       end
       {% if flag?(:freebsd) %}
-        entry = LibPF.getservbyname(text, proto)
-        entry = LibPF.getservbyname(text, nil) if entry.null?
-        unless entry.null?
-          return Port.ntohs(entry.value.s_port.to_u16!)
+        PF.netdb_lock.synchronize do
+          entry = LibPF.getservbyname(text, proto)
+          entry = LibPF.getservbyname(text, nil) if entry.null?
+          return Port.ntohs(entry.value.s_port.to_u16!) unless entry.null?
         end
       {% end %}
       raise ArgumentError.new("unknown port #{text.inspect}")
@@ -573,8 +575,10 @@ module FreeBSD::PF
     def self.service_name(port : UInt16, proto : String) : String?
       {% if flag?(:freebsd) %}
         network = Port.htons(port).to_i32
-        entry = LibPF.getservbyport(network, proto)
-        entry.null? ? nil : String.new(entry.value.s_name)
+        PF.netdb_lock.synchronize do
+          entry = LibPF.getservbyport(network, proto)
+          entry.null? ? nil : String.new(entry.value.s_name)
+        end
       {% else %}
         nil
       {% end %}

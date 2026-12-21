@@ -1,4 +1,9 @@
 module FreeBSD::Cpuset
+  # CPU and memory domain numbers are 0..1023 (the fixed `cpuset_t` size).
+  MAX_CPUS = 1024
+  # A cpuset(1) list longer than this is refused before it is parsed.
+  MAX_LIST_LENGTH = 4096
+
   # What methods taking CPUs (or domains) accept: a number, a range, a list
   # of numbers, or a cpuset(1) list string like `"0-3,6"`.
   alias CPUs = Int32 | Range(Int32, Int32) | Array(Int32) | Set(Int32) | String
@@ -11,13 +16,19 @@ module FreeBSD::Cpuset
   # ```
   def self.list(cpus : CPUs) : Array(Int32)
     numbers = case cpus
-              in Int                      then [cpus.to_i32]
-              in Range                    then cpus.to_a
+              in Int then [cpus.to_i32]
+              in Range
+                # Bounds first: expanding `0..2147483647` would allocate gigabytes.
+                last = cpus.exclusive? ? cpus.end - 1 : cpus.end
+                if last >= cpus.begin && (cpus.begin < 0 || last >= MAX_CPUS)
+                  raise ArgumentError.new("CPU and domain numbers are 0..#{MAX_CPUS - 1}: #{cpus}")
+                end
+                cpus.to_a
               in String                   then parse_list(cpus)
               in Array(Int32), Set(Int32) then cpus.to_a
               end
     numbers.each do |number|
-      raise ArgumentError.new("CPU and domain numbers are 0..1023: #{number}") unless 0 <= number < 1024
+      raise ArgumentError.new("CPU and domain numbers are 0..#{MAX_CPUS - 1}: #{number}") unless 0 <= number < MAX_CPUS
     end
     numbers.uniq.sort!
   end
@@ -44,10 +55,13 @@ module FreeBSD::Cpuset
   end
 
   private def self.parse_list(text : String) : Array(Int32)
+    raise ArgumentError.new("CPU list is longer than #{MAX_LIST_LENGTH} bytes") if text.bytesize > MAX_LIST_LENGTH
     text.split(',').flat_map do |part|
       part = part.strip
       if match = part.match(/\A(\d+)-(\d+)\z/)
-        first, last = match[1].to_i, match[2].to_i
+        # Digit strings that do not fit an Int32 are out of range, too.
+        first, last = match[1].to_i32?, match[2].to_i32?
+        raise ArgumentError.new("CPU and domain numbers are 0..#{MAX_CPUS - 1}: #{part.inspect}") unless first && last && first < MAX_CPUS && last < MAX_CPUS
         raise ArgumentError.new("backwards CPU range #{part.inspect}") if last < first
         (first..last).to_a
       elsif number = part.to_i?

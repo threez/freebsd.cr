@@ -14,13 +14,25 @@ module FreeBSD::Archive
   # An archive member's header. A copy: it stays valid after the reader
   # moved on. The data is read from the `Reader` while it is positioned
   # on this entry.
+  #
+  # **The fields are as the archive says, not checked.** `path` may be
+  # absolute or contain `..`, `symlink_target` can point anywhere, and
+  # `mode` keeps the setuid, setgid and sticky bits. Nothing in this
+  # library extracts entries; a consumer that does must sanitise them (no
+  # absolute path, no `..`, do not write through symlinks, mask the mode).
+  # A `mtime` outside the years 1 to 9999 is clamped to that range.
   struct Entry
+    # Unix seconds of 0001-01-01 and 9999-12-31 23:59:59 (`Time.unix` limits).
+    MIN_UNIX = -62135596800_i64
+    MAX_UNIX = 253402300799_i64
+
     getter path : String
     getter type : EntryType
     # Size in bytes; nil when the format does not store it up front
     # (e.g. a raw compressed stream).
     getter size : Int64?
-    # Permission bits (`0o755`), without the file-type bits.
+    # Mode bits (`0o755`) without the file-type bits, including setuid,
+    # setgid and sticky (`0o7777` mask).
     getter mode : UInt32
     getter mtime : Time
     getter uid : Int64
@@ -61,7 +73,7 @@ module FreeBSD::Archive
                else                            EntryType::Unknown
                end
         size = LibArchive.archive_entry_size_is_set(handle) != 0 ? LibArchive.archive_entry_size(handle) : nil
-        mtime = Time.unix(LibArchive.archive_entry_mtime(handle).to_i64)
+        mtime = Time.unix(LibArchive.archive_entry_mtime(handle).to_i64.clamp(MIN_UNIX, MAX_UNIX))
         new(Archive.str(LibArchive.archive_entry_pathname(handle)) || "", type, size,
           LibArchive.archive_entry_mode(handle) & 0o7777_u32, mtime,
           LibArchive.archive_entry_uid(handle), LibArchive.archive_entry_gid(handle),

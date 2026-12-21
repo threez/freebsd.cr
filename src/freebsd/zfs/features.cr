@@ -28,6 +28,7 @@ module FreeBSD::ZFS
         table = pointerof(LibZFS.spa_feature_table).as(LibZFS::ZfeatureInfo*)
         entries = [] of LibZFS::ZfeatureInfo
         256.times do |index|
+          break unless readable?(table + index) # never read past the end of the mapping
           info = table[index]
           break unless info.fi_feature == index && !info.fi_uname.null?
           found = -1
@@ -35,6 +36,19 @@ module FreeBSD::ZFS
           entries << info
         end
         entries
+      end
+
+      # True when the whole of *entry* is in mapped memory (`mincore(2)` fails
+      # with ENOMEM for unmapped pages). The table has no length symbol, so
+      # the walk reads one entry past the end of a complete table; this keeps
+      # that read inside the library's data segment.
+      private def self.readable?(entry : LibZFS::ZfeatureInfo*) : Bool
+        page = LibC.sysconf(LibC::SC_PAGESIZE).to_u64
+        first = entry.address & ~(page - 1)
+        last = (entry.address + sizeof(LibZFS::ZfeatureInfo) - 1) & ~(page - 1)
+        vec = uninitialized UInt8[2]
+        length = last - first + page
+        LibZFS.mincore(Pointer(Void).new(first), length, vec.to_unsafe) == 0
       end
 
       private def self.feature_from(info : LibZFS::ZfeatureInfo) : Feature

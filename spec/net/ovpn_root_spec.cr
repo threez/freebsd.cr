@@ -34,13 +34,13 @@ describe "FreeBSD::Net::Ovpn (root)" do
         expect_raises(FreeBSD::Net::NotFoundError) { dco.del_peer(99) }
 
         none = Ovpn::KeyDirection.none
-        dco.new_key(1, key_id: 0, cipher: Ovpn::Cipher::None, encrypt: none, decrypt: none)
+        dco.new_key(1, key_id: 0, cipher: Ovpn::Cipher::None, encrypt: none, decrypt: none, allow_none: true)
         # No secondary key to swap to yet.
         expect_raises(FreeBSD::Net::Error) { dco.swap_keys(1) }
-        dco.new_key(1, key_id: 1, cipher: "none", encrypt: none, decrypt: none, slot: Ovpn::KeySlot::Secondary)
+        dco.new_key(1, key_id: 1, cipher: "none", encrypt: none, decrypt: none, slot: Ovpn::KeySlot::Secondary, allow_none: true)
         dco.swap_keys(1)
         dco.del_key(1, Ovpn::KeySlot::Secondary)
-        expect_raises(FreeBSD::Net::NotFoundError) { dco.new_key(42, key_id: 0, cipher: :none, encrypt: none, decrypt: none) }
+        expect_raises(FreeBSD::Net::NotFoundError) { dco.new_key(42, key_id: 0, cipher: :none, encrypt: none, decrypt: none, allow_none: true) }
 
         begin
           key = Ovpn::KeyDirection.new(Random::Secure.random_bytes(32), Random::Secure.random_bytes(8))

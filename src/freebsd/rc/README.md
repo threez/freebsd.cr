@@ -46,7 +46,13 @@ Conf.load(root: "/mnt", service: "x")  # Hash of all effective variables
   blocks, `a=1 b=2` and `cmd && x=1` are ignored (never run, never
   expanded). Writing never removes such lines either.
 - `root:` is a prefix for every path, for jails (`Jail::Handle#path`) and
-  mounted guest disks.
+  mounted guest disks. Below a `root:` other than `/` the files are
+  reached with `openat(2)` and no symlink is followed (`SafeFS`): a link
+  anywhere in the path, or as the file itself, raises
+  `SafeFS::SymlinkError`, and `..` in `file:` raises `InvalidNameError`,
+  so an untrusted guest tree cannot redirect an edit to a host file.
+  On the host (`root: "/"`) a symlinked `/etc/rc.conf` is resolved once.
+  Files above 4 MiB are refused.
 - `lookup`/`load`/`enabled?` follow rc.subr: `/etc/defaults/rc.conf`, the
   files in `rc_conf_files` (re-read when redefined), then for a service
   `rc.conf.d/<service>` (file or directory) in `/etc` and in each
@@ -76,7 +82,10 @@ FreeBSD::RC::Service.new("web", root: "/mnt/guest")  # chroot(8)
   re-implemented; the script decides.
 - With `jail:` the script runs through `Jail::Handle#run` and files are
   read below the jail's path; with only `root:` the host's `chroot(8)`
-  runs it. Both need root.
+  runs it. Both need root. `chroot(8)` is **not** a confinement: the
+  script runs as root and can leave the tree. Never start a script of an
+  untrusted `root:` (a guest disk) on the host; use `jail:`. Reading it to
+  decide `enabled?` is safe (no symlinks, at most 1 MiB).
 - Failures are typed: `CommandError` (`service`, `action`, `exit_status`,
   `output` of stdout then stderr; 128 + signal if killed),
   `NotFoundError` (no script), `InvalidNameError` (service, variable or

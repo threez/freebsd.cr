@@ -97,7 +97,7 @@ module FreeBSD::PF
         name = entry.to_s.strip
         negated = name.starts_with?('!')
         name = name.lchop('!').strip
-        if name.empty? || name.bytesize >= LibPF::IFNAMSIZ
+        if name.empty? || name.bytesize >= LibPF::IFNAMSIZ || name.includes?('\0')
           problem("bad interface #{entry.inspect}")
         else
           @interfaces << {name, negated}
@@ -300,6 +300,7 @@ module FreeBSD::PF
     def label(value : String | Array(String)) : Nil
       (value.is_a?(Array) ? value : [value]).each do |text|
         problem("label too long: #{text.inspect}") if text.bytesize >= LibPF::PF_RULE_LABEL_SIZE
+        problem("label contains a NUL byte: #{text.inspect}") if text.includes?('\0')
         @rule.labels << text
       end
       problem("at most #{LibPF::PF_RULE_MAX_LABELS} labels") if @rule.labels.size > LibPF::PF_RULE_MAX_LABELS
@@ -307,6 +308,7 @@ module FreeBSD::PF
 
     def tag(name : String) : Nil
       problem("tag too long: #{name.inspect}") if name.bytesize >= LibPF::PF_TAG_NAME_SIZE
+      problem("tag contains a NUL byte: #{name.inspect}") if name.includes?('\0')
       @rule.tag = name
     end
 
@@ -315,6 +317,7 @@ module FreeBSD::PF
       @rule.tagged_negated = name.starts_with?('!')
       name = name.lchop('!').strip
       problem("tag too long: #{name.inspect}") if name.bytesize >= LibPF::PF_TAG_NAME_SIZE
+      problem("tag contains a NUL byte: #{name.inspect}") if name.includes?('\0')
       @rule.tagged = name
     end
 
@@ -920,8 +923,8 @@ module FreeBSD::PF
 
     private def anchor_rule(rule_kind : Action, anchor_name : String, rule_direction, **options) : Nil
       action, name, direction = rule_kind, anchor_name, rule_direction
-      if name.empty? || name.bytesize >= LibPF::MAXPATHLEN || name.starts_with?('/')
-        @problems << "anchor: bad name #{name.inspect}"
+      if reason = PF.anchor_problem(name, wildcard: true)
+        @problems << "anchor: bad name #{name.inspect} (#{reason})"
         return
       end
       label = action.pass? ? "anchor \"#{name}\"" : "#{RuleFormatter::ANCHORS[action]} \"#{name}\""
@@ -931,6 +934,10 @@ module FreeBSD::PF
     private def inline(name : String, &) : Nil
       if name.includes?('/')
         @problems << "anchor \"#{name}\": inline anchors cannot have '/' in their name"
+        return
+      end
+      if reason = PF.anchor_problem(name)
+        @problems << "anchor #{name.inspect}: bad name (#{reason})"
         return
       end
       definition = @anchors[name]? || Definition.new

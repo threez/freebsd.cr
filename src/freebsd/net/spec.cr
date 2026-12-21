@@ -199,8 +199,11 @@ module FreeBSD::Net
 
     # Applies a wg(8) / wg-quick(8) configuration file: its keys, port and
     # peers (replacing other peers), and its `Address` and `MTU` lines.
-    def wireguard_config(path : String | Path) : Nil
-      settings = WireGuard::Settings.load(path)
+    # A file with keys must be mode 0600 and not a symlink (see
+    # `WireGuard::Settings.load`; `check_permissions: false` skips the mode
+    # and owner check).
+    def wireguard_config(path : String | Path, check_permissions : Bool = true) : Nil
+      settings = WireGuard::Settings.load(path, check_permissions: check_permissions)
       settings.mtu.try { |value| mtu(value) }
       settings.addresses.each { |address| @add_addresses << address }
       @wireguard_settings = settings

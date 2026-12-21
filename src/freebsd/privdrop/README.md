@@ -117,10 +117,23 @@ removed = FreeBSD::Privdrop::Env.scrub
 `Env.scrub` removes the following variables if present and resets `PATH` to
 `"/usr/bin:/bin"`:
 
-- `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_LIBMAP`, `LD_DEBUG`,
-  `LD_ELF_HINTS_PATH`
-- `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`
+- every variable starting with `LD_` or `DYLD_` (the whole rtld family:
+  `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_PRELOAD_FDS`, `LD_32_*`,
+  `LD_BIND_NOW`, ...)
 - `IFS`, `CDPATH`, `ENV`, `BASH_ENV`
+- `MALLOC_CONF`, `MALLOC_OPTIONS`, `LOCALDOMAIN`, `RES_OPTIONS`,
+  `HOSTALIASES`, `NLSPATH`, `PATH_LOCALE`
+
+A deny-list can go stale. A program that execs helpers after dropping
+privilege should use the allow-list variant, which removes everything but
+the names you keep (default `TERM LANG LC_ALL TZ`) and sets `PATH`:
+
+```crystal
+FreeBSD::Privdrop::Env.keep_only                 # default keep list
+FreeBSD::Privdrop::Env.keep_only(["TERM"])
+```
+
+(or pass `clear_env: true` to the `Process.run` that execs the helper).
 
 Individual helpers:
 

@@ -213,3 +213,42 @@ describe FreeBSD::Kqueue do
     end
   end
 end
+
+describe "FreeBSD::Kqueue#watch_vnode(path) hardening (SYS-8, SYS-9)" do
+  it "does not block on a planted FIFO and refuses special files" do
+    on_freebsd do
+      dir = File.tempname("crkq_fifo")
+      Dir.mkdir_p(dir)
+      kq = K.new
+      begin
+        fifo = File.join(dir, "fifo")
+        LibC.mkfifo(fifo, 0o600).should eq(0)
+        expect_raises(K::InvalidError, /not a regular file/) { kq.watch_vnode(fifo) }
+        file = File.join(dir, "plain")
+        File.write(file, "x")
+        kq.watch_vnode(file).should be > 0
+        kq.watch_vnode(dir).should be > 0
+      ensure
+        kq.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+  end
+
+  it "does not follow a symlink with follow: false and refuses NUL" do
+    on_freebsd do
+      dir = File.tempname("crkq_link")
+      Dir.mkdir_p(dir)
+      kq = K.new
+      begin
+        File.write(File.join(dir, "t"), "x")
+        File.symlink(File.join(dir, "t"), File.join(dir, "l"))
+        expect_raises(K::Error) { kq.watch_vnode(File.join(dir, "l"), follow: false) }
+        expect_raises(K::InvalidError) { kq.watch_vnode("#{dir}/t\0x") }
+      ensure
+        kq.close
+        FileUtils.rm_rf(dir)
+      end
+    end
+  end
+end

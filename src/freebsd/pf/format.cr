@@ -3,8 +3,10 @@ module FreeBSD::PF
   def self.protocol_name(proto : Int) : String?
     return if proto == 0
     {% if flag?(:freebsd) %}
-      entry = LibPF.getprotobynumber(proto)
-      return String.new(entry.value.p_name) unless entry.null?
+      PF.netdb_lock.synchronize do
+        entry = LibPF.getprotobynumber(proto)
+        return String.new(entry.value.p_name) unless entry.null?
+      end
     {% end %}
     nil
   end
@@ -21,8 +23,10 @@ module FreeBSD::PF
       return protocol_number(number)
     end
     {% if flag?(:freebsd) %}
-      entry = LibPF.getprotobyname(name)
-      return entry.value.p_proto.to_u8 unless entry.null?
+      PF.netdb_lock.synchronize do
+        entry = LibPF.getprotobyname(name)
+        return entry.value.p_proto.to_u8 unless entry.null?
+      end
     {% end %}
     raise ArgumentError.new("unknown protocol #{name.inspect}")
   end

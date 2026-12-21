@@ -51,8 +51,10 @@ Device types are `:disk`, `:mem`, `:tape` and `:tty`. Users and groups may
 be names or ids.
 
 `Ruleset` has `#rules`, `#add(rule)` / `#add { … }` (returns the rules with
-their numbers), `#delete(number)`, `#clear`, `#replace(rules)` (all or
-nothing), `#exists?`, `#apply(to: mount)` (apply once, `applyset`) and
+their numbers), `#delete(number)`, `#clear`, `#replace(rules)` (rules are
+validated first and the old ones are put back on failure, but it is **not
+atomic**: the ruleset is empty for a moment, and `RestoreError` means it
+stayed incomplete; define rulesets before the jails that use them start), `#exists?`, `#apply(to: mount)` (apply once, `applyset`) and
 `#use(on: mount)` (make it the mount's ruleset). `Devfs.apply(rule, to:)`
 applies a single rule without storing it.
 

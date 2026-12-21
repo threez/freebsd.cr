@@ -186,7 +186,9 @@ module FreeBSD::PF
   # to one interface or group.
   def self.interfaces(filter : String = "") : Array(Interface)
     capacity = 64
+    round = 0
     loop do
+      round += 1
       buffer = Slice(LibPF::PfiKif).new(capacity) { LibPF::PfiKif.new }
       request = LibPF::PfiocIface.new
       copy_name(request.name.to_unsafe, LibPF::IFNAMSIZ, filter, "interface")
@@ -195,7 +197,7 @@ module FreeBSD::PF
       request.size = capacity
       ioctl("DIOCIGETIFACES", IOC::DIOCIGETIFACES, pointerof(request))
       if request.size > capacity
-        capacity = request.size + 16
+        capacity = grow_capacity("DIOCIGETIFACES", request.size, sizeof(LibPF::PfiKif), round)
         next
       end
       return buffer[0, request.size].map do |kif|

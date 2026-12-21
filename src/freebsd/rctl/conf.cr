@@ -41,19 +41,35 @@ module FreeBSD::Rctl
   # already added are removed.
   #
   # With `replace: true` the database ends up holding exactly the file's
-  # rules, like `service rctl restart`: every other rule is removed first,
-  # and put back if the file cannot be loaded.
+  # rules, like `service rctl restart`. The new rules are added first and only
+  # then are the rules that are not in the file removed, so no process is ever
+  # without its limits in between. If a new rule is refused the ones added are
+  # removed again and nothing else was touched. If removing a stale rule fails
+  # the others are still removed and the first error is raised (the file's
+  # rules are in place by then).
   def self.load_conf(path : String | Path = CONF_PATH, *, replace : Bool = false) : Array(Rule)
     rules = read_conf(path)
     return add(rules) unless replace
     previous = self.rules
-    clear
-    begin
-      add(rules)
+    to_add, stale = replace_plan(previous, rules)
+    add(to_add)
+    failures = [] of Exception
+    stale.each do |rule|
+      remove(rule)
     rescue ex
-      previous.each { |rule| add(rule) rescue nil }
-      raise ex
+      failures << ex
     end
+    failures.first?.try { |ex| raise ex }
+    rules
+  end
+
+  # What `load_conf(replace: true)` does: the rules of the file that are not
+  # in the database yet, and the database rules that are not in the file.
+  # :nodoc:
+  def self.replace_plan(previous : Array(Rule), wanted : Array(Rule)) : {Array(Rule), Array(Rule)}
+    have = previous.map(&.to_s).to_set
+    want = wanted.map(&.to_s).to_set
+    {wanted.reject { |rule| have.includes?(rule.to_s) }, previous.reject { |rule| want.includes?(rule.to_s) }}
   end
 
   # Removes every rule, like `service rctl stop` (`rctl -r :`).

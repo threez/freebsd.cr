@@ -89,6 +89,31 @@ nuageinit (rc keyword `firstboot`) runs only when `/firstboot` exists, so
 `authorized_keys` of root and `/home/*`, and `/var/cache/nuageinit/*`;
 `hostid: true` also drops `/etc/hostid`. It works on a mounted root, no ssh.
 
+The root may be a clone that the guest controls, so `rearm` never follows a
+symlink out of it: every path is walked below the root with `openat(2)`
+(`FreeBSD::SafeFS`), removed with `unlinkat(2)` and `/firstboot` written
+through a fresh file. Relative links that stay inside the root (the stock
+`/home -> usr/home`) work; a link that points elsewhere (`home/x -> /root`,
+`etc/ssh -> /etc/ssh`, `/firstboot -> /etc/master.passwd`) raises
+`FreeBSD::SafeFS::SymlinkError` and rearm stops with the host untouched
+(`/firstboot` is written last, so a failed rearm does not arm the clone).
+
+## Secrets in the seed
+
+The seed carries what you give the user-data: password hashes, SSH keys,
+`runcmd`s, and with `plain_text_passwd`, `chpasswd` `type: text` or `ssh_keys`
+clear-text passwords and private host keys (`UserData#warnings` and the log
+say so). Everything in the guest that can read the CD-ROM can read them.
+`Seed#write_file(path, mode: 0o600)` therefore creates the file mode 0600
+(random temp name, `O_EXCL`, fsync, rename; a symlink at *path* raises);
+pass `mode:` when a hypervisor running as another user must read it. Prefer
+`Crypt.sha512` hashes and detach the seed after the first boot.
+
+All fields of `UserData` (`sudo`/`doas` rules, `write_files.path`, user and
+file names, `runcmd`, `bootcmd`, `power_state.condition`) are passed to
+nuageinit as given and run as root on first boot: treat them as trusted
+input and never fill them from untrusted data.
+
 ## Gotchas
 
 - A new `instance-id` alone does **not** start a second first boot; only

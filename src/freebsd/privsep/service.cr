@@ -314,7 +314,20 @@ module FreeBSD::Privsep
               end
               {% fdi = 0 %}
               if __cb = @on_{{ ev[0] }}
-                __cb.call({% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}IO::FileDescriptor.new(handle: fds[{{ fdi }}]){% fdi += 1 %}{% else %}__ev.{{ p.var }}{% end %}, {% end %})
+                {% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                  __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
+                  {% fdi += 1 %}
+                {% end %}{% end %}
+                {% fdi = 0 %}
+                begin
+                  __cb.call({% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__ev.{{ p.var }}{% end %}, {% end %})
+                ensure
+                  {% fdi = 0 %}
+                  {% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                    __fd{{ fdi }}.close rescue nil
+                    {% fdi += 1 %}
+                  {% end %}{% end %}
+                end
               else
                 fds.each { |handle| LibC.close(handle) }
               end
@@ -367,10 +380,16 @@ module FreeBSD::Privsep
                 raise __ex
               end
               {% fdi = 0 %}
+              {% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
+                {% fdi += 1 %}
+              {% end %}{% end %}
+              {% fdi = 0 %}
               begin
-                __result = {{ mname }}({% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}IO::FileDescriptor.new(handle: fds[{{ fdi }}]){% fdi += 1 %}{% else %}__req.{{ p.var }}{% end %}, {% end %})
+                __result = {{ mname }}({% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__req.{{ p.var }}{% end %}, {% end %})
                 {% if returns_fd %}
                   __out = ::FreeBSD::Privsep.dup_fd(__result.fd)
+                  __result.close rescue nil # the peer gets the dup; do not leave this one to the GC
                   {% if rpc[5] %}
                     begin
                       ::FreeBSD::Privsep.limit_fd(__out, {{ rpc[5] }}, {{ rpc[6] }})
@@ -392,6 +411,15 @@ module FreeBSD::Privsep
                 # Anything the handler raises is the handler's failure, never
                 # a protocol violation by the peer: answer with an Error frame.
                 ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Error, ::{{ name }}.__encode_error(__ex))
+              ensure
+                # Descriptors received with the request are closed when the
+                # handler returns (dup them to keep one): waiting for the GC
+                # would let a client exhaust the server's descriptor table.
+                {% fdi = 0 %}
+                {% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                  __fd{{ fdi }}.close rescue nil
+                  {% fdi += 1 %}
+                {% end %}{% end %}
               end
           {% end %}
           else
