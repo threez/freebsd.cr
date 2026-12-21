@@ -53,6 +53,7 @@ module FreeBSD::Jail
     @devfs_number : Int32? = nil
     @devfs_number_given = false
     @devfs_default_mounts = Set(Int32).new
+    @before_mount : Proc(String, Nil)? = nil
     # Interfaces moved into the jail's vnet, with their settings there.
     @vnet_interfaces = [] of {String, Net::Spec}
     @loopback = false
@@ -315,8 +316,32 @@ module FreeBSD::Jail
     end
 
     # Mounts any `Mount::Spec`; its path is taken inside the jail.
+    #
+    # The path must not contain a `..` component or a NUL byte: it is joined to
+    # the jail's `path` and handed to nmount(2), which follows `..`, so
+    # `at: "/../../etc"` would mount over the host's `/etc`. `ArgumentError`
+    # otherwise.
     def mount(spec : Mount::Spec) : self
+      Spec.check_mount_path!(spec.path)
       @mounts << spec
+      self
+    end
+
+    # :nodoc:
+    def self.check_mount_path!(path : String) : String
+      if path.empty? || path.byte_index(0_u8) || path.split('/').includes?("..")
+        raise ArgumentError.new("mount path must not be empty or contain NUL or '..': #{path.inspect}")
+      end
+      path
+    end
+
+    # Runs *block* with the host path of each mount right before it is
+    # mounted (and before the jail exists). Use it to verify or create the
+    # mount point at the last moment (`OCI::Runtime` walks it with
+    # descriptors and refuses symlinks). An exception aborts `create`, which
+    # unmounts what was mounted so far.
+    def before_mount(&block : String ->) : self
+      @before_mount = block
       self
     end
 
@@ -424,6 +449,7 @@ module FreeBSD::Jail
       return [] of Mount::Spec if @mounts.empty?
       root = self["path"] || raise ArgumentError.new("a jail with mounts needs a path")
       @mounts.map_with_index do |spec, index|
+        Spec.check_mount_path!(spec.path)
         host = spec.relocate(Path[root].join(spec.path.lchop('/')).to_s)
         host.option("ruleset", default_devfs_ruleset) if @devfs_default_mounts.includes?(index)
         host
@@ -445,6 +471,7 @@ module FreeBSD::Jail
     private def mount_all : Array(Mount::Spec)
       done = [] of Mount::Spec
       host_mounts.each do |spec|
+        @before_mount.try &.call(spec.path)
         spec.mount
         done << spec
       end

@@ -1,3 +1,5 @@
+require "../safe_fs"
+
 module FreeBSD::Bhyve
   # Why a guest stopped: the exit status of bhyve(8).
   enum ExitReason
@@ -31,6 +33,8 @@ module FreeBSD::Bhyve
     getter process : Process
     @status : Process::Status? = nil
     @errors = IO::Memory.new
+    # bhyve's error output is kept only up to this many bytes (the end).
+    ERROR_OUTPUT_LIMIT = 64 * 1024
     @error_done = Channel(Nil).new(1)
 
     def name : String
@@ -74,12 +78,34 @@ module FreeBSD::Bhyve
         raise ExistsError.new("bhyve", "VM #{spec.name} exists (destroy it first)")
       end
       run_bhyveload(spec) if spec.loader
-      process = Process.new(BHYVE, spec.to_args, input: input, output: output, error: Process::Redirect::Pipe)
-      guest = new(spec, process)
-      guest.apply_limits
-      guest.apply_host_cpus
-      guest.wait_until_started(timeout)
-      guest
+      with_secrets_file(spec) do |secrets|
+        process = Process.new(BHYVE, spec.to_args(secrets), input: input, output: output, error: Process::Redirect::Pipe)
+        guest = new(spec, process)
+        guest.apply_limits
+        guest.apply_host_cpus
+        guest.wait_until_started(timeout)
+        guest
+      end
+    end
+
+    # Yields the path of a 0600 file in a fresh 0700 directory holding the
+    # spec's secrets (the VNC password) for `bhyve -k`, so they are not
+    # visible in the process list; nil (and no file) without secrets. The
+    # file is removed when the block ends, bhyve has read it by then.
+    # :nodoc:
+    def self.with_secrets_file(spec : Spec, & : String? -> T) : T forall T
+      text = spec.secrets_config
+      return yield nil unless text
+      dir = File.join(Dir.tempdir, "freebsd-bhyve-#{Random::Secure.hex(8)}")
+      raise Error.from_errno("mkdir", Errno.value, dir) if LibC.mkdir(dir, 0o700) != 0
+      path = File.join(dir, "secrets.conf")
+      begin
+        SafeFS.write_file(nil, path, text, mode: 0o600, sync: false)
+        yield path
+      ensure
+        File.delete?(path)
+        Dir.delete(dir) rescue nil
+      end
     end
 
     protected def initialize(@spec : Spec, @process : Process)
@@ -87,12 +113,27 @@ module FreeBSD::Bhyve
       done = @error_done
       if pipe = @process.error?
         spawn do
-          IO.copy(pipe, errors) rescue nil
+          Guest.copy_tail(pipe, errors, ERROR_OUTPUT_LIMIT)
           done.send(nil)
         end
       else
         done.send(nil)
       end
+    end
+
+    # Copies *source* into *sink*, keeping only the last *limit* bytes.
+    # :nodoc:
+    def self.copy_tail(source : IO, sink : IO::Memory, limit : Int) : Nil
+      buffer = Bytes.new(4096)
+      while (count = source.read(buffer)) > 0
+        sink.write(buffer[0, count])
+        if sink.bytesize > limit
+          keep = sink.to_slice[sink.bytesize - limit, limit].dup
+          sink.clear
+          sink.write(keep)
+        end
+      end
+    rescue IO::Error
     end
 
     private def self.run_bhyveload(spec : Spec) : Nil

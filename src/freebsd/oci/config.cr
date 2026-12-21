@@ -1,4 +1,5 @@
 require "json"
+require "../safe_fs"
 
 module FreeBSD::OCI
   # The runtime-spec versions this module reads: any 1.x.
@@ -267,10 +268,16 @@ module FreeBSD::OCI
       config
     end
 
-    # Reads and parses a config.json.
+    # The largest config.json that is read (4 MiB: real ones are a few KiB).
+    MAX_SIZE = 4 * 1024 * 1024
+
+    # Reads and parses a config.json. It must be a regular file (a symlink,
+    # FIFO or device is refused) of at most `MAX_SIZE` bytes.
     def self.from_file(path : String | Path) : Config
-      parse(File.read(path.to_s))
-    rescue ex : File::Error
+      text = SafeFS.read_file(nil, path.to_s, max: MAX_SIZE) ||
+             raise(ParseError.new("cannot read #{path}: no such file"))
+      parse(text)
+    rescue ex : SafeFS::Error | File::Error
       raise ParseError.new("cannot read #{path}: #{ex.message}")
     end
 

@@ -94,10 +94,12 @@ module FreeBSD::Bhyve
     getter name : String
     @ctx : LibVmmapi::Vmctx
 
-    # Name rules of vmm(4): 1 to 229 bytes, no `/`.
+    # Name rules of vmm(4): 1 to 229 bytes, no `/`. A name must not start
+    # with `-`: it is the last argument of bhyve(8) and bhyveload(8) and
+    # would be read as an option.
     def self.valid_name?(name : String) : Bool
       !name.empty? && name.bytesize <= 229 && !name.includes?('/') && !name.includes?('\0') &&
-        name != "." && name != ".."
+        !name.starts_with?('-') && name != "." && name != ".."
     end
 
     # :nodoc:
@@ -137,6 +139,10 @@ module FreeBSD::Bhyve
           return nil if errno.enoent?
           raise Error.from_errno("vm_open", errno, name)
         end
+        # libvmmapi opens /dev/vmm/<name> without O_CLOEXEC; a bhyve, a
+        # bhyveload or a jailed process started later must not inherit it.
+        fd = LibVmmapi.vm_get_device_fd(ctx)
+        LibC.fcntl(fd, LibC::F_SETFD, LibC::FD_CLOEXEC) if fd >= 0
         new(name, ctx)
       {% else %}
         raise UnsupportedPlatformError.new

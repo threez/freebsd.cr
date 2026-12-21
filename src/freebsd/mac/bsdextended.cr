@@ -263,6 +263,9 @@ module FreeBSD::MAC
       end
 
       def mode(letters : String) : Nil
+        unless letters.matches?(MODE_LETTERS_PATTERN)
+          raise InvalidError.new("ugidfw", "mode letters are [arswxn]: #{letters.inspect}")
+        end
         @mode = letters
       end
 
@@ -277,7 +280,11 @@ module FreeBSD::MAC
       private def id_condition(parts : Array(String), word : String, value, negated : Bool) : Nil
         return if value.nil?
         text = value.is_a?(Range) ? "#{value.begin}:#{value.exclusive? ? value.end - 1 : value.end}" : value.to_s
-        raise InvalidError.new("ugidfw", "empty #{word}") if text.empty? || text.includes?(' ')
+        # One token from a fixed alphabet: a tab, newline or extra word would
+        # add clauses to the rule text handed to libugidfw.
+        unless text.matches?(VALUE_PATTERN)
+          raise InvalidError.new("ugidfw", "#{word} must be one word of letters, digits and _ : . / -: #{text.inspect}")
+        end
         parts << (negated ? "! #{word} #{text}" : "#{word} #{text}")
       end
 
@@ -288,10 +295,13 @@ module FreeBSD::MAC
       end
     end
 
-    private MODE_LETTERS = {Mode::Admin => 'a', Mode::Read => 'r', Mode::Stat => 's', Mode::Write => 'w', Mode::Exec => 'x'}
-    private TYPE_LETTERS = {ObjectType::Regular => 'r', ObjectType::Directory => 'd', ObjectType::Block => 'b',
-                            ObjectType::Character => 'c', ObjectType::Link => 'l', ObjectType::Socket => 's',
-                            ObjectType::Fifo => 'p'}
+    private MODE_LETTERS_PATTERN = /\A[arswxn]+\z/
+    private TYPE_LETTERS_PATTERN = /\A[ardbclsp]+\z/
+    private VALUE_PATTERN        = /\A[A-Za-z0-9_:.\/\-]+\z/
+    private MODE_LETTERS         = {Mode::Admin => 'a', Mode::Read => 'r', Mode::Stat => 's', Mode::Write => 'w', Mode::Exec => 'x'}
+    private TYPE_LETTERS         = {ObjectType::Regular => 'r', ObjectType::Directory => 'd', ObjectType::Block => 'b',
+                                    ObjectType::Character => 'c', ObjectType::Link => 'l', ObjectType::Socket => 's',
+                                    ObjectType::Fifo => 'p'}
 
     # :nodoc:
     def self.mode_letters(modes : Array(Mode | Symbol)) : String
@@ -306,7 +316,10 @@ module FreeBSD::MAC
 
     # :nodoc:
     def self.type_letters(value : ObjectType | Enumerable(Symbol) | String) : String
-      return value if value.is_a?(String)
+      if value.is_a?(String)
+        raise InvalidError.new("ugidfw", "type letters are [ardbclsp]: #{value.inspect}") unless value.matches?(TYPE_LETTERS_PATTERN)
+        return value
+      end
       type = value.is_a?(ObjectType) ? value : value.reduce(ObjectType::None) do |all, name|
         all | (ObjectType.parse?(name.to_s) || raise InvalidError.new("ugidfw", "unknown object type #{name.inspect}"))
       end
