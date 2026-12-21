@@ -20,12 +20,6 @@ end
 if ENV["SPEC_TRACE"]?
   Spec.around_each do |example|
     STDERR.puts "#{Time.utc.to_s("%H:%M:%S")} > #{example.example.file.sub(Dir.current + "/", "")}:#{example.example.line} #{example.example.description}"
-    # TEMP-DIAG
-    if ENV["SPEC_DIAG"]?
-      info = IO::Memory.new
-      Process.run("/bin/ps", ["-o", "jid=", "-o", "uid=", "-o", "ruid=", "-o", "flags=", "-o", "flags2=", "-p", Process.pid.to_s], output: info)
-      STDERR.puts "DIAG #{info.to_s.strip.gsub(/\s+/, " ")}"
-    end
     STDERR.flush
     example.run
   end
