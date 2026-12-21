@@ -152,3 +152,13 @@ describe FreeBSD::Inotify do
     end
   end
 end
+
+describe "FreeBSD::Inotify path hardening (SYS-8)" do
+  it "refuses a path with a NUL byte" do
+    with_inotify_dir do |inotify, dir|
+      expect_raises(IN::InvalidError) { inotify.watch("#{dir}\0/etc") }
+      expect_raises(IN::InvalidError) { inotify.watch(0, "x\0y") }
+      inotify.watch(dir).should be > 0
+    end
+  end
+end

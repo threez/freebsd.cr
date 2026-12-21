@@ -165,3 +165,24 @@ describe "FreeBSD::Procctl::Reaper" do
     {% end %}
   end
 end
+
+describe "FreeBSD::Procctl::Reaper acts only as a reaper (SYS-5)" do
+  it "refuses kill, terminate_all, pids and reap when the caller is not a reaper" do
+    {% if flag?(:freebsd) %}
+      procctl_child do
+        R.reaper?.should be_false
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.kill(Signal::TERM) }
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.terminate_all(grace: 10.milliseconds) }
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.pids }
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.pids(Process.pid) }
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.reap }
+        # still refused after release
+        R.acquire
+        R.release
+        expect_raises(FreeBSD::Procctl::NotReaperError) { R.kill(Signal::KILL) }
+      end
+    {% else %}
+      pending!("FreeBSD only")
+    {% end %}
+  end
+end

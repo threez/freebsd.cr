@@ -1,4 +1,5 @@
 require "../atomic_file"
+require "../safe_fs"
 
 module FreeBSD::Kenv
   # A loader.conf(5) style file (`/boot/loader.conf`, `/boot/loader.conf.local`,
@@ -30,21 +31,38 @@ module FreeBSD::Kenv
       new(text)
     end
 
-    # Reads *path*; a missing file is an empty configuration.
-    def self.read(path : String) : LoaderConf
-      new(File.exists?(path) ? File.read(path) : "")
+    # Reads *path*; a missing file is an empty configuration. The file is
+    # opened once, without blocking and without following a symlink in the
+    # last component (`SafeFS::SymlinkError`; `follow_symlinks: true` for a
+    # link you trust, which is resolved once), and must be a regular file
+    # (`SafeFS::NotRegularError`) of at most 16 MiB. A NUL byte in *path*
+    # raises `InvalidError`.
+    def self.read(path : String, *, follow_symlinks : Bool = false) : LoaderConf
+      check_path!(path)
+      path = resolve(path) if follow_symlinks
+      new(SafeFS.read_file(nil, path) || "")
+    end
+
+    protected def self.check_path!(path : String) : Nil
+      raise InvalidError.new("read", "loader.conf path #{path.inspect} is empty or contains NUL") if path.empty? || path.includes?('\0')
+    end
+
+    # The target of a symlink at *path* (once), else *path*.
+    private def self.resolve(path : String) : String
+      info = File.info?(path, follow_symlinks: false)
+      info && info.symlink? ? File.realpath(path) : path
     end
 
     # Reads *path*, yields the configuration for editing and writes it
     # back only when it changed (see `AtomicFile`). Returns true when the
     # file was written.
-    def self.update(path : String, mode : (Int32 | File::Permissions)? = nil, & : LoaderConf ->) : Bool
-      conf = read(path)
+    def self.update(path : String, mode : (Int32 | File::Permissions)? = nil, *, follow_symlinks : Bool = false, & : LoaderConf ->) : Bool
+      conf = read(path, follow_symlinks: follow_symlinks)
       before = conf.to_s
       yield conf
       text = conf.to_s
       return false if text == before # unchanged (and not created when missing)
-      AtomicFile.write_if_changed(path, text, mode)
+      AtomicFile.write_if_changed(path, text, mode, follow_symlinks: follow_symlinks)
     end
 
     # The value of *name* (the last assignment wins, as in the loader), or
@@ -84,7 +102,7 @@ module FreeBSD::Kenv
     # already has changes nothing. Returns true when the configuration
     # changed.
     def set(name : String, value : String) : Bool
-      if value.includes?('"') || value.includes?('\n') || value.includes?('\0')
+      if value.includes?('"') || value.includes?('\n') || value.includes?('\r') || value.includes?('\0')
         raise InvalidError.new("set", "loader.conf value for #{name} cannot contain quotes, newlines or NUL")
       end
       unless name.matches?(/\A[A-Za-z0-9_.\-\[\]]+\z/)
@@ -118,8 +136,11 @@ module FreeBSD::Kenv
 
     # Writes to *path* if the content differs (see `AtomicFile`); returns
     # true when written.
-    def write(path : String, mode : (Int32 | File::Permissions)? = nil) : Bool
-      AtomicFile.write_if_changed(path, to_s, mode)
+    # Never follows a symlink at *path* (`follow_symlinks: true` for a link
+    # you trust); a NUL byte in *path* raises `InvalidError`.
+    def write(path : String, mode : (Int32 | File::Permissions)? = nil, *, follow_symlinks : Bool = false) : Bool
+      self.class.check_path!(path)
+      AtomicFile.write_if_changed(path, to_s, mode, follow_symlinks: follow_symlinks)
     end
 
     # `{name, value}` of an assignment line, or nil for comments, blank

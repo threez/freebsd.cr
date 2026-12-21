@@ -14,6 +14,9 @@ module FreeBSD::Devd
   # A line that is not a devd event.
   class ParseError < Error; end
 
+  # The peer sent a line longer than `Connection::MAX_LINE` without a newline.
+  class LineTooLongError < Error; end
+
   class UnsupportedPlatformError < Error
     def initialize
       super("FreeBSD::Devd requires FreeBSD")

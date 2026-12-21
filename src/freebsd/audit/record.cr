@@ -24,7 +24,13 @@ module FreeBSD::Audit
     end
 
     # Append a plain-text token to the record.
+    #
+    # Raises `InvalidArgumentError` when *message* contains a NUL byte
+    # (`au_to_text(3)` uses `strlen` and would silently drop the rest).
+    # The message is written as given; use `text(**fields)` to build
+    # `key=value` pairs from untrusted values.
     def text(message : String) : Nil
+      raise InvalidArgumentError.new("audit text must not contain NUL") if message.includes?('\0')
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         write_token LibBsm.au_to_text(message)
       {% end %}

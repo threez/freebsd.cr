@@ -29,7 +29,7 @@ describe "FreeBSD::Kld (root)" do
     K.find?("if_disc").should be_nil
     expect_raises(K::NotFoundError) { K.unload("if_disc") }
 
-    K.ensure_loaded("/boot/kernel/if_disc.ko").should be_true
+    K.ensure_loaded("/boot/kernel/if_disc.ko", path: true).should be_true
     K.find("if_disc").path.should eq("/boot/kernel/if_disc.ko")
     K.unload("if_disc.ko")
     K.loaded?("if_disc").should be_false

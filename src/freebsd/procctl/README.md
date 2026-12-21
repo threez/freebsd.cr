@@ -90,6 +90,12 @@ end # no worker survives, however it forked
 on its own; it raises `BusyError` when processes survive SIGKILL for
 `kill_timeout` (uninterruptible sleep).
 
+`Reaper.kill`, `terminate_all`, `pids` and `reap` act only for a process that
+is a reaper (`Reaper.acquire` first): procctl(2) would otherwise resolve them
+to the reaper above the caller, normally init(8), and signal the whole
+system. They raise `NotReaperError` (a `InvalidError`) instead. `Reaper.reap`
+collects every listed zombie child, also one a Crystal `Process` still waits for.
+
 ### Quirks (FreeBSD 15.2)
 
 - `PROC_REAP_KILL` with `REAPER_KILL_CHILDREN` returns ESRCH even when it

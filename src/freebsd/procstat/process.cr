@@ -415,8 +415,18 @@ module FreeBSD::Procstat
     # :nodoc:
     # Runs the block with a libprocstat handle and this kinfo_proc. The
     # handle is closed afterwards (it owns argv/envv buffers).
+    #
+    # libprocstat finds the process by its pid only, so first the pid is looked
+    # up again and its start time compared: when the process exited and the pid
+    # went to another process, `NotFoundError` is raised instead of returning
+    # that process's arguments, environment or files. (A pid can still be
+    # reused between this check and the call; the window is microseconds.)
     def with_kinfo(op : String, & : LibProcstat::Procstat, Void* -> T) : T forall T
       {% if flag?(:freebsd) %}
+        current = Procstat.process?(pid)
+        unless current && current == self
+          raise NotFoundError.new(op, "#{op} pid #{pid}: the process is gone (or the pid was reused)", Errno::ESRCH)
+        end
         handle = LibProcstat.procstat_open_sysctl
         raise Error.from_errno("procstat_open_sysctl", "") if handle.null?
         begin

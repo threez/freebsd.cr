@@ -141,3 +141,24 @@ describe FreeBSD::Devd::Connection do
     end
   {% end %}
 end
+
+describe "FreeBSD::Devd hardening (SYS-12)" do
+  it "keeps the first system/subsystem/type when a field repeats" do
+    event = Devd::Event.parse("!system=IFNET subsystem=em0 type=LINK_UP name=x type=RENAME system=EVIL")
+    event.system.should eq("IFNET")
+    event.type.should eq("LINK_UP")
+    event.subsystem.should eq("em0")
+  end
+
+  it "closes the connection on a line that never ends" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    chunk = "x" * 60_000
+    with_fake_devd(Socket::Type::STREAM, [chunk, chunk, chunk]) do |path|
+      devd = Devd.open(path)
+      expect_raises(Devd::LineTooLongError) { devd.receive }
+      devd.closed?.should be_true
+    end
+  end
+end

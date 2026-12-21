@@ -14,7 +14,11 @@ def with_fake_devd(type : Socket::Type, messages : Array(String), & : String ->)
   done = Channel(Nil).new
   spawn do
     if client = server.accept?
-      messages.each { |message| client.write(message.to_slice); client.flush }
+      begin
+        messages.each { |message| client.write(message.to_slice); client.flush }
+      rescue IO::Error
+        # the client hung up (it refused the input)
+      end
       done.receive?
       client.close
     end

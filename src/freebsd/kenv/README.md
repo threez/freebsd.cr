@@ -63,7 +63,9 @@ are skipped. A rewritten line loses its trailing comment; setting the
 value a variable already has leaves the line untouched. Values containing
 `"` or newlines are rejected (`InvalidError`). Only the file named is
 edited: the `loader_conf_files` / `loader.conf.d` include rules are not
-evaluated.
+evaluated. `read`, `update` and `write` never follow a symlink at the file
+(`SafeFS::SymlinkError`; pass `follow_symlinks: true` for a link you trust),
+open it once without blocking and accept only a regular file.
 
 ## Quirks (FreeBSD 15.2)
 

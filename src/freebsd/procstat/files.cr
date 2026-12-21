@@ -323,6 +323,15 @@ module FreeBSD::Procstat
           list = LibProcstat.procstat_getvmmap(handle, kinfo, pointerof(count))
           raise Procstat.failure("procstat_getvmmap", pid) if list.null?
           begin
+            # Records are `kve_structsize` bytes each; indexing them with a
+            # compiled-in size on a kernel that differs would read past the
+            # buffer, so refuse before touching any.
+            if count > 0
+              size = Record.new(Bytes.new(list.as(UInt8*), 4)).i32(0)
+              unless size == KVE::SIZE
+                raise SystemError.new("procstat_getvmmap", "unexpected kinfo_vmentry size #{size} (expected #{KVE::SIZE})")
+              end
+            end
             Array.new(count.to_i) do |index|
               entry = Record.new(Bytes.new(list + index * KVE::SIZE, KVE::SIZE))
               path = entry.string(KVE::PATH, KVE::SIZE - KVE::PATH)

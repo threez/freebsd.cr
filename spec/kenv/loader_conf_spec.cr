@@ -91,3 +91,48 @@ describe FreeBSD::Kenv::LoaderConf do
     end
   end
 end
+
+describe "FreeBSD::Kenv::LoaderConf hardening (SYS-13)" do
+  it "does not follow a symlink at loader.conf for reading or writing" do
+    dir = File.tempname("crkenv_sym")
+    Dir.mkdir_p(dir)
+    begin
+      target = File.join(dir, "target")
+      File.write(target, %(secret="1"\n))
+      link = File.join(dir, "loader.conf")
+      File.symlink(target, link)
+      expect_raises(FreeBSD::SafeFS::SymlinkError) { L.read(link) }
+      expect_raises(FreeBSD::SafeFS::SymlinkError) { L.update(link, &.set("a", "1")) }
+      File.read(target).should eq(%(secret="1"\n)) # untouched, link still a link
+      File.symlink?(link).should be_true
+
+      # explicit opt-in resolves the link once
+      L.read(link, follow_symlinks: true)["secret"].should eq("1")
+      L.update(link, follow_symlinks: true, &.set("a", "2")).should be_true
+      File.read(target).should contain(%(a="2"))
+      File.symlink?(link).should be_true
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "does not block on a FIFO or accept a NUL path" do
+    dir = File.tempname("crkenv_fifo")
+    Dir.mkdir_p(dir)
+    begin
+      fifo = File.join(dir, "loader.conf")
+      {% if flag?(:freebsd) %}
+        LibC.mkfifo(fifo, 0o600).should eq(0)
+        expect_raises(FreeBSD::SafeFS::NotRegularError) { L.read(fifo) }
+      {% end %}
+      expect_raises(FreeBSD::Kenv::InvalidError) { L.read("#{dir}/loader.conf\0x") }
+      expect_raises(FreeBSD::Kenv::InvalidError) { L.parse("").write("#{dir}/x\0y") }
+    ensure
+      FileUtils.rm_rf(dir)
+    end
+  end
+
+  it "refuses a carriage return in a value" do
+    expect_raises(FreeBSD::Kenv::InvalidError) { L.new.set("a", "x\rb=1") }
+  end
+end
