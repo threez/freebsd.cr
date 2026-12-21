@@ -32,12 +32,42 @@ module FreeBSD::RC
     struct Result
       getter exit_status : Int32
       getter output : String
+      # True when the output was cut at the `max_output` of the service.
+      getter? truncated : Bool
 
-      def initialize(@exit_status : Int32, @output : String)
+      def initialize(@exit_status : Int32, @output : String, @truncated : Bool = false)
       end
 
       def success? : Bool
         @exit_status == 0
+      end
+    end
+
+    # Collects what a script prints, up to a limit (all of it without one).
+    private class Capture < IO
+      getter? truncated : Bool = false
+
+      def initialize(@limit : Int32?)
+        @buffer = IO::Memory.new
+      end
+
+      def write(slice : Bytes) : Nil
+        limit = @limit
+        if limit.nil?
+          @buffer.write(slice)
+          return
+        end
+        room = limit - @buffer.bytesize
+        @buffer.write(slice[0, Math.min(room, slice.size)]) if room > 0
+        @truncated = true if slice.size > room
+      end
+
+      def read(slice : Bytes) : NoReturn
+        raise IO::Error.new("write only")
+      end
+
+      def to_s(io : IO) : Nil
+        @buffer.to_s(io)
       end
     end
 
@@ -52,8 +82,13 @@ module FreeBSD::RC
     getter jail : Jail::Handle?
     # Whether scripts of a non-host `root:` may run under chroot on the host.
     getter? trusted_root : Bool
+    # The most bytes of standard output and of standard error that are kept
+    # (each); nil keeps everything. A script that prints more is not stopped,
+    # its output is dropped after the limit (`Result#truncated?`).
+    getter max_output : Int32?
 
-    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil, *, @trusted_root : Bool = false)
+    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil, *, @trusted_root : Bool = false,
+                   @max_output : Int32? = nil)
       Conf.check_service(@name)
       @root = root || @jail.try(&.path) || "/"
     end
@@ -127,8 +162,8 @@ module FreeBSD::RC
         raise UntrustedRootError.new(@name, @root)
       end
       argv = [action] + args
-      stdout = IO::Memory.new
-      stderr = IO::Memory.new
+      stdout = Capture.new(@max_output)
+      stderr = Capture.new(@max_output)
       env = {"PATH" => PATH, "HOME" => "/", "TERM" => ENV["TERM"]? || "dumb"}
       status = if jail = @jail
                  jail.run(path, argv, env: env, clear_env: true, output: stdout, error: stderr)
@@ -138,7 +173,7 @@ module FreeBSD::RC
                  ::Process.run("/usr/sbin/chroot", [@root, path] + argv, env: env, clear_env: true, output: stdout, error: stderr)
                end
       code = status.normal_exit? ? status.exit_code : 128 + (status.exit_signal?.try(&.value) || 0)
-      Result.new(code, stdout.to_s + stderr.to_s)
+      Result.new(code, stdout.to_s + stderr.to_s, stdout.truncated? || stderr.truncated?)
     end
 
     # `/etc/rc.d` plus the `local_startup` directories.
