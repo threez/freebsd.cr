@@ -236,7 +236,10 @@ FreeBSD::Privsep::Graph.on_exit { |event| log "#{event.process} ended, restart i
   can still `bind` low ports, `open` root-only files and `user`/`chroot`, and a
   compromised main can only restart the declared processes with the declared
   arguments. The spawner ends with main, and if it dies the group stops (fail
-  closed). It shows as `<progname>: spawner` in `ps`.
+  closed). It does not trust main's policy: it refuses a restart while its
+  previous instance of that process still runs and one that comes sooner than
+  the lower `backoff:` bound after the last start. It shows as
+  `<progname>: spawner` in `ps`.
 - Code before `Sandbox.define` runs again in the new process, as the start
   uid: keep it free of side effects. The fresh image has fresh ASLR and none
   of main's state. Edges are re-created on every start: the client for the

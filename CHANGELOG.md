@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.8] - 2026-12-21
+
+### Security
+
+- The restart spawner (SVC-1b) enforces limits of its own instead of trusting main: one live instance per
+  restartable process (it keeps a process descriptor of what it started and refuses while that runs) and a
+  rate limit (no second start sooner than the process's lower `backoff:` bound). A compromised main can no
+  longer make it fork in a loop or pile up copies. `Spawner.request` raises `SpawnRefusedError` on refusal;
+  main's own restart loop retries.
+
 ## [15.2.7] - 2026-12-21
 
 ### Changed
