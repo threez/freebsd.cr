@@ -86,6 +86,13 @@ be.with_mounted("pre-upgrade") do |root|
 end
 ```
 
+`with_mounted` unmounts normally and raises if the mount is busy; it only
+forces the unmount when the block itself raised (`force_unmount: true` forces
+it always). Every method that takes a BE name checks it (`InvalidNameError`
+for `/`, `@`, `..`, NUL ...); `create(snapshot:)` accepts `name@snap` or a
+full snapshot path only below the BE root. `import` applies the stream like
+`zfs receive`: use streams you made yourself.
+
 ## Rename, destroy, export
 
 ```crystal

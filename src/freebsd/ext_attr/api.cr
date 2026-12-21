@@ -153,6 +153,14 @@ module FreeBSD::ExtAttr
     names
   end
 
+  # :nodoc:
+  # Raises `ArgumentError` for a NUL byte in the path or the attribute name:
+  # the kernel would read only up to it.
+  def self.check_no_nul!(target : Target, name : String? = nil) : Nil
+    raise ArgumentError.new("path contains a NUL byte") if !target.is_a?(IO::FileDescriptor) && target.to_s.byte_index(0_u8)
+    raise ArgumentError.new("attribute name contains a NUL byte") if name && name.byte_index(0_u8)
+  end
+
   private def self.describe(target : Target) : String
     target.is_a?(IO::FileDescriptor) ? "fd #{target.fd}" : target.to_s
   end
@@ -163,6 +171,7 @@ module FreeBSD::ExtAttr
 
   {% if flag?(:freebsd) %}
     private def self.call_get(target : Target, ns : Namespace, name : String, follow : Bool, data : UInt8*, size : Int) : Int64
+      check_no_nul!(target, name)
       case target
       in IO::FileDescriptor then LibExtAttr.extattr_get_fd(target.fd, ns.value, name, data, size)
       in String, Path
@@ -171,6 +180,7 @@ module FreeBSD::ExtAttr
     end
 
     private def self.call_set(target : Target, ns : Namespace, name : String, follow : Bool, data : UInt8*, size : Int) : Int64
+      check_no_nul!(target, name)
       case target
       in IO::FileDescriptor then LibExtAttr.extattr_set_fd(target.fd, ns.value, name, data, size)
       in String, Path
@@ -179,6 +189,7 @@ module FreeBSD::ExtAttr
     end
 
     private def self.call_delete(target : Target, ns : Namespace, name : String, follow : Bool) : Int32
+      check_no_nul!(target, name)
       case target
       in IO::FileDescriptor then LibExtAttr.extattr_delete_fd(target.fd, ns.value, name)
       in String, Path
@@ -187,6 +198,7 @@ module FreeBSD::ExtAttr
     end
 
     private def self.call_list(target : Target, ns : Namespace, follow : Bool, data : UInt8*, size : Int) : Int64
+      check_no_nul!(target)
       case target
       in IO::FileDescriptor then LibExtAttr.extattr_list_fd(target.fd, ns.value, data, size)
       in String, Path

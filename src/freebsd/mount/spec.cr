@@ -26,12 +26,32 @@ module FreeBSD::Mount
     getter flags = Flags::None
     getter options = [] of {String, String?}
 
+    # Names nmount(2) uses for its own parameters; `option` refuses them so a
+    # caller-supplied option cannot override the type, the mount point or
+    # the source the spec was built with.
+    RESERVED_OPTIONS = ["fstype", "fspath", "from", "target", "errmsg"]
+
+    # Filesystems whose `from` is a directory: it must be absolute, or the
+    # kernel resolves it against the working directory of the process.
+    DIRECTORY_SOURCES = ["nullfs", "unionfs"]
+
     def initialize(type : String | Symbol, path : String | Path, from : String | Path? = nil)
-      @type = type.to_s
-      @path = path.to_s
-      @from = from.try(&.to_s)
+      @type = Spec.check_text!(type.to_s, "filesystem type")
+      @path = Spec.check_text!(path.to_s, "mount point")
+      @from = from.try { |value| Spec.check_text!(value.to_s, "mount source") }
       raise ArgumentError.new("mount point must be an absolute path: #{@path.inspect}") unless @path.starts_with?('/')
       raise ArgumentError.new("filesystem type must not be empty") if @type.empty?
+      if (source = @from) && DIRECTORY_SOURCES.includes?(@type) && !source.starts_with?('/')
+        raise ArgumentError.new("#{@type} source must be an absolute path: #{source.inspect}")
+      end
+    end
+
+    # :nodoc:
+    # Raises `ArgumentError` for a NUL byte: the kernel would read the string
+    # only up to it, so what was checked is not what is mounted.
+    def self.check_text!(value : String, what : String) : String
+      raise ArgumentError.new("#{what} contains a NUL byte") if value.byte_index(0_u8)
+      value
     end
 
     # nullfs(5): `from` (a directory) appears again at `path`.
@@ -148,6 +168,14 @@ module FreeBSD::Mount
       flag(Flags::Union, value)
     end
 
+    # The flags for content you do not trust (a user-writable directory
+    # nullfs-mounted into a jail, a disk image): `nosuid`, `noexec` and
+    # `nosymfollow`. Nothing sets these by default; call it, or the three
+    # directives, yourself.
+    def untrusted : self
+      nosuid.noexec.nosymfollow
+    end
+
     # Refuse to mount over another mount point.
     def nocover : self
       option("nocover")
@@ -162,6 +190,12 @@ module FreeBSD::Mount
     # `nil` passes the name alone. A later setting of the same name
     # replaces the earlier one.
     def option(name : String, value : String | Int? = nil) : self
+      Spec.check_text!(name, "option name")
+      raise ArgumentError.new("option name must not be empty") if name.empty?
+      if RESERVED_OPTIONS.includes?(name)
+        raise ArgumentError.new("option #{name.inspect} is set by the spec itself and cannot be overridden")
+      end
+      Spec.check_text!(value.to_s, "option value") if value
       @options.reject! { |key, _| key == name }
       @options << {name, value.try(&.to_s)}
       self

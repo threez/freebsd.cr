@@ -26,7 +26,7 @@ begin
   guid = pool.guid
   pool.export
   puts "exported; importable: #{FreeBSD::ZFS::Pool.importable([dir]).map(&.name)}"
-  pool = FreeBSD::ZFS::Pool.import(guid, [dir])
+  pool = FreeBSD::ZFS::Pool.import(guid, [dir], trusted: true)
   puts "imported again: #{pool.name} mounted at #{pool.root.mounted_at}"
 ensure
   pool.destroy unless pool.closed?

@@ -22,6 +22,18 @@ module FreeBSD::Devfs
     end
   end
 
+  # `Ruleset#replace` failed to add the new rules and then failed to put the
+  # old ones back: the ruleset is incomplete. `cause` is the first failure,
+  # `restore_error` the second.
+  class RestoreError < Error
+    getter restore_error : Exception
+
+    def initialize(message : String, cause : Exception, @restore_error : Exception)
+      super("DEVFSIO_RADD", message)
+      @cause = cause
+    end
+  end
+
   # Not root, or inside a jail (EPERM).
   class PermissionError < Error; end
 

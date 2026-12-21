@@ -115,13 +115,32 @@ module FreeBSD::Devfs
 
     # Replaces its rules with `rules`; if one is refused, the old rules are
     # put back.
+    #
+    # This is **not atomic**: the kernel has no call to swap a ruleset, so
+    # the old rules are deleted before the new ones are added, and a mount
+    # that looks the ruleset up in between sees it empty (the kernel also
+    # forgets an empty ruleset nobody uses). To keep that window short and
+    # rare, every new rule is converted to its kernel form first (a bad rule
+    # raises before anything is deleted). If adding fails and putting the old
+    # rules back fails as well, `RestoreError` is raised: it carries both
+    # failures and the ruleset is then left incomplete, which the caller
+    # must treat as an error (do not start jails that need it). Define
+    # rulesets before the jails that use them start.
     def replace(rules : Enumerable(Rule)) : Array(Rule)
+      list = rules.to_a
+      {% if flag?(:freebsd) %}
+        list.each { |rule| rule.to_lib(@number) } # fails here, not half way
+      {% end %}
       old = exists? ? self.rules : [] of Rule
       clear
       begin
-        add(rules)
+        add(list)
       rescue ex
-        add(old) rescue nil
+        begin
+          add(old)
+        rescue err
+          raise RestoreError.new("devfs ruleset #{@number}: #{ex.message}; restoring the old rules failed too: #{err.message}; the ruleset is incomplete", ex, err)
+        end
         raise ex
       end
     end
@@ -278,7 +297,11 @@ module FreeBSD::Devfs
   # :nodoc:
   def self.with_mount(path : String | Path, &)
     {% if flag?(:freebsd) %}
-      fd = LibC.open(path.to_s, LibC::O_RDONLY | LibC::O_CLOEXEC)
+      text = path.to_s
+      raise ArgumentError.new("path contains a NUL byte") if text.byte_index(0_u8)
+      # a symlink in the last component is refused (ELOOP/EMLINK) instead of
+      # steering the rule ioctls to another devfs
+      fd = LibC.open(text, LibC::O_RDONLY | LibC::O_CLOEXEC | LibC::O_NOFOLLOW)
       raise Error.from_errno("open", path.to_s) if fd < 0
       begin
         yield fd

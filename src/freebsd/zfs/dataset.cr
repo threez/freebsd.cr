@@ -217,6 +217,7 @@ module FreeBSD::ZFS
     # (`zfs inherit -S`).
     def inherit(name : String, *, received : Bool = false) : self
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(name, "property name")
         ZFS.with_handle do |hdl|
           ZFS.check("zfs_prop_inherit", hdl, LibZFS.zfs_prop_inherit(handle, name, received ? 1 : 0))
         end
@@ -287,6 +288,7 @@ module FreeBSD::ZFS
     # `force_unmount: true` forces unmounting of busy filesystems.
     def rename(new_name : String, *, recursive : Bool = false, force_unmount : Bool = false) : self
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(new_name)
         flags = 0_u32
         flags |= LibZFS::RENAME_RECURSIVE if recursive
         flags |= LibZFS::RENAME_FORCEUNMOUNT if force_unmount
@@ -356,8 +358,14 @@ module FreeBSD::ZFS
       {% end %}
     end
 
+    # Closes the libzfs handle when the object is collected, but only in a
+    # single-threaded build: a finalizer runs on any thread without the
+    # libzfs lock, and libzfs shares allocator state between handles. In a
+    # multi-threaded build call `close` yourself (or use the block forms).
     def finalize
-      close
+      {% unless flag?(:preview_mt) || flag?(:execution_context) %}
+        close
+      {% end %}
     end
 
     def ==(other : Dataset) : Bool

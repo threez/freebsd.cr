@@ -75,7 +75,7 @@ module FreeBSD::ZFS
 
   # :nodoc:
   def self.cstr(str : String?) : LibC::Char*
-    str ? str.to_unsafe : Pointer(LibC::Char).null
+    str ? check_no_nul!(str).to_unsafe : Pointer(LibC::Char).null
   end
 
   # Raises the handle's last error for *op* unless *ret* is zero.
@@ -96,6 +96,8 @@ module FreeBSD::ZFS
     # walking string/uint64/nvlist values out.
     # :nodoc:
     class NvList
+      MAX_DEPTH = 32
+
       getter ptr : LibNvpair::Nvlist
 
       def initialize
@@ -119,6 +121,8 @@ module FreeBSD::ZFS
       end
 
       def []=(key : String, value : String) : String
+        ZFS.check_no_nul!(key, "nvlist key")
+        ZFS.check_no_nul!(value, "nvlist value")
         check LibNvpair.nvlist_add_string(@ptr, key, value)
         value
       end
@@ -182,7 +186,7 @@ module FreeBSD::ZFS
                   when LibNvpair::DATA_TYPE_STRING
                     str = Pointer(LibC::Char).null
                     LibNvpair.nvpair_value_string(pair, pointerof(str))
-                    String.new(str)
+                    str.null? ? nil : String.new(str)
                   when LibNvpair::DATA_TYPE_UINT64
                     num = 0_u64
                     LibNvpair.nvpair_value_uint64(pair, pointerof(num))
@@ -219,18 +223,21 @@ module FreeBSD::ZFS
       end
 
       # Every pair, converted (see `NvValue`).
-      def to_h : Hash(String, NvValue)
+      # Nesting deeper than `MAX_DEPTH` raises `Error` (a hostile or corrupt
+      # nvlist cannot exhaust the stack).
+      def to_h(depth : Int32 = 0) : Hash(String, NvValue)
+        raise Error.new("nvlist", "nvlist nested deeper than #{MAX_DEPTH} levels") if depth > MAX_DEPTH
         result = {} of String => NvValue
         pair = LibNvpair.nvlist_next_nvpair(@ptr, LibNvpair::Nvpair.null)
         until pair.null?
-          result[String.new(LibNvpair.nvpair_name(pair))] = NvList.value(pair)
+          result[String.new(LibNvpair.nvpair_name(pair))] = NvList.value(pair, depth)
           pair = LibNvpair.nvlist_next_nvpair(@ptr, pair)
         end
         result
       end
 
       # One pair's value, whatever its type.
-      def self.value(pair : LibNvpair::Nvpair) : NvValue
+      def self.value(pair : LibNvpair::Nvpair, depth : Int32 = 0) : NvValue
         case LibNvpair.nvpair_type(pair)
         when LibNvpair::DATA_TYPE_BOOLEAN       then true
         when LibNvpair::DATA_TYPE_BOOLEAN_VALUE then read(0) { |ptr| LibNvpair.nvpair_value_boolean_value(pair, ptr) } != 0
@@ -246,10 +253,11 @@ module FreeBSD::ZFS
         when LibNvpair::DATA_TYPE_UINT64        then read(0_u64) { |ptr| LibNvpair.nvpair_value_uint64(pair, ptr) }
         when LibNvpair::DATA_TYPE_DOUBLE        then read(0.0) { |ptr| LibNvpair.nvpair_value_double(pair, ptr) }
         when LibNvpair::DATA_TYPE_STRING
-          String.new(read(Pointer(LibC::Char).null) { |ptr| LibNvpair.nvpair_value_string(pair, ptr) })
+          str = read(Pointer(LibC::Char).null) { |ptr| LibNvpair.nvpair_value_string(pair, ptr) }
+          str.null? ? nil : String.new(str)
         when LibNvpair::DATA_TYPE_NVLIST
           sub = read(LibNvpair::Nvlist.null) { |ptr| LibNvpair.nvpair_value_nvlist(pair, ptr) }
-          NvList.new(sub, false).to_h.as(NvValue)
+          NvList.new(sub, false).to_h(depth + 1).as(NvValue)
         when LibNvpair::DATA_TYPE_BOOLEAN_ARRAY
           read_array(Int32) { |ptr, count| LibNvpair.nvpair_value_boolean_array(pair, ptr, count) }.map { |v| (v != 0).as(NvValue) }
         when LibNvpair::DATA_TYPE_BYTE_ARRAY
@@ -272,10 +280,10 @@ module FreeBSD::ZFS
           read_array(UInt64) { |ptr, count| LibNvpair.nvpair_value_uint64_array(pair, ptr, count) }.map(&.as(NvValue))
         when LibNvpair::DATA_TYPE_STRING_ARRAY
           read_array(Pointer(LibC::Char)) { |ptr, count| LibNvpair.nvpair_value_string_array(pair, ptr, count) }
-            .map { |v| String.new(v).as(NvValue) }
+            .map { |v| (v.null? ? nil : String.new(v)).as(NvValue) }
         when LibNvpair::DATA_TYPE_NVLIST_ARRAY
           read_array(LibNvpair::Nvlist) { |ptr, count| LibNvpair.nvpair_value_nvlist_array(pair, ptr, count) }
-            .map { |v| NvList.new(v, false).to_h.as(NvValue) }
+            .map { |v| NvList.new(v, false).to_h(depth + 1).as(NvValue) }
         end
       end
 

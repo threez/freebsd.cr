@@ -2,6 +2,15 @@ module FreeBSD::ACL
   # What an ACL can be read from or written to: a path, or an open file.
   alias Target = String | Path | IO::FileDescriptor
 
+  # :nodoc:
+  # Raises `ArgumentError` for a NUL byte in a path or ACL text: libc would
+  # read only up to it, so a check on the whole string would not be about
+  # what is used.
+  def self.check_no_nul!(value : Target | String, what : String = "path") : Nil
+    return if value.is_a?(IO::FileDescriptor)
+    raise ArgumentError.new("#{what} contains a NUL byte") if value.to_s.byte_index(0_u8)
+  end
+
   # The ACL types a file's file system supports.
   def self.supported_types(target : Target) : Array(Type)
     types = [] of Type
@@ -41,6 +50,7 @@ module FreeBSD::ACL
   # `NotSupportedError` when the file system keeps no ACL of that type.
   def self.get(target : Target, type : Type? = nil, *, follow : Bool = true) : List
     {% if flag?(:freebsd) %}
+      check_no_nul!(target)
       type ||= default_type(target)
       handle = case target
                in IO::FileDescriptor then LibACL.acl_get_fd_np(target.fd, type.value)
@@ -66,6 +76,7 @@ module FreeBSD::ACL
   # refuses and `PermissionError` when you do not own the file.
   def self.set(target : Target, list : List, type : Type? = nil, *, follow : Bool = true) : Nil
     {% if flag?(:freebsd) %}
+      check_no_nul!(target)
       type ||= list.brand.nfs4? ? Type::Nfs4 : Type::Access
       Native.with_handle(list) do |handle|
         result = case target
@@ -85,8 +96,17 @@ module FreeBSD::ACL
   # kernel has no delete for those, nor for the access ACL of a POSIX.1e
   # file); `Type::Default` removes a directory's default ACL
   # (`acl_delete_*_np`).
+  #
+  # A path is opened once and read and written through that descriptor, so
+  # the ACL that is read is the one that is replaced even if the path is
+  # swapped in between (with `follow: false` the path is used as is: a
+  # symlink itself cannot be opened).
   def self.delete(target : Target, type : Type? = nil, *, follow : Bool = true) : Nil
     {% if flag?(:freebsd) %}
+      check_no_nul!(target)
+      if follow && !target.is_a?(IO::FileDescriptor)
+        return File.open(target.to_s) { |io| delete(io, type) }
+      end
       type ||= default_type(target)
       unless type.default?
         # The kernel cannot delete an NFSv4 ACL, nor the access ACL of a
@@ -109,6 +129,7 @@ module FreeBSD::ACL
   # POSIX.1e ACL, or a non-trivial NFSv4 one (`acl_extended_file_np`).
   def self.extended?(path : String | Path, *, follow : Bool = true) : Bool
     {% if flag?(:freebsd) %}
+      check_no_nul!(path)
       result = follow ? LibACL.acl_extended_file_np(path.to_s) : LibACL.acl_extended_file_nofollow_np(path.to_s)
       raise Error.from_errno("acl_extended_file_np", path.to_s) if result < 0
       result > 0
@@ -125,6 +146,7 @@ module FreeBSD::ACL
   # not understand.
   def self.parse(text : String) : List
     {% if flag?(:freebsd) %}
+      check_no_nul!(text, "ACL text")
       handle = LibACL.acl_from_text(text)
       raise Error.from_errno("acl_from_text", text.inspect) if handle.null?
       Native.read_free(handle)

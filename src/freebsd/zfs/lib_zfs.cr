@@ -334,7 +334,11 @@
 
     ZFEATURE_FLAG_NO_UPGRADE = 1 << 4
 
+    # zpool_import_props flags (sys/fs/zfs.h)
+    ZFS_IMPORT_NORMAL = 0
+
     $spa_feature_table : ZfeatureInfo[1]
+    fun mincore = mincore(addr : Void*, length : LibC::SizeT, vec : UInt8*) : Int32
     fun zfeature_lookup_name(name : LibC::Char*, res : Int32*) : Int32
     fun zpool_load_compat(compat : LibC::Char*, features : Int32*, report : LibC::Char*, rlen : LibC::SizeT) : Int32
 
@@ -356,6 +360,9 @@
     fun zpool_destroy(zhp : ZpoolHandle, log_str : LibC::Char*) : Int32
     fun zpool_export(zhp : ZpoolHandle, force : Int32, log_str : LibC::Char*) : Int32
     fun zpool_import(hdl : LibzfsHandle, config : LibNvpair::Nvlist, newname : LibC::Char*, altroot : LibC::Char*) : Int32
+    fun zpool_import_props(hdl : LibzfsHandle, config : LibNvpair::Nvlist, newname : LibC::Char*,
+                           props : LibNvpair::Nvlist, flags : Int32) : Int32
+    fun zpool_in_use(hdl : LibzfsHandle, fd : Int32, state : Int32*, name : LibC::Char**, inuse : Int32*) : Int32
     fun zpool_enable_datasets(zhp : ZpoolHandle, mntopts : LibC::Char*, flags : Int32, nthreads : UInt32) : Int32
     fun zpool_disable_datasets(zhp : ZpoolHandle, force : Int32) : Int32
     fun zpool_scan(zhp : ZpoolHandle, func : Int32, cmd : Int32) : Int32

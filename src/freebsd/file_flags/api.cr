@@ -37,10 +37,18 @@ module FreeBSD::FileFlags
     Change.new(set, clear)
   end
 
+  # :nodoc:
+  # Raises `ArgumentError` for a NUL byte in *path*: the kernel would read
+  # only up to it.
+  def self.check_no_nul!(path : String | Path) : Nil
+    raise ArgumentError.new("path contains a NUL byte") if path.to_s.byte_index(0_u8)
+  end
+
   # The flags of *path* (stat(2) `st_flags`). With `follow: false` a
   # symlink's own flags, like lstat(2).
   def self.get(path : String | Path, *, follow : Bool = true) : Flag
     {% if flag?(:freebsd) %}
+      check_no_nul!(path)
       stat = uninitialized LibC::Stat
       result = follow ? LibC.stat(path.to_s, pointerof(stat)) : LibC.lstat(path.to_s, pointerof(stat))
       raise Error.from_errno("stat", path.to_s) if result != 0
@@ -68,6 +76,7 @@ module FreeBSD::FileFlags
   # file system keeps no flags.
   def self.set(path : String | Path, flags : Flag, *, follow : Bool = true) : Nil
     {% if flag?(:freebsd) %}
+      check_no_nul!(path)
       op = follow ? "chflags" : "lchflags"
       result = follow ? LibFileFlags.chflags(path.to_s, flags.value.to_u64) : LibFileFlags.lchflags(path.to_s, flags.value.to_u64)
       raise failure(op, path.to_s, flags, -> { get(path, follow: follow) }) if result != 0
@@ -109,7 +118,29 @@ module FreeBSD::FileFlags
 
   # Applies *change* (read, modify, write). With `follow: false` on a
   # symlink acts on the link.
+  #
+  # A followed path is opened once (without blocking on a FIFO) and the flags
+  # are read and written through that descriptor, so they are changed on the
+  # file they were read from even if the path is swapped meanwhile. With
+  # `follow: false` the path is used twice (a symlink itself cannot be
+  # opened): do not use it in a directory others can write to.
   def self.change(target : String | Path | IO::FileDescriptor, change : Change, *, follow : Bool = true) : Flag
+    {% if flag?(:freebsd) %}
+      if follow && !target.is_a?(IO::FileDescriptor)
+        check_no_nul!(target)
+        fd = LibC.open(target.to_s, LibC::O_RDONLY | LibC::O_NONBLOCK | LibC::O_CLOEXEC)
+        if fd >= 0
+          io = IO::FileDescriptor.new(fd)
+          begin
+            return change(io, change)
+          ensure
+            io.close
+          end
+        end
+        # a file the caller owns but cannot read: fall back to the path
+        raise Error.from_errno("open", target.to_s) unless Errno.value.eacces?
+      end
+    {% end %}
     current = target.is_a?(IO::FileDescriptor) ? get(target) : get(target, follow: follow)
     flags = change.apply(current)
     return flags if flags == current

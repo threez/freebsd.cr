@@ -62,9 +62,13 @@ you changed or added: those are written tab separated
 (`spec  file  vfstype  options  freq  passno`). `set(entry)` replaces the
 entry with the same mount point in place (swap entries, which all use
 `none`, are matched by spec) and appends otherwise; `delete(file)` removes
-it. `write(path = nil, mode = nil)` goes through `FreeBSD::AtomicFile`: a
+it. An entry whose `vfstype` or an option holds a blank, `#`, `,` (options), a
+control byte or a newline raises `ArgumentError` when it is written (no line or
+field injection); a leading `#` in `spec`/`file` is vis-encoded.
+`write(path = nil, mode = nil, follow_symlinks: false)` goes through `FreeBSD::AtomicFile`: a
 temporary file renamed over the target, the owner and mode of an existing
-file kept, and nothing written when the file already has that text.
+file kept, and nothing written when the file already has that text. A
+symlink at the target raises `SafeFS::SymlinkError` unless `follow_symlinks: true`.
 
 ## Not covered
 

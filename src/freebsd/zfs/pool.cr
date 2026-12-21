@@ -53,6 +53,7 @@ module FreeBSD::ZFS
     # `NotFoundError` if there is no such pool.
     def self.open(name : String) : Pool
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(name)
         ZFS.with_handle do |hdl|
           zhp = LibZFS.zpool_open_canfail(hdl, name)
           raise Error.from_libzfs("zpool_open", hdl, "cannot open '#{name}': no such pool") if zhp.null?
@@ -156,6 +157,8 @@ module FreeBSD::ZFS
     # Sets pool property *name* (`zpool set`).
     def set(name : String, value : Value) : self
       {% if flag?(:freebsd) %}
+        ZFS.check_no_nul!(name, "property name")
+        ZFS.check_no_nul!(ZFS.value_string(value), "property value")
         ZFS.with_handle do |hdl|
           ZFS.check("zpool_set_prop", hdl, LibZFS.zpool_set_prop(handle, name, ZFS.value_string(value)))
         end
@@ -327,8 +330,14 @@ module FreeBSD::ZFS
       {% end %}
     end
 
+    # Closes the libzfs handle when the object is collected, but only in a
+    # single-threaded build: a finalizer runs on any thread without the
+    # libzfs lock, and libzfs shares allocator state between handles. In a
+    # multi-threaded build call `close` yourself (or use the block forms).
     def finalize
-      close
+      {% unless flag?(:preview_mt) || flag?(:execution_context) %}
+        close
+      {% end %}
     end
 
     def ==(other : Pool) : Bool

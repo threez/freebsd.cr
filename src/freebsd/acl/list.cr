@@ -182,8 +182,10 @@ module FreeBSD::ACL
       def self.read(handle : LibACL::AclT*) : List
         acl = handle.as(LibACL::Acl*)
         natives = entry_pointer(acl)
-        entries = Array(Entry).new(acl.value.cnt.to_i)
-        acl.value.cnt.times do |index|
+        # never trust the count beyond the 254 entries the struct holds
+        count = {acl.value.cnt, LibACL::ACL_MAX_ENTRIES.to_u32}.min
+        entries = Array(Entry).new(count.to_i)
+        count.times do |index|
           native = natives[index]
           type = native.entry_type == 0 ? nil : EntryType.new(native.entry_type)
           tag = Tag.new(native.tag)

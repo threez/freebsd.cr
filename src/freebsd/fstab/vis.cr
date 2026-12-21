@@ -51,13 +51,14 @@ module FreeBSD::Fstab
       j
     end
 
-    # Encodes what would split a field (blanks, newlines), the backslash
-    # and control bytes as `\NNN` octal escapes; everything else stays.
+    # Encodes what would split a field (blanks, newlines), the backslash,
+    # control bytes and a leading `#` (which would turn the line into a
+    # comment) as `\NNN` octal escapes; everything else stays.
     def self.encode(text : String) : String
-      return text unless text.each_byte.any? { |b| b <= 0x20 || b == 0x7f || b == '\\'.ord }
+      return text unless text.starts_with?('#') || text.each_byte.any? { |b| b <= 0x20 || b == 0x7f || b == '\\'.ord }
       String.build do |io|
-        text.each_byte do |b|
-          if b <= 0x20 || b == 0x7f || b == '\\'.ord
+        text.each_byte.with_index do |b, i|
+          if b <= 0x20 || b == 0x7f || b == '\\'.ord || (i == 0 && b == '#'.ord)
             io << '\\' << b.to_s(8).rjust(3, '0')
           else
             io.write_byte(b)

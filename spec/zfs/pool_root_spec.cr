@@ -118,7 +118,7 @@ describe "FreeBSD::ZFS::Pool (root)" do
       found.health.should eq("ONLINE")
 
       renamed = "#{name}r"
-      pool = FreeBSD::ZFS::Pool.import(guid, [dir], new_name: renamed)
+      pool = FreeBSD::ZFS::Pool.import(guid, [dir], new_name: renamed, trusted: true)
       pool.name.should eq(renamed)
       pool.guid.should eq(guid)
       FreeBSD::ZFS.filesystem(renamed).mounted?.should be_true

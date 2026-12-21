@@ -137,10 +137,15 @@ module FreeBSD::Fstab
 
     # Writes the table to *path* (default: where it was read from) unless
     # the file already holds that text; atomic, keeps mode and owner of an
-    # existing file. Returns true when the file was written.
-    def write(path : String? = nil, mode : (Int32 | ::File::Permissions)? = nil) : Bool
+    # existing file. Returns true when the file was written. A symlink at the
+    # path raises `SafeFS::SymlinkError` (it would be replaced, not
+    # followed); pass `follow_symlinks: true` for a link you trust, which
+    # writes the file it points to. The text is validated first: an entry
+    # with a blank, `#` or newline in `vfstype` or an option raises
+    # `ArgumentError` and nothing is written.
+    def write(path : String? = nil, mode : (Int32 | ::File::Permissions)? = nil, *, follow_symlinks : Bool = false) : Bool
       target = path || @path || raise Error.new("no path to write the fstab to")
-      AtomicFile.write_if_changed(target, to_s, mode)
+      AtomicFile.write_if_changed(target, to_s, mode, follow_symlinks: follow_symlinks)
     end
   end
 end
