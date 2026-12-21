@@ -120,6 +120,16 @@ The wire format is now libnv's own (one packed nvlist per message, reserved `_` 
 - Test: spec/privsep/privileged_spec.cr (capmode false, announcement, sandboxed sibling unchanged).
 - Residual risk: a privileged service is only as safe as its handler; nothing enforces what it does with its privileges.
 
+### SVC-1b Restartable processes: main must be privileged, and a crash loop is a decision
+- Severity: medium (by design)
+- Status: documented, controlled
+- Where: src/freebsd/privsep/supervisor.cr (`register_restart`, `attach_restartable`, `spawn_exec`), src/freebsd/sandbox/define.cr (`restart:`, `run`)
+- Attacker / precondition: a compromised, request-parsing `restart:` process (the point of restarting it). Fail-closed no longer applies to it: its death, trap or protocol violation restarts it instead of stopping the group, so it can be crashed and probed repeatedly.
+- Impact: main must be able to fork and exec to start a process again, so it cannot be in capability mode or have dropped root (checked at compile time: `sandbox false`, no `user`/`jail`). A compromise of the restartable process does not reach main (same edge guards, rate and in-flight limits, traps), but every attempt costs one restart.
+- Control: `restart:` is opt-in per process (default `:never`, group stops); exponential `backoff:` bounds the restart rate and resets only after the process ran longer than its upper bound; every end is reported to `Graph.on_exit` / STDERR; a restartable process may only have an edge to main, so there is no other peer whose edge would need re-creating; the respawn is a re-exec (fresh ASLR, none of main's memory or descriptors: everything above descriptor 3 is closed with `closefrom`, signal mask reset, environment passed on); a trapped child is killed (`SIGKILL`) before it is reaped; a trap or EOF of an essential process still stops the whole group.
+- Test: spec/privsep/restart_spec.cr (crash, protocol violation, clean exit, no leftover process).
+- Residual risk: main runs privileged and unsandboxed while any `restart:` process exists; code before `Sandbox.define` runs again, as the start uid, in the new image; a crash loop is slowed (backoff), not stopped. A privileged spawner process, so that main can stay sandboxed, would remove the first.
+
 ### SVC-2 Parser differential between the descriptor scan and libnv
 - Severity: low
 - Status: mitigated

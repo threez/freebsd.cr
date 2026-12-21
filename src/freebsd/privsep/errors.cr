@@ -34,6 +34,11 @@ module FreeBSD::Privsep
   class PeerGoneError < Error
   end
 
+  # Raised instead of `PeerGoneError` when the peer is a `restart:` process
+  # that is down and will be started again: the call may be retried later.
+  class PeerRestartingError < PeerGoneError
+  end
+
   # Raised when a process asks for a peer client it has no `talks_to` edge to.
   class NoEdgeError < Error
   end

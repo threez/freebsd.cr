@@ -235,12 +235,12 @@ module FreeBSD::Privsep
       timeout ||= @limits.timeout
       deadline = Privsep.monotonic + timeout
       begin
-        raise PeerGoneError.new("edge to #{@peer} is closed") if @closed
+        raise gone_error("edge to #{@peer} is closed") if @closed
         wait_ready(deadline)
         acquire_slot(deadline)
         begin
           @bucket.try &.take
-          raise PeerGoneError.new("edge to #{@peer} is closed") if @closed
+          raise gone_error("edge to #{@peer} is closed") if @closed
           id = @next_id
           @next_id = @next_id == UInt32::MAX ? 1_u32 : @next_id + 1
           reply = Channel(Frame).new(1)
@@ -254,7 +254,7 @@ module FreeBSD::Privsep
           end
           select
           when frame = reply.receive?
-            frame || raise PeerGoneError.new("edge to #{@peer} closed while waiting for reply")
+            frame || raise gone_error("edge to #{@peer} closed while waiting for reply")
           when timeout(remaining(deadline))
             @pending.delete(id)
             @late_ids << id
@@ -272,7 +272,7 @@ module FreeBSD::Privsep
     def emit(op : String, payload : Bytes, fds : Array(Int32) = [] of Int32,
              fd_names : Array(String)? = nil) : Nil
       raise Error.new("edge #{@local}->#{@peer} serves nothing; cannot emit events") unless @dispatcher
-      raise PeerGoneError.new("edge to #{@peer} is closed") if @closed
+      raise gone_error("edge to #{@peer} is closed") if @closed
       @wire.send(FrameKind::Event, 0_u32, op, payload, fds, fd_names)
     ensure
       fds.each { |handle| LibC.close(handle) }
@@ -280,7 +280,7 @@ module FreeBSD::Privsep
 
     # Send a supervisor control frame.
     def send_control(op : String, payload : Bytes = Bytes.empty) : Nil
-      raise PeerGoneError.new("edge to #{@peer} is closed") if @closed
+      raise gone_error("edge to #{@peer} is closed") if @closed
       @wire.send(FrameKind::Control, 0_u32, op, payload)
     end
 
@@ -301,6 +301,12 @@ module FreeBSD::Privsep
     # instead of trapping. Bounded so a flood of timeouts cannot grow it.
     @late_ids = Deque(UInt32).new
 
+    # `PeerRestartingError` while the peer is a `restart:` process that is
+    # down and will be started again, else `PeerGoneError`.
+    private def gone_error(message : String) : PeerGoneError
+      Privsep.restarting?(@peer) ? PeerRestartingError.new(message) : PeerGoneError.new(message)
+    end
+
     private def wait_ready(deadline : Time::Span) : Nil
       return if @hello_seen
       select
@@ -308,7 +314,7 @@ module FreeBSD::Privsep
       when timeout(remaining(deadline))
         raise TimeoutError.new("no HELLO from #{@peer}")
       end
-      raise PeerGoneError.new("edge to #{@peer} is closed") if @closed
+      raise gone_error("edge to #{@peer} is closed") if @closed
     end
 
     private def acquire_slot(deadline : Time::Span) : Nil

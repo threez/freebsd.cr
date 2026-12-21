@@ -51,3 +51,4 @@ require "./privsep"
 
 require "./sandbox/builder"
 require "./sandbox/define"
+require "./sandbox/daemonize"
