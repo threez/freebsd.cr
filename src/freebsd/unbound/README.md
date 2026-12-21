@@ -106,6 +106,14 @@ builders (`interface`, `access_control`, zones) are unchanged.
 Replies starting with `error` raise `CommandError`; an unreachable socket
 raises `ConnectionError`.
 
+For a process in capability mode, which cannot open paths:
+`Control.at(dir_fd, "local_unbound.ctl")` connects with `connectat(2)`
+relative to a directory descriptor (rights `CAP_LOOKUP | CAP_CONNECTAT`)
+opened before `cap_enter`; `Control.connected(socket)` serves one command on a
+socket that was connected earlier (unbound closes after each answer);
+`Control.new(connector)` takes any proc that returns a connected `IO`. See
+[services/unbound](../services/unbound/README.md).
+
 ## Errors
 
 `Unbound::Error` is the base: `InvalidError` (bad name, address, option),
