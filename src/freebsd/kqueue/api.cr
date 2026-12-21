@@ -90,14 +90,31 @@ class FreeBSD::Kqueue
   # returned, which `Event#ident` repeats. Opening a directory watches
   # changes to its entries (`Write`, `Link`, …). Pass `follow: false` to
   # watch a symlink itself.
-  def watch_vnode(path : String | Path, events : VnodeEvent = VnodeEvent.changes, *, follow : Bool = true, tag : Int = 0) : Int32
+  #
+  # The file is opened without blocking (a planted FIFO cannot hang the
+  # process) and must be a regular file or a directory: anything else (FIFO,
+  # device, socket) raises `InvalidError` unless *special* is true. A path with
+  # a NUL byte raises `InvalidError`. Use `follow: false` for a path in a
+  # directory other users can write to (`follow: true` resolves a planted
+  # symlink to whatever it points at).
+  def watch_vnode(path : String | Path, events : VnodeEvent = VnodeEvent.changes, *, follow : Bool = true,
+                  special : Bool = false, tag : Int = 0) : Int32
     {% if flag?(:freebsd) %}
       path = path.to_s
-      flags = LibC::O_RDONLY | LibC::O_CLOEXEC
+      raise InvalidError.new("open", "open #{path.inspect}: path contains a NUL byte", Errno::EINVAL) if path.includes?('\0')
+      flags = LibC::O_RDONLY | LibC::O_CLOEXEC | LibC::O_NONBLOCK
       flags |= LibC::O_NOFOLLOW unless follow
       fd = LibC.open(path, flags)
       raise Error.from_errno("open", path, Errno.value) if fd < 0
       begin
+        unless special
+          stat = uninitialized LibC::Stat
+          raise Error.from_errno("fstat", path, Errno.value) if LibC.fstat(fd, pointerof(stat)) != 0
+          type = stat.st_mode & LibC::S_IFMT
+          unless type == LibC::S_IFREG || type == LibC::S_IFDIR
+            raise InvalidError.new("open", "open #{path.inspect}: not a regular file or directory (pass special: true to watch it)", Errno::EINVAL)
+          end
+        end
         watch_vnode(fd, events, tag: tag)
       rescue ex
         LibC.close(fd)
@@ -179,13 +196,19 @@ class FreeBSD::Kqueue
     LibC.close(ident.to_i32) if filter.vnode? && @owned.delete(ident.to_i32)
   end
 
+  # Upper bound for the *max* argument of `#wait`.
+  MAX_EVENTS = 4096
+
   # Waits for events, up to *max* at once, and returns them; an empty array
   # when *timeout* elapses first (nil waits forever). Other fibers run
   # meanwhile, and it is cancelled by `#close` (returning an empty array).
   #
   # One fiber at a time may wait on a kqueue: others queue behind it.
+  #
+  # *max* is clamped to `MAX_EVENTS` (4096; the buffer is allocated per call,
+  # 64 bytes per event).
   def wait(timeout : Time::Span? = nil, max : Int = 64) : Array(Event)
-    @mutex.synchronize { collect(timeout, max.to_i32.clamp(1, Int32::MAX)) }
+    @mutex.synchronize { collect(timeout, max.to_i32.clamp(1, MAX_EVENTS)) }
   end
 
   # The next event, or nil when *timeout* elapses first (or the kqueue is

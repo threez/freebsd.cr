@@ -120,6 +120,11 @@ module FreeBSD::Devd
       @socket.closed?
     end
 
+    # Longest event line accepted (devd's own events are far shorter). A peer
+    # that never sends a newline, or sends a longer line, makes `receive` /
+    # `each` close the connection and raise `LineTooLongError`.
+    MAX_LINE = 64 * 1024
+
     # Events end with a newline on both sockets. A read may return several
     # (FreeBSD's unix SOCK_SEQPACKET does not keep record boundaries
     # without MSG_EOR), so split at newlines and keep the remainder.
@@ -142,6 +147,10 @@ module FreeBSD::Devd
         text = @partial + String.new(@buffer[0, count])
         parts = text.split('\n')
         @partial = parts.pop
+        if @partial.bytesize > MAX_LINE || parts.any? { |part| part.bytesize > MAX_LINE }
+          close
+          raise LineTooLongError.new("devd sent a line longer than #{MAX_LINE} bytes without a newline; connection closed")
+        end
         parts.each { |part| @pending << part unless part.empty? }
       end
     end

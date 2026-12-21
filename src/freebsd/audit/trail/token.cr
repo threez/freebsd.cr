@@ -558,6 +558,8 @@ module FreeBSD::Audit::Trail
       decode(id)
     rescue IndexError
       raise ParseError.new("truncated BSM token at byte #{start}")
+    rescue ex : OverflowError | ArgumentError
+      raise ParseError.new("malformed BSM token at byte #{start}: #{ex.message}")
     end
 
     private def decode(id : UInt8) : Token
@@ -576,12 +578,18 @@ module FreeBSD::Audit::Trail
            TokenID::SUBJECT32_EX, TokenID::PROCESS32_EX, TokenID::SUBJECT64_EX, TokenID::PROCESS64_EX
         subject(id)
       when TokenID::EXEC_ARGS, TokenID::EXEC_ENV
-        count = u32
-        ExecStrings.new(id, Array.new(count.to_i) { c_string })
+        # Every string takes at least its NUL byte, so a count above the
+        # bytes left cannot be valid; refuse it before allocating anything.
+        count = bounded_count(u32, 1)
+        strings = Array(String).new(count)
+        count.times { strings << c_string }
+        ExecStrings.new(id, strings)
       when TokenID::EXIT then Exit.new(id, u32.to_i32!, u32.to_i32!)
       when TokenID::NEWGROUPS
-        count = u16
-        Groups.new(id, Array.new(count.to_i) { u32 })
+        count = bounded_count(u16.to_u32, 4)
+        groups = Array(UInt32).new(count)
+        count.times { groups << u32 }
+        Groups.new(id, groups)
       when TokenID::OTHER_FILE32 then file_token(id)
       when TokenID::SEQ          then Sequence.new(id, u32)
       when TokenID::RIGHTS       then Rights.new(id, {u64, u64})
@@ -611,7 +619,7 @@ module FreeBSD::Audit::Trail
     private def network_token(id : UInt8) : Token?
       case id
       when TokenID::IN_ADDR    then InAddr.new(id, ip(4))
-      when TokenID::IN_ADDR_EX then InAddr.new(id, ip(u32.to_i))
+      when TokenID::IN_ADDR_EX then InAddr.new(id, ip(length(u32)))
       when TokenID::IPORT      then IPort.new(id, u16)
       when TokenID::SOCKET_EX, TokenID::SOCKET, TokenID::SOCKINET32, TokenID::SOCKINET128, TokenID::SOCKUNIX
         socket(id)
@@ -642,12 +650,12 @@ module FreeBSD::Audit::Trail
       modifier = u16
       address = nil
       if id.in?(TokenID::HEADER32_EX, TokenID::HEADER64_EX)
-        address = ip(u32.to_i)
+        address = ip(length(u32))
       end
       wide = id.in?(TokenID::HEADER64, TokenID::HEADER64_EX)
-      seconds = wide ? u64.to_i64! : u32.to_i64
-      millis = wide ? u64.to_i64! : u32.to_i64
-      Header.new(id, size, version, event, modifier, Time.unix(seconds) + millis.milliseconds, address)
+      seconds = wide ? u64 : u32.to_u64
+      millis = wide ? u64 : u32.to_u64
+      Header.new(id, size, version, event, modifier, time(seconds, millis), address)
     end
 
     private def subject(id : UInt8) : Subject
@@ -658,7 +666,7 @@ module FreeBSD::Audit::Trail
       port = wide ? u64 : u32.to_u64
       address =
         if id.in?(TokenID::SUBJECT32_EX, TokenID::PROCESS32_EX, TokenID::SUBJECT64_EX, TokenID::PROCESS64_EX)
-          ip(u32.to_i)
+          ip(length(u32))
         else
           # The in_addr as stored (network order), as praudit reads it.
           ip(4)
@@ -703,9 +711,36 @@ module FreeBSD::Audit::Trail
     end
 
     private def file_token(id : UInt8) : FileToken
-      seconds = u32.to_i64
-      millis = u32.to_i64
-      FileToken.new(id, Time.unix(seconds) + millis.milliseconds, counted_string)
+      seconds = u32.to_u64
+      millis = u32.to_u64
+      FileToken.new(id, time(seconds, millis), counted_string)
+    end
+
+    # Latest second `Time` can represent (9999-12-31T23:59:59Z).
+    MAX_SECONDS = 253_402_300_799_u64
+
+    # A time from untrusted seconds and milliseconds; out-of-range values
+    # raise `ParseError` instead of `OverflowError`/`ArgumentError`.
+    private def time(seconds : UInt64, millis : UInt64) : Time
+      if seconds > MAX_SECONDS || millis > 999_999_999_u64
+        raise ParseError.new("time out of range (#{seconds} s, #{millis} ms) at byte #{@offset}")
+      end
+      Time.unix(seconds.to_i64) + millis.to_i64.milliseconds
+    end
+
+    # An untrusted length that must fit an `Int32` (address sizes).
+    private def length(value : UInt32) : Int32
+      raise ParseError.new("bad length #{value} at byte #{@offset}") if value > Int32::MAX
+      value.to_i32
+    end
+
+    # An untrusted element count: each element takes at least *min_size*
+    # bytes, so more elements than the remaining bytes allow is malformed.
+    private def bounded_count(count : UInt32, min_size : Int32) : Int32
+      if count.to_u64 * min_size > remaining
+        raise ParseError.new("count #{count} exceeds the #{remaining} bytes left at byte #{@offset}")
+      end
+      count.to_i32
     end
 
     private def ip(size : Int32) : String

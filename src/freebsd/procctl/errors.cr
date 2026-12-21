@@ -42,6 +42,10 @@ module FreeBSD::Procctl
   # disabled, `Reaper.release` by init, an unknown signal).
   class InvalidError < Error; end
 
+  # The process is not a reaper (`Reaper.pids`/`kill`/`terminate_all`/`reap`
+  # refuse to act on the reaper above it, normally init(8)).
+  class NotReaperError < InvalidError; end
+
   # ECAPMODE: procctl(2) is not available after `cap_enter(2)`.
   class CapabilityModeError < Error; end
 

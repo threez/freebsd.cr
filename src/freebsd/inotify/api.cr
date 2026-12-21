@@ -36,6 +36,11 @@ class FreeBSD::Inotify
     raise ClosedError.new("inotify", "inotify: descriptor is closed", Errno::EBADF)
   end
 
+  private def check_path!(path : String) : Nil
+    return unless path.includes?('\0')
+    raise InvalidError.new("inotify_add_watch", "inotify_add_watch: path contains a NUL byte", Errno::EINVAL)
+  end
+
   # Watches *path* for *events* (`inotify_add_watch(2)`) and returns the
   # watch descriptor, which `Event#wd` repeats. Watching a directory
   # reports its entries too (with `Event#name`). *events* may carry watch
@@ -43,9 +48,20 @@ class FreeBSD::Inotify
   # `OneShot`). Watching an object that is watched already replaces its
   # mask (and returns the same descriptor) unless `MaskAdd` or
   # `MaskCreate` is given.
+  #
+  # A path with a NUL byte raises `InvalidError` (the kernel would use only
+  # the text before it). A symlink is followed unless `Mask::DontFollow` is
+  # given; pass it for a path in a directory other users can write to.
+  #
+  # `Event#path` is the string given here (joined with the entry name), not
+  # the object that is watched: after the directory is renamed or a component
+  # is replaced by a symlink it names something else. A privileged watcher
+  # that acts on an event should watch a directory descriptor
+  # (`watch(dir, ".")`) and use `openat(2)` relative to it.
   def watch(path : String | Path, events : Mask = Mask::AllEvents) : Int32
     {% if flag?(:freebsd) %}
       path = path.to_s
+      check_path!(path)
       fd = io.fd
       wd = LibInotify.inotify_add_watch(fd, path, events.value)
       raise Error.from_errno("inotify_add_watch", path, Errno.value) if wd < 0
@@ -69,6 +85,7 @@ class FreeBSD::Inotify
   def watch(dir : Int32, path : String | Path, events : Mask = Mask::AllEvents) : Int32
     {% if flag?(:freebsd) %}
       path = path.to_s
+      check_path!(path)
       fd = io.fd
       wd = LibInotify.inotify_add_watch_at(fd, dir, path, events.value)
       raise Error.from_errno("inotify_add_watch_at", path, Errno.value) if wd < 0

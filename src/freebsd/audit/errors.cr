@@ -38,6 +38,15 @@ module FreeBSD::Audit
   # Raised when `au_open(3)` returns -1 (auditd not running, or out of memory).
   class RecordOpenError < Error; end
 
+  # Raised when `au_close(3)` fails to submit the record to the kernel (the
+  # record was lost).
+  class CommitError < SystemError
+    def self.from_errno(syscall : String) : CommitError
+      err = Errno.value
+      new("#{syscall}: #{err}", err)
+    end
+  end
+
   # Raised in strict mode when `au_write(3)` returns -1 (token not consumed).
   class TokenWriteError < Error; end
 end

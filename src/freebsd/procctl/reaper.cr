@@ -91,10 +91,30 @@ module FreeBSD::Procctl
       {% end %}
     end
 
+    # Raises `NotReaperError` unless *pid* (default the caller) is itself a
+    # reaper. procctl(2) resolves `PROC_REAP_GETPIDS` / `PROC_REAP_KILL` to
+    # "the reaper of the process", which for a non-reaper is the next one up
+    # the tree, normally init(8): acting on it would list or signal the whole
+    # system. For `kill` and `terminate_all` *pid* is always the caller.
+    private def self.ensure_reaper!(op : String, pid : Int = 0) : Nil
+      info = status(pid)
+      return if info.owned?
+      who = pid == 0 ? "the calling process" : "pid #{pid}"
+      raise NotReaperError.new(op, "procctl #{op}: #{who} is not a reaper (call Reaper.acquire first; its reaper would be pid #{info.reaper})", Errno::EINVAL)
+    end
+
     # The descendants a reaper can reap, current and exiting
-    # (`PROC_REAP_GETPIDS`), for the caller or for the reaper of *pid*.
+    # (`PROC_REAP_GETPIDS`), for the caller or for the reaper *pid*.
     # The list is a snapshot; it may be stale a moment later.
+    #
+    # Raises `NotReaperError` when the process is not a reaper (instead of
+    # silently listing the descendants of the reaper above it).
     def self.pids(pid : Int = 0) : Array(Descendant)
+      ensure_reaper!("PROC_REAP_GETPIDS", pid)
+      list(pid)
+    end
+
+    private def self.list(pid : Int) : Array(Descendant)
       {% if flag?(:freebsd) %}
         capacity = status(pid).descendants + 16
         loop do
@@ -119,11 +139,14 @@ module FreeBSD::Procctl
     # Signals descendants of the calling reaper (`PROC_REAP_KILL`):
     # all of them, only direct *children*, or only the *subtree* below
     # the direct child with that pid. *signal* cannot be 0.
+    # `NotReaperError` when the caller is not a reaper (it would otherwise
+    # signal everything below init(8)); call `Reaper.acquire` first.
     # `NotFoundError` when there is no one to signal. Succeeds whenever at
     # least one process was signalled (`failed_pid` names the first that
     # was not, e.g. for permissions).
     def self.kill(signal : Signal = Signal::TERM, *, children : Bool = false, subtree : Int? = nil) : KillResult
       {% if flag?(:freebsd) %}
+        ensure_reaper!("PROC_REAP_KILL")
         raw = LibProcctl::ReaperKill.new
         raw.rk_sig = signal.value
         raw.rk_flags = 0_u32
@@ -149,12 +172,19 @@ module FreeBSD::Procctl
     # Collects (waitpid) the zombie descendants that are direct children
     # of the caller and returns how many were reaped. Orphans that
     # were reparented to this reaper are its children, so this is the
-    # init-style `wait`. Only waits for zombies the kernel lists, so it
-    # does not steal exit statuses of live children that Crystal's
-    # `Process` objects still wait for.
+    # init-style `wait`. Only waits for zombies the kernel lists (never a
+    # live child), but a zombie direct child that a Crystal `Process` object
+    # still waits for is collected too and that `Process#wait` then loses its
+    # exit status; do not mix `reap` with `Process` objects for the same
+    # children. `NotReaperError` when the caller is not a reaper.
     def self.reap : Int32
+      ensure_reaper!("PROC_REAP_GETPIDS")
+      reap_listed
+    end
+
+    private def self.reap_listed : Int32
       reaped = 0
-      pids.each do |descendant|
+      list(0).each do |descendant|
         next unless descendant.zombie? && descendant.child?
         reaped += 1 if LibC.waitpid(descendant.pid, out _status, LibC::WNOHANG) == descendant.pid
       end
@@ -165,14 +195,16 @@ module FreeBSD::Procctl
     # they outlive *grace*, collecting zombies as it goes. Returns the
     # number of distinct processes that were found. Raises `BusyError`
     # when some survive SIGKILL for *kill_timeout* (uninterruptible
-    # sleep).
+    # sleep). Raises `NotReaperError`, before signalling anything, when the
+    # caller is not a reaper.
     def self.terminate_all(grace : Time::Span = 5.seconds, signal : Signal = Signal::TERM, kill_timeout : Time::Span = 5.seconds) : Int32
+      ensure_reaper!("PROC_REAP_KILL")
       seen = Set(Int32).new
       started = Time.instant
       sent_term = false
       loop do
-        reap
-        live = pids
+        reap_listed
+        live = list(0)
         live.each { |descendant| seen << descendant.pid }
         return seen.size if live.empty?
 

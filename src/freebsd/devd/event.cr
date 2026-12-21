@@ -92,7 +92,7 @@ module FreeBSD::Devd
     end
 
     # :nodoc:
-    # Splits `a=1 b="x y" c` into pairs and words; `\"` and `\\` escape
+    # Splits `a=1 b="x y" c` into pairs and words (first duplicate key wins); `\"` and `\\` escape
     # inside quotes.
     def self.pairs(text : String) : {Hash(String, String), Array(String)}
       data = {} of String => String
@@ -103,7 +103,11 @@ module FreeBSD::Devd
         if equals.empty? || key.empty?
           words << token
         else
-          data[key] = value
+          # The first occurrence wins: the kernel writes system, subsystem
+          # and type before any text that a device or interface name could
+          # carry, so a later duplicate (an injected `type=`) must not
+          # replace them.
+          data[key] = value unless data.has_key?(key)
         end
       end
       {data, words}

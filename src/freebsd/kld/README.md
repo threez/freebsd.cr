@@ -59,7 +59,7 @@ FreeBSD::Kld.loaded?("if_bridge") # => true once if_bridge.ko is loaded
 
 ```crystal
 file = FreeBSD::Kld.load("if_disc")                # kldload; dependencies come along
-FreeBSD::Kld.load("/boot/modules/foo.ko")          # or a path
+FreeBSD::Kld.load("/boot/modules/foo.ko", path: true) # a file path needs path: true (a bare name must not contain "/")
 FreeBSD::Kld.ensure_loaded("if_disc")              # kldload -n: false when already there
 file.unload                                        # kldunload
 FreeBSD::Kld.unload("if_disc", force: true)        # kldunload -f
