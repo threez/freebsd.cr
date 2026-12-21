@@ -2,6 +2,7 @@ require "socket"
 require "../casper"
 require "./edge"
 require "./runtime"
+require "./spawner"
 
 module FreeBSD::Privsep
   # Runtime of a process graph declared in `FreeBSD::Sandbox.define`
@@ -33,12 +34,14 @@ module FreeBSD::Privsep
   #    when such a child traps or dies, reaps it, reports it to `Graph.on_exit`
   #    and starts it again after a backoff. A respawn happens in a running
   #    process, where a plain fork would inherit the event loop, so the child
-  #    is **re-executed**: main `pdfork`s and `execve`s its own executable
-  #    with the same arguments and `FREEBSD_PRIVSEP_RESPAWN=name:pair:side`;
-  #    the child's end of its main edge is inherited as descriptor 3. A fresh
-  #    image also means fresh ASLR and no state of main. Such a process may
-  #    only have edges to main, and main must be able to fork and exec (no
-  #    `user`, no `jail`, `sandbox false`; checked when compiling).
+  #    is **re-executed**: a privileged *spawner* process (see `Spawner`),
+  #    forked before anything else while the program still has the rights it
+  #    was started with, `pdfork`s and `execve`s the program with the same
+  #    arguments and `FREEBSD_PRIVSEP_RESPAWN=name:pair:side`; the child's end
+  #    of its main edge is inherited as descriptor 3 and main gets the process
+  #    descriptor and its own end. Main can therefore stay sandboxed and
+  #    unprivileged. A fresh image also means fresh ASLR and no state of main.
+  #    Such a process may only have edges to main (checked when compiling).
   module Graph
     # Control message op: a child reports a trap to main.
     CONTROL_TRAP = "trap"
@@ -65,6 +68,7 @@ module FreeBSD::Privsep
     class RestartSpec
       getter name : String
       getter pair_index : Int32
+      getter spawner_index : Int32
       getter child_side : Int32
       getter policy : Restart
       getter min : Time::Span
@@ -75,7 +79,7 @@ module FreeBSD::Privsep
       property next_delay : Time::Span
       property edge : Edge? = nil
 
-      def initialize(@name, @pair_index, @child_side, @policy, @min, @max, @build)
+      def initialize(@name, @pair_index, @spawner_index, @child_side, @policy, @min, @max, @build)
         @next_delay = @min
       end
     end
@@ -94,8 +98,6 @@ module FreeBSD::Privsep
     @@specs : Hash(String, RestartSpec)? = nil
     @@named_pds : Array({String, ::FreeBSD::Capsicum::ProcessDescriptor})? = nil
     @@exit_handler : Proc(ChildExit, Nil)? = nil
-    @@exec_path : String? = nil
-    @@exec_args : Array(String)? = nil
 
     # :nodoc:
     def self.specs : Hash(String, RestartSpec)
@@ -153,6 +155,7 @@ module FreeBSD::Privsep
         pd = ::FreeBSD::Capsicum.pdfork do
           ::FreeBSD::Privsep.process_name = name
           ::FreeBSD::Casper::Helper.detach!
+          Spawner.close_in_child
           @@pds.try &.each(&.close)
           @@pds.try &.clear
           keep_only(name, pairs)
@@ -208,12 +211,10 @@ module FreeBSD::Privsep
     # Main: declare *name* restartable. *build* wraps main's end of the
     # edge to it (handlers, client rebinding, `attach_restartable`, start);
     # it runs once now and once per respawn.
-    def self.register_restart(name : String, pair_index : Int32, child_side : Int32,
+    def self.register_restart(name : String, pair_index : Int32, spawner_index : Int32, child_side : Int32,
                               policy : Restart, min : Time::Span, max : Time::Span,
                               build : Proc(UNIXSocket, Nil)) : Nil
-      specs[name] = RestartSpec.new(name, pair_index, child_side, policy, min, max, build)
-      @@exec_path ||= ::Process.executable_path || raise Error.new("cannot find the executable to respawn #{name}")
-      @@exec_args ||= [PROGRAM_NAME] + ARGV
+      specs[name] = RestartSpec.new(name, pair_index, spawner_index, child_side, policy, min, max, build)
     end
 
     # :nodoc:
@@ -277,6 +278,9 @@ module FreeBSD::Privsep
         begin
           spawn_exec(spec)
           return
+        rescue ex : SpawnerGoneError
+          # Nothing can start a process any more: fail closed like any lost peer.
+          fail!(TrapEvent.new(::FreeBSD::Privsep.process_name, "spawner", ex.message || "gone", TrapKind::PeerGone), 69)
         rescue ex
           STDERR.puts "privsep[#{::FreeBSD::Privsep.process_name}]: cannot restart #{spec.name}: #{ex.message}"
           delay = spec.next_delay
@@ -294,54 +298,14 @@ module FreeBSD::Privsep
       end
     end
 
-    # Start *spec*'s process again: a socketpair, then `pdfork` + `execve`
-    # of this executable with the original arguments. The child gets its
-    # end as descriptor 3 and nothing else of main's descriptors.
+    # Start *spec*'s process again through the spawner (see `Spawner`) and
+    # wire the edge to it.
     private def self.spawn_exec(spec : RestartSpec) : Nil
-      {% if flag?(:freebsd) || flag?(:dragonfly) %}
-        path = @@exec_path.not_nil!
-        strings = @@exec_args.not_nil!
-        env = ::ENV.map { |key, value| "#{key}=#{value}" }
-        env << "#{ENV_RESPAWN}=#{spec.name}:#{spec.pair_index}:#{spec.child_side}"
-        # Everything the child touches after the fork is prepared here: it
-        # may only call async-signal-safe functions until `execve`.
-        argv = strings.map(&.to_unsafe) << Pointer(UInt8).null
-        envp = env.map(&.to_unsafe) << Pointer(UInt8).null
-        empty = uninitialized LibC::SigsetT
-        LibC.sigemptyset(pointerof(empty))
-
-        pair = uninitialized LibC::Int[2]
-        if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_SEQPACKET | LibC::SOCK_CLOEXEC, 0, pair) != 0
-          raise ::FreeBSD::Capsicum::Error.from_errno("socketpair")
-        end
-        pd_fd = 0
-        pid = LibPdfork.pdfork(pointerof(pd_fd), LibPdfork::PD_CLOEXEC)
-        if pid == 0
-          child_fd = pair[1]
-          if child_fd == RESPAWN_FD
-            LibC.fcntl(RESPAWN_FD, LibC::F_SETFD, 0)
-          else
-            LibC.dup2(child_fd, RESPAWN_FD) # clears close-on-exec
-          end
-          LibPrivsep.closefrom(RESPAWN_FD + 1)
-          LibPrivsep.sigprocmask(LibPrivsep::SIG_SETMASK, pointerof(empty), nil)
-          LibC.execve(path.to_unsafe, argv.to_unsafe, envp.to_unsafe)
-          LibC._exit(127)
-        elsif pid < 0
-          saved = Errno.value
-          LibC.close(pair[0])
-          LibC.close(pair[1])
-          Errno.value = saved
-          raise ::FreeBSD::Capsicum::Error.from_errno("pdfork")
-        end
-        LibC.close(pair[1])
-        pd = ::FreeBSD::Capsicum::ProcessDescriptor.new(pd_fd, pid.to_i64)
-        pds << pd
-        named_pds << {spec.name, pd}
-        Socket.set_blocking(pair[0], false)
-        spec.build.call(UNIXSocket.new(fd: pair[0], type: Socket::Type::SEQPACKET))
-        ::FreeBSD::Privsep.mark_restarting(spec.name, false)
-      {% end %}
+      pd, sock = Spawner.request(spec.spawner_index)
+      pds << pd
+      named_pds << {spec.name, pd}
+      spec.build.call(sock)
+      ::FreeBSD::Privsep.mark_restarting(spec.name, false)
     end
 
     # :nodoc:

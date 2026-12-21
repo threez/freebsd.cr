@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.7] - 2026-12-21
+
+### Changed
+
+- Restartable graph processes (`restart:`) are now started by a small privileged **spawner** process,
+  forked before anything else while the program still has its starting rights. Main can be sandboxed and
+  unprivileged (`user`, `jail`, capability mode); the compile-time restriction to an unsandboxed main is
+  gone. A restarted process still gets root's rights for its own `bind`/`open`/`user`/`chroot`. The spawner
+  only starts the declared processes with the declared arguments, ends with main, and the group stops if it
+  dies. A restartable process still talks to main only.
+
 ## [15.2.6] - 2026-12-21
 
 ### Added

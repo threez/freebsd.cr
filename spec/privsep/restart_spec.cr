@@ -22,6 +22,7 @@ describe "privsep restartable process" do
     status, output, err = run_restart("plain")
     status.exit_code.should eq(0), err
     output.should contain("attempt=1 process=web capmode=true pid_differs=true")
+    output.should contain("main capmode=true") # main stays sandboxed: the spawner does the exec
   end
 
   it_on_capsicum "starts the process again, re-executed and sandboxed, after it died" do
@@ -45,6 +46,31 @@ describe "privsep restartable process" do
     status.exit_code.should eq(0), err
     output.should contain("exit trapped=false restart=false code=0")
     output.should contain("attempts=1")
+  end
+
+  it_on_capsicum "keeps main sandboxed and unprivileged while the spawner restarts a root-opened process" do
+    pending!("requires root") unless LibC.getuid == 0
+    bin = File.tempname("privsep_restart_root", "")
+    key = File.tempname("privsep_restart_key", "")
+    begin
+      build = Process.run(CRYSTAL_BIN, ["build", File.join(__DIR__, "fixtures", "restart_root.cr"), "-o", bin] + CRYSTAL_BUILD_FLAGS,
+        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      build.success?.should be_true
+      File.write(key, "k")
+      File.chmod(key, 0o600) # root-only: only the spawner's rights can open it
+      File.chmod(bin, 0o755)
+      output = IO::Memory.new
+      error = IO::Memory.new
+      status = Process.run(bin, output: output, error: error, env: {"FIXTURE_KEY" => key})
+      status.exit_code.should eq(0), error.to_s
+      nobody = `id -u nobody`.to_i
+      output.to_s.should contain("attempt=1 uid=#{nobody} opened=true")
+      output.to_s.should contain("attempt=2 uid=#{nobody} opened=true")
+      output.to_s.should contain("main uid=#{nobody} capmode=true")
+    ensure
+      File.delete(bin) if File.exists?(bin)
+      File.delete(key) if File.exists?(key)
+    end
   end
 
   it_on_capsicum "leaves no process behind" do
