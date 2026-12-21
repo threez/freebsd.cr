@@ -16,6 +16,12 @@ ensure
 end
 
 describe FreeBSD::Crypt do
+  it "recognises its own hashes, whatever the salt, and rounds= hashes" do
+    500.times { FreeBSD::Crypt.hash?("$6$#{FreeBSD::Crypt.random_salt}$abc").should be_true }
+    FreeBSD::Crypt.hash?("$6$rounds=5000$ab./cd$abc").should be_true
+    FreeBSD::Crypt.hash?("plain text").should be_false
+  end
+
   {% if flag?(:freebsd) %}
     it "matches openssl passwd -6 for a given salt" do
       output = IO::Memory.new

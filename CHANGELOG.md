@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.3] - 2026-12-21
+
+### Fixed
+
+- `Crypt.hash?` accepts the whole crypt(3) salt alphabet (`.` and `/`) and `rounds=N`, so about
+  one `Crypt.sha512` hash in 32 is no longer rejected as plaintext by `CloudInit`.
+- Privsep: an empty `Bytes` crosses a connection (as an empty nested nvlist, libnv has no
+  zero-length binary).
+- Privsep: `Codec`/`Fields` support `Tuple`.
+- Privsep `service`: the generated request/response/event records are named `Rpc<Name>Request`,
+  `Rpc<Name>Response` and `Rpc<Name>Event`, so an rpc `create` no longer shadows a user type
+  `CreateRequest`. (Only code that named the generated types directly is affected.)
+- The API-mismatch trap message says that one side runs an older build.
+
 ## [15.2.2] - 2026-12-21
 
 ### Added

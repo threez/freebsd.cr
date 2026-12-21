@@ -11,7 +11,14 @@ module PrivspecNs
     include FreeBSD::Privsep::Fields
   end
 
+  record CreateRequest, name : String do
+    include FreeBSD::Privsep::Fields
+  end
+
   FreeBSD::Privsep.service Api do
+    rpc create(request : CreateRequest), returns: String
+    rpc blob(data : Bytes), returns: Bytes
+    rpc point(p : Tuple(Float64, Float64, Float64)), returns: Tuple(Float64, Float64, Float64)
     rpc echo_entry(entry : Entry), returns: Entry
     rpc neg(n : Int32, small : Int8), returns: Int64
     rpc list(names : Array(String), sizes : Hash(String, Int64)), returns: Array(Entry)
@@ -23,6 +30,18 @@ module PrivspecNs
   end
 
   class Handler < Api::Handler
+    def create(request : CreateRequest) : String
+      request.name
+    end
+
+    def blob(data : Bytes) : Bytes
+      data
+    end
+
+    def point(p : Tuple(Float64, Float64, Float64)) : Tuple(Float64, Float64, Float64)
+      {p[2], p[1], p[0]}
+    end
+
     def echo_entry(entry : Entry) : Entry
       entry
     end
@@ -61,6 +80,14 @@ describe "Privsep.service in a namespace, with the extended codec" do
     PrivspecNs::Api::API_ID.should be > 0
   end
 
+  it_on_capsicum "round-trips empty Bytes and tuples, and a rpc may share a user type's name" do
+    client = ns_client
+    client.blob(Bytes.empty).should eq(Bytes.empty)
+    client.blob(Bytes[1, 2, 3]).should eq(Bytes[1, 2, 3])
+    client.point({1.0, 2.0, 3.5}).should eq({3.5, 2.0, 1.0})
+    client.create(PrivspecNs::CreateRequest.new("x")).should eq("x")
+  end
+
   it_on_capsicum "carries signed integers, enums, Time, Float64, arrays, hashes, records and nilables" do
     with_trap_capture do |traps|
       client = ns_client
@@ -90,7 +117,7 @@ describe "Privsep.service in a namespace, with the extended codec" do
       ptr = LibNv.nvlist_pack(payload.to_unsafe, pointerof(size))
       bytes = Bytes.new(ptr.as(UInt8*), size).dup
       expect_raises(FreeBSD::Privsep::PeerGoneError) { client.edge.call("neg", bytes) }
-      traps.next.reason.should contain("NegRequest")
+      traps.next.reason.should contain("RpcNegRequest")
     end
   end
 

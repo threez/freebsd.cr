@@ -63,7 +63,7 @@ class FixtureEngineHandler < FixtureEngine::Handler
   end
 
   def evil : Nil
-    FreeBSD::Sandbox.kms.edge.call("nope", FreeBSD::Privsep::Codec.encode(FixtureKMS::StatusRequest.new))
+    FreeBSD::Sandbox.kms.edge.call("nope", FreeBSD::Privsep::Codec.encode(FixtureKMS::RpcStatusRequest.new))
   end
 end
 

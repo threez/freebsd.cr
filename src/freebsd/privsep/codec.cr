@@ -21,7 +21,7 @@ module FreeBSD::Privsep
     # `Float64` (its IEEE bits as a number: libnv has no floating point),
     # `String`, `Bytes`, enums (by member **name**, a string, so a wire
     # contract survives reordering), `Time` (nested `sec`/`nsec`),
-    # `Array(T)` (nested list keyed "0", "1", ...), `Hash(String, T)`,
+    # `Array(T)` and `Tuple` (nested list keyed "0", "1", ...), `Hash(String, T)`,
     # records with `Fields`/`NVList::Serializable`, and nilable versions
     # (`nil` is an nvlist null).
     def self.write(builder : ::FreeBSD::NVList::Builder, key : String, value) : Nil
@@ -33,14 +33,16 @@ module FreeBSD::Privsep
         when UInt8, UInt16, UInt32, UInt64 then builder.number(key, value.to_u64)
         when Float64                       then builder.number(key, value.unsafe_as(UInt64))
         when String                        then builder.string(key, value)
-        when Bytes                         then builder.binary(key, value)
-        when Enum                          then builder.string(key, value.to_s)
+        when Bytes
+          # libnv cannot hold a zero-length binary: an empty one is an empty nvlist.
+          value.empty? ? builder.nvlist(key) { } : builder.binary(key, value)
+        when Enum then builder.string(key, value.to_s)
         when Time
           builder.nvlist(key) do |child|
             child.number("sec", value.to_utc.to_unix.unsafe_as(UInt64))
             child.number("nsec", value.nanosecond.to_u64)
           end
-        when Array
+        when Array, Tuple
           raise ArgumentError.new("#{key}: more than #{MAX_ITEMS} elements") if value.size > MAX_ITEMS
           builder.nvlist(key) do |child|
             value.each_with_index { |item, i| write(child, i.to_s, item) }
@@ -82,7 +84,7 @@ module FreeBSD::Privsep
         {% elsif T <= String %}
           pull.read_string(key)
         {% elsif T <= Bytes %}
-          pull.read_binary(key)
+          pull.nvlist?(key) && pull.read_nvlist(key).keys.empty? ? Bytes.empty : pull.read_binary(key)
         {% elsif T <= Enum %}
           name = pull.read_string(key)
           {{ T }}.values.each { |member| return member if member.to_s == name }
@@ -100,6 +102,12 @@ module FreeBSD::Privsep
           result = {{ T }}.new(items.size)
           items.size.times { |i| result << read(nested, i.to_s, {{ T.type_vars.first }}) }
           result
+        {% elsif T.name.starts_with?("Tuple(") %}
+          nested = pull.read_nvlist(key)
+          raise ArgumentError.new("#{key}: expected {{ T.type_vars.size }} elements") if nested.keys.size != {{ T.type_vars.size }}
+          {
+            {% for member, i in T.type_vars %}read(nested, {{ i.stringify }}, {{ member }}),{% end %}
+          }
         {% elsif T.name.starts_with?("Hash(") %}
           nested = pull.read_nvlist(key)
           names = nested.keys

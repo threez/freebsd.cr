@@ -365,7 +365,7 @@ module FreeBSD::Privsep
       end
       violation!(frame, "peer wire version #{hello.wire}") if hello.wire != Wire::VERSION
       if (want = @expects) && hello.serves != want
-        violation!(frame, "peer serves API #{hello.serves.to_s(16)}, expected #{want.to_s(16)}")
+        violation!(frame, "peer serves API #{hello.serves.to_s(16)}, expected #{want.to_s(16)} (one side runs an older build; restart the daemon and make sure the old process has exited)")
       end
       @peer_api = hello.serves
       @hello_seen = true
