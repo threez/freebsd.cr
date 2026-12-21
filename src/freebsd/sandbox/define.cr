@@ -180,6 +180,14 @@ module FreeBSD::Sandbox
   #   (phase 2a, see above) no matter where `bind` appears in the block — a
   #   `net`/`connect_dns` policy is never permissive enough to allow this bind
   #   once installed.
+  # - `close_inherited` / `close_inherited keep: [fd, ...]` — opt-in: right
+  #   before `cap_enter` close the descriptors the process inherited from its
+  #   parent (non-close-on-exec fds above stderr that existed at process start,
+  #   before the runtime or any helper ran; see `Capsicum.close_inherited`),
+  #   except those in `keep`. Without it every inherited fd keeps its full
+  #   rights inside the sandbox. This library's own descriptors (Casper
+  #   channels, helper sockets, privsep sockets) are created later and are
+  #   never touched.
   # - `harden` / `harden false` — `Privsep.harden!` (no ptrace attach, no
   #   core dumps) before the privilege drop. Default: on in every `process`.
   # - `jail name do … end` — create jail `name` with the `FreeBSD::Jail` DSL
@@ -462,6 +470,15 @@ module FreeBSD::Sandbox
         {% end %}
       {% end %}
 
+      # --- Phase 1b: inherited-descriptor snapshot ---------------------------
+      # Defined after every helper override, so it is the outermost frame and
+      # runs first: the recorded list is exactly what the parent process
+      # handed over (the `close_inherited` directive sweeps only those).
+      def Crystal.main_user_code(argc : Int32, argv : UInt8**)
+        ::FreeBSD::Capsicum.snapshot_inherited!
+        previous_def
+      end
+
       # --- Phase 2: post-runtime setup, privdrop, sandbox ------------------
       # One guard for the whole block: a pdfork helper child must not run any
       # of this (it owns no Casper channel; cap_init there deadlocks).
@@ -492,6 +509,7 @@ module FreeBSD::Sandbox
         {% privdrop = nil %}
         {% harden = is_child %}
         {% jail_dir = nil %}
+        {% close_dir = nil %}
         {% for expr in ordered_directives %}
           {% if expr.is_a?(Call) %}
             {% if expr.name == "user" %}
@@ -503,6 +521,10 @@ module FreeBSD::Sandbox
               {% jail_dir = expr %}
             {% elsif expr.name == "harden" %}
               {% harden = expr.args.empty? || expr.args[0] %}
+            {% elsif expr.name == "close_inherited" %}
+              {% expr.raise "close_inherited: expected `close_inherited` or `close_inherited keep: [fd, ...]`" unless expr.args.empty? %}
+              {% if expr.named_args %}{% for na in expr.named_args %}{% na.raise "close_inherited: unknown option #{na.name}" unless na.name == "keep" %}{% end %}{% end %}
+              {% close_dir = expr %}
             {% elsif expr.name == "net" %}
               FreeBSD::Casper.register_net({{ expr.args[0] }}) {{ expr.block }}
             {% elsif expr.name == "connect_dns" %}
@@ -592,6 +614,13 @@ module FreeBSD::Sandbox
             {% for arg in privdrop.args %}{{ arg }}, {% end %}
             {% if privdrop.named_args %}{% for na in privdrop.named_args %}{{ na.name }}: {{ na.value }}, {% end %}{% end %}
           ).drop!
+        {% end %}
+        {% if close_dir %}
+          # Opt-in sweep of the descriptors the process inherited at start
+          # (snapshot taken before the runtime or any helper existed).
+          ::FreeBSD::Capsicum.close_inherited(
+            keep: {% if close_dir.named_args %}{{ close_dir.named_args[0].value }}{% else %}[] of Int32{% end %},
+            only: ::FreeBSD::Capsicum.inherited_snapshot || [] of ::FreeBSD::Capsicum::Descriptor)
         {% end %}
         FreeBSD::Capsicum.sandbox!
 

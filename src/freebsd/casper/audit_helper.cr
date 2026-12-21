@@ -342,6 +342,28 @@ module FreeBSD::Casper
     # through the helper unless explicitly listed in `events:`.
     USER_EVENTS = 32768_u16..UInt16::MAX
 
+    # Fixed marker the helper puts in front of every client-supplied `text`
+    # token. A text token without it was written by the helper itself (or
+    # does not come from the helper at all), so a client cannot impersonate
+    # helper-written text.
+    CLIENT_TEXT_PREFIX = "sandbox-client: "
+    # Marker of the helper-written text token that opens every record.
+    HELPER_TEXT_PREFIX = "audit-helper: "
+
+    # :nodoc:
+    def self.client_text(text : String) : String
+      CLIENT_TEXT_PREFIX + text
+    end
+
+    # :nodoc:
+    # The first token of every record, written by the helper: the pid is the
+    # kernel's record of the client process, not a client claim. The
+    # `address`/`terminal` contents of the following tokens remain the
+    # client's claims.
+    def self.helper_text(client_pid : Int32) : String
+      "#{HELPER_TEXT_PREFIX}client-pid=#{client_pid} (kernel); text, address and terminal tokens are client claims"
+    end
+
     # :nodoc:
     def self.event_allowed?(event : UInt16, events : Array(UInt16)?) : Bool
       events ? events.includes?(event) : USER_EVENTS.includes?(event)
@@ -416,6 +438,8 @@ module FreeBSD::Casper
         return Response.new(ok: false, message: "au_open failed (errno #{Errno.value})") if d == -1
         closed = false
         begin
+          marker = LibBsm.au_to_text(helper_text(client.pid))
+          LibBsm.au_free_token(marker) if LibBsm.au_write(d, marker) == -1
           req.tokens.each do |tok|
             t = build_token(tok, client)
             # au_write takes ownership on success (0); on failure (-1) the
@@ -441,7 +465,7 @@ module FreeBSD::Casper
       private def self.build_token(tok : Token, client : FreeBSD::Procstat::Process) : LibBsm::AuToken
         case tok.kind
         when "text"
-          LibBsm.au_to_text(tok.text.not_nil!)
+          LibBsm.au_to_text(client_text(tok.text.not_nil!))
         when "subject"
           # Identity comes from the kernel, not from the request.
           uid = client.uid

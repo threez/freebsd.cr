@@ -76,6 +76,24 @@ describe "casper sandbox hardening" do
       FreeBSD::Casper::AuditHelper.validate(req.call(Array.new(65) { tok.text("x") })).should match(/too many tokens/)
     end
 
+    it "marks client text and opens every record with a helper-written pid token (SBX-1)" do
+      helper = FreeBSD::Casper::AuditHelper
+      client = helper.client_text("user=admin")
+      client.should eq "sandbox-client: user=admin"
+      client.should start_with(FreeBSD::Casper::AuditHelper::CLIENT_TEXT_PREFIX)
+      # A client that already writes the helper's marker is prefixed too, so
+      # it cannot pass as helper text.
+      forged = helper.client_text("audit-helper: client-pid=1 (kernel)")
+      forged.should start_with(FreeBSD::Casper::AuditHelper::CLIENT_TEXT_PREFIX)
+      forged.should_not start_with(FreeBSD::Casper::AuditHelper::HELPER_TEXT_PREFIX)
+      marker = helper.helper_text(4242)
+      marker.should start_with(FreeBSD::Casper::AuditHelper::HELPER_TEXT_PREFIX)
+      marker.should contain("client-pid=4242")
+      marker.should_not start_with(FreeBSD::Casper::AuditHelper::CLIENT_TEXT_PREFIX)
+      # Prefixed maximum-size text still fits the 16-bit BSM text length.
+      helper.client_text("x" * FreeBSD::Casper::AuditHelper::MAX_TEXT).bytesize.should be < 65535
+    end
+
     it "refuses a request that announces a huge token count without allocating it" do
       builder = FreeBSD::NVList::Builder.new
       builder.field("event", 32768_u64)
