@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.1] - 2026-12-21
+
+### Added
+
+- `src/freebsd/services/README.md`: an index of the ten service processes (what each does, how it is
+  confined, how to run it from `Sandbox.define` or as a `Privsep::Daemon`), linked from the main README.
+
 ## [15.2.0] - 2026-12-21
 
 The library now follows FreeBSD 15.2 (CI runs on 15.2; the version number tracks the FreeBSD
