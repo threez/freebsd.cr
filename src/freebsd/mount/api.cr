@@ -32,6 +32,7 @@ module FreeBSD::Mount
 
   # The filesystem that holds `path` (statfs(2), like df(1)).
   def self.of(path : String | Path) : MountPoint
+    Spec.check_text!(path.to_s, "path")
     {% if flag?(:freebsd) %}
       sfs = LibMount::Statfs.new
       raise Error.from_errno("statfs", path.to_s) if LibMount.statfs(path.to_s, pointerof(sfs)) != 0
@@ -108,7 +109,10 @@ module FreeBSD::Mount
   end
 
   # Mounts `spec`, yields the mount point and unmounts it when the block
-  # ends (also when it raises).
+  # ends (also when it raises). The unmount only happens if the mount point
+  # still holds the file system this call mounted (same `fsid`): when the
+  # path was unmounted and something else mounted on it meanwhile, it is
+  # left alone and `Error` is raised.
   #
   # ```
   # FreeBSD::Mount.with(FreeBSD::Mount::Spec.tmpfs("/mnt/scratch", size: "1g")) do |scratch|
@@ -120,6 +124,10 @@ module FreeBSD::Mount
     begin
       yield mount
     ensure
+      current = find(spec.path)
+      if current && current.fsid != mount.fsid
+        raise Error.new("unmount", "#{spec.path}: now holds a different file system than the one mounted here; not unmounting it")
+      end
       unmount(spec.path, busy_timeout: 2.seconds)
     end
   end
@@ -129,7 +137,7 @@ module FreeBSD::Mount
   # for that long (processes just killed may still hold it), then forced.
   def self.unmount(path : String | Path, *, force : Bool = false, busy_timeout : Time::Span? = nil) : Nil
     {% if flag?(:freebsd) %}
-      target = path.to_s
+      target = Spec.check_text!(path.to_s, "path")
       deadline = busy_timeout.try { |timeout| Time.instant + timeout }
       loop do
         return if LibMount.unmount(target, force ? MNT_FORCE : 0) == 0
@@ -174,6 +182,8 @@ module FreeBSD::Mount
         end
       end
       pairs.each do |name, value|
+        Spec.check_text!(name, "option name")
+        Spec.check_text!(value, "option value") if value
         add.call(name)
         add.call(value)
       end

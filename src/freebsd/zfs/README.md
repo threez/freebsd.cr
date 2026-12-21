@@ -173,16 +173,26 @@ FreeBSD::ZFS.destroy(snap.name, defer: true)  # zfs destroy -d
 File.open("/backup/www.zfs", "w") { |f| snap.send(f) }
 File.open("/backup/www-incr.zfs", "w") { |f| newer.send(f, from: "@daily", compressed: true) }
 
-File.open("/backup/www.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f) }
-File.open("/backup/www-incr.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f, force: true) }
+File.open("/backup/www.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f, trusted_stream: true) }
+File.open("/backup/www-incr.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f, force: true, trusted_stream: true) }
 ```
+
+A stream is input from whoever made it: it carries `mountpoint`, `setuid`,
+`devices`, `canmount` ... and libzfs applies them and mounts the result,
+like `zfs receive` without `-u`. So `receive` treats a stream as untrusted
+unless you say `trusted_stream: true` (your own backups): nothing is mounted,
+`mountpoint`, `sharenfs`, `sharesmb` and `jailed` of the stream are ignored
+(`-x`; `exclude:` adds more) and `setuid`/`devices` are forced off (`-o`; your
+`properties:` win). Mount it afterwards with `Filesystem#mount` once you have
+looked at it. `FreeBSD::ZFS.receive_plan` shows what a call would pass to
+libzfs.
 
 The stream goes straight from the kernel to the file descriptor, so the
 `IO` must be a `File`, a pipe end or a socket. The call blocks the calling
 thread until the stream is complete. The streams are ordinary `zfs send`
 streams that zfs(8) can read and write. Flags: `large_blocks`, `embed`,
 `compressed`, `raw` (send), and `force`, `mount`, `resumable`,
-`properties` (receive).
+`properties`, `exclude`, `trusted_stream` (receive).
 
 ### Bookmarks
 
@@ -328,6 +338,16 @@ FreeBSD::ZFS::Pool.importable(["/dev/gpt"])        # => [Importable(name, guid, 
 pool = FreeBSD::ZFS::Pool.import("tank", ["/dev/gpt"], altroot: "/mnt")
 pool.destroy
 ```
+
+A pool's metadata is input from whoever made the disk: it names the
+mountpoint of every dataset. `Pool.import` therefore mounts nothing unless
+an `altroot:` confines the datasets (then with `nosuid`, and without writing
+the cache file); `mount: true` without `altroot:` raises `ArgumentError`.
+`readonly: true` and `properties:` pass import properties (`-o`).
+`trusted: true` gives back plain `zpool import` for your own pools.
+`Pool.create` refuses a device that carries another pool's label
+(`BusyError`; `force: true` skips it) and a device name with `..`; it does not
+notice a mounted UFS or swap on the device.
 
 A device is a disk (`/dev/ada1`, or just `ada1`) or an absolute path to a
 pre-allocated regular file. File-backed pools are handy for tests and

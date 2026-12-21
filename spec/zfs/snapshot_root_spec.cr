@@ -133,7 +133,7 @@ describe "FreeBSD::ZFS snapshots (root)" do
       File.size(incr).should be > 0
 
       target = "#{fs.name}/restored"
-      restored = File.open(full) { |file| FreeBSD::ZFS.receive(target, file) }
+      restored = File.open(full) { |file| FreeBSD::ZFS.receive(target, file, trusted_stream: true) }
       restored.name.should eq(target)
       FreeBSD::ZFS.exists?("#{target}@one").should be_true
       restored_dir = restored.as(FreeBSD::ZFS::Filesystem).mounted_at || fail "restore not mounted"
@@ -141,7 +141,7 @@ describe "FreeBSD::ZFS snapshots (root)" do
       File.exists?(File.join(restored_dir, "b")).should be_false
 
       # reading the files touched atime, so roll the target back (-F)
-      File.open(incr) { |file| FreeBSD::ZFS.receive(target, file, force: true) }
+      File.open(incr) { |file| FreeBSD::ZFS.receive(target, file, force: true, trusted_stream: true) }
       FreeBSD::ZFS.exists?("#{target}@two").should be_true
       File.read(File.join(restored_dir, "b")).should eq("second")
 

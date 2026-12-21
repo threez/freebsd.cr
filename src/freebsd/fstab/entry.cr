@@ -110,6 +110,7 @@ module FreeBSD::Fstab
     # existing `name=…` is replaced.
     def set_option(name : String, value : String? = nil) : self
       text = value ? "#{name}=#{value}" : name
+      Entry.check_option!(text)
       if index = options.index { |option| option == name || option.starts_with?("#{name}=") }
         options[index] = text
       else
@@ -153,8 +154,43 @@ module FreeBSD::Fstab
       {"nfs", "smbfs", "nfs4"}.includes?(vfstype) || (spec.includes?(':') && !spec.starts_with?('/'))
     end
 
-    # The fstab line: tab separated, spec and file vis(3) encoded.
+    # :nodoc:
+    def self.bad_char?(char : Char, extra : Char) : Bool
+      char.ascii_whitespace? || char == '#' || char == extra || char.ord < 0x20 || char.ord == 0x7f
+    end
+
+    # :nodoc:
+    # Raises `ArgumentError` for an option that would break the line: blank
+    # or `#` (field split, comment) or `,` (a second option). Control bytes
+    # and NUL are refused too.
+    def self.check_option!(option : String) : String
+      if option.empty? || option.each_char.any? { |char| Entry.bad_char?(char, ',') }
+        raise ArgumentError.new("invalid fstab option #{option.inspect} (empty, or blank, '#', ',' or a control character)")
+      end
+      option
+    end
+
+    # Raises `ArgumentError` when the entry cannot be written as one line
+    # that reads back the same: `vfstype` and every option must be a single
+    # word without blanks, `#` (and, for options, `,`), control bytes or NUL;
+    # `spec` and `file` must not be empty (they are vis(3) encoded). `to_s`
+    # (so every write of a changed entry) calls this: a hostile name cannot
+    # inject a line or a field.
+    def validate! : self
+      raise ArgumentError.new("fstab spec is empty") if spec.empty?
+      raise ArgumentError.new("fstab file is empty") if file.empty?
+      if vfstype.empty? || vfstype.each_char.any? { |char| Entry.bad_char?(char, ',') }
+        raise ArgumentError.new("invalid fstab vfstype #{vfstype.inspect}")
+      end
+      raise ArgumentError.new("fstab entry has no options") if options.empty?
+      options.each { |option| Entry.check_option!(option) }
+      self
+    end
+
+    # The fstab line: tab separated, spec and file vis(3) encoded. Raises
+    # `ArgumentError` for an entry `validate!` refuses.
     def to_s(io : IO) : Nil
+      validate!
       io << Vis.encode(spec) << '\t' << Vis.encode(file) << '\t' << vfstype << '\t'
       io << mntops << '\t' << freq << '\t' << passno
     end

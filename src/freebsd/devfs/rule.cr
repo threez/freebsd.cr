@@ -65,6 +65,9 @@ module FreeBSD::Devfs
       if (text = @pattern) && (text.bytesize >= 200 || text.empty?)
         raise ArgumentError.new("devfs patterns are 1..199 bytes: #{text.inspect}")
       end
+      if (text = @pattern) && text.byte_index(0_u8)
+        raise ArgumentError.new("devfs pattern contains a NUL byte: #{text.inspect}")
+      end
       if [@visibility, @user, @group, @mode, @included].all?(Nil)
         raise ArgumentError.new("a devfs rule needs an action (hide, unhide, user, group, mode or include)")
       end

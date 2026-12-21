@@ -51,7 +51,12 @@ Block directives, for every filesystem:
 | `synchronous`, `async`, `union` | the same |
 | `nocover` | refuse to mount over another mount point |
 | `emptydir` | refuse a mount point that is not empty |
-| `option "name", value` | a filesystem option, as `mount -o name=value` passes it |
+| `option "name", value` | a filesystem option, as `mount -o name=value` passes it (not `fstype`, `fspath`, `from`, `target`, `errmsg`) |
+| `untrusted` | `nosuid`, `noexec` and `nosymfollow`: use it for a user-writable directory or a disk image; nothing sets them by default |
+
+NUL bytes in any string raise `ArgumentError`, and the source of a nullfs or
+unionfs must be an absolute path. `Mount.with` only unmounts the file system it
+mounted (it compares the `fsid`).
 
 ```crystal
 FreeBSD::Mount.mount(:unionfs, "/jails/web", from: "/jails/overlays/web") do

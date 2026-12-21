@@ -3,6 +3,7 @@ module FreeBSD::ZFS
     # :nodoc:
     # Opens a raw handle or raises the libzfs error.
     def self.open_handle(name : String, types : Int32 = Kind::Dataset.value) : LibZFS::ZfsHandle
+      check_no_nul!(name)
       with_handle do |hdl|
         zhp = LibZFS.zfs_open(hdl, name, types)
         raise Error.from_libzfs("zfs_open", hdl) if zhp.null?
@@ -85,6 +86,7 @@ module FreeBSD::ZFS
   # True if a dataset *name* of one of the *kinds* exists.
   def self.exists?(name : String, kind : Kind = Kind::Dataset) : Bool
     {% if flag?(:freebsd) %}
+      check_no_nul!(name)
       with_handle { |hdl| LibZFS.zfs_dataset_exists(hdl, name, kind.value) != 0 }
     {% else %}
       raise UnsupportedPlatformError.new
@@ -164,6 +166,7 @@ module FreeBSD::ZFS
 
   private def self.create_dataset(name : String, type : Int32, parents : Bool, pairs : Array({String, String})) : Dataset
     {% if flag?(:freebsd) %}
+      check_no_nul!(name)
       nvl = pairs.empty? ? nil : NvList.strings(pairs)
       begin
         with_handle do |hdl|
@@ -185,6 +188,7 @@ module FreeBSD::ZFS
   def self.snapshot(name : String, *, recursive : Bool = false,
                     properties : Hash | NamedTuple | Properties? = nil) : Snapshot
     {% if flag?(:freebsd) %}
+      check_no_nul!(name)
       pairs = property_pairs(properties)
       nvl = pairs.empty? ? nil : NvList.strings(pairs)
       begin
@@ -205,28 +209,105 @@ module FreeBSD::ZFS
     open(name).destroy(recursive: recursive, defer: defer, force_unmount: force_unmount)
   end
 
+  # Properties a stream from a source you do not control must not set on the
+  # receiving side (see `receive_plan`): where datasets mount, whether they
+  # are shared, and whether they are delegated to a jail.
+  UNTRUSTED_STREAM_EXCLUDE = ["mountpoint", "sharenfs", "sharesmb", "jailed"]
+
+  # Properties forced for such a stream (`-o`): no setuid binaries, no device
+  # nodes in received filesystems.
+  UNTRUSTED_STREAM_OVERRIDES = [{"setuid", "off"}, {"devices", "off"}]
+
+  # What `receive` hands to libzfs: the `-o` overrides, the `-x` exclusions
+  # and whether the received filesystems are mounted (not `-u`).
+  record ReceivePlan, overrides : Array({String, String}), excluded : Array(String), mount : Bool
+
+  # Works out the safe parameters of a receive (pure, no libzfs; used by
+  # `receive`).
+  #
+  # A stream carries properties (`mountpoint`, `setuid`, `devices`, `canmount`,
+  # `sharenfs`, `jailed` ...) and libzfs applies them and mounts the result
+  # at the stored mountpoint, as zfs(8) does without `-u`. For a stream
+  # from a source you do not control that puts attacker files (setuid
+  # binaries, device nodes) over any directory it names. So unless
+  # *trusted_stream* is true: nothing is mounted (*mount* nil means
+  # `trusted_stream`), `UNTRUSTED_STREAM_EXCLUDE` are excluded (`-x`: the
+  # received dataset inherits them from its parent) and
+  # `UNTRUSTED_STREAM_OVERRIDES` are forced (`-o`). Properties you pass in
+  # *properties* win over those overrides, and a property you set is never
+  # also excluded; *exclude* adds more `-x` names.
+  def self.receive_plan(properties : Hash | NamedTuple | Properties? = nil, *, mount : Bool? = nil,
+                        trusted_stream : Bool = false, exclude : Enumerable(String)? = nil) : ReceivePlan
+    given = case properties
+            when Properties then properties.to_a
+            when Nil        then [] of {String, String}
+            else                 normalize(properties)
+            end
+    overrides = [] of {String, String}
+    excluded = [] of String
+    unless trusted_stream
+      UNTRUSTED_STREAM_OVERRIDES.each { |pair| overrides << pair }
+      UNTRUSTED_STREAM_EXCLUDE.each { |name| excluded << name }
+    end
+    exclude.try &.each { |name| excluded << name unless excluded.includes?(name) }
+    given.each do |key, value|
+      overrides.reject! { |name, _| name == key }
+      overrides << {key, value}
+      excluded.delete(key)
+    end
+    (overrides.map(&.[0]) + excluded).each { |name| check_no_nul!(name, "property name") }
+    overrides.each { |_, value| check_no_nul!(value, "property value") }
+    ReceivePlan.new(overrides, excluded, mount.nil? ? trusted_stream : mount)
+  end
+
+  # :nodoc:
+  # Raises `ArgumentError` for a string with a NUL byte: libzfs would see
+  # only the part before it, so a check done on the whole string would not
+  # be about what is used.
+  def self.check_no_nul!(value : String, what : String = "name") : String
+    raise ArgumentError.new("#{what} contains a NUL byte") if value.byte_index(0_u8)
+    value
+  end
+
   # Receives a send stream from *io* into *target* (`zfs receive`) and
   # returns the received snapshot's dataset. *target* is a filesystem or
   # volume name (the snapshot keeps its name from the stream) or a full
   # `pool/fs@snap` name.
   #
   # `force: true` rolls the target back to its latest snapshot first
-  # (`-F`); `mount: false` leaves received filesystems unmounted (`-u`);
-  # *properties* override properties from the stream (`-o`).
+  # (`-F`); *properties* override properties from the stream (`-o`);
+  # *exclude* names stream properties to ignore (`-x`).
+  #
+  # **A stream is input from whoever made it.** By default (`trusted_stream:
+  # false`) nothing is mounted, the stream's `mountpoint`, `sharenfs`,
+  # `sharesmb` and `jailed` are ignored and `setuid` and `devices` are forced
+  # off (see `receive_plan`), so a foreign stream cannot mount files over
+  # `/etc`. Mount afterwards with `Filesystem#mount` once you have looked at
+  # it. Pass `trusted_stream: true` for your own backups to get plain
+  # `zfs receive` behaviour (`mount:` then defaults to true; an explicit
+  # `mount:` always wins).
   #
   # *io* must be backed by a file descriptor (see `Snapshot#send`).
   #
   # ```
-  # File.open("/backup/www.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f) }
+  # File.open("/backup/www.zfs") { |f| FreeBSD::ZFS.receive("tank/restore", f, trusted_stream: true) }
   # ```
-  def self.receive(target : String, io : IO::FileDescriptor | Socket, *, force : Bool = false, mount : Bool = true,
-                   resumable : Bool = false, properties : Hash | NamedTuple | Properties? = nil) : Dataset
+  def self.receive(target : String, io : IO::FileDescriptor | Socket, *, force : Bool = false, mount : Bool? = nil,
+                   resumable : Bool = false, properties : Hash | NamedTuple | Properties? = nil,
+                   trusted_stream : Bool = false, exclude : Enumerable(String)? = nil) : Dataset
+    check_no_nul!(target, "target")
+    plan = receive_plan(properties, mount: mount, trusted_stream: trusted_stream, exclude: exclude)
     {% if flag?(:freebsd) %}
-      pairs = property_pairs(properties)
-      nvl = pairs.empty? ? nil : NvList.strings(pairs)
+      nvl = if plan.overrides.empty? && plan.excluded.empty?
+              nil
+            else
+              list = NvList.strings(plan.overrides)
+              plan.excluded.each { |name| list.add_flag(name) } # `-x`: a bare name
+              list
+            end
       flags = LibZFS::Recvflags.new
       flags.force = force ? 1 : 0
-      flags.nomount = mount ? 0 : 1
+      flags.nomount = plan.mount ? 0 : 1
       flags.resumable = resumable ? 1 : 0
       begin
         blocking(io) do |fd|

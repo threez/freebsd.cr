@@ -21,6 +21,7 @@ describe FreeBSD::Devfs::Rule do
     expect_raises(ArgumentError, /mode/) { DevfsRule.new(mode: 0o17777) }
     expect_raises(ArgumentError, /included ruleset/) { DevfsRule.including(0) }
     expect_raises(ArgumentError, /patterns/) { DevfsRule.new("x" * 200, hide: true) }
+    expect_raises(ArgumentError, /NUL/) { DevfsRule.new("null\0*", hide: true) }
     expect_raises(ArgumentError, /no such user/) { DevfsRule.new(user: "no-such-user-crspec") }
   end
 
