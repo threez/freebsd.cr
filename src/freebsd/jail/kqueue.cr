@@ -2,8 +2,8 @@ require "../kqueue"
 require "./handle"
 
 # Bridge between `FreeBSD::Kqueue` and `FreeBSD::Jail`: the jail filters
-# (`EVFILT_JAIL`, `EVFILT_JAILDESC`) are only available once `freebsd/jail` is
-# required. `freebsd/kqueue` alone does not load the jail module.
+# (`EVFILT_JAIL`, `EVFILT_JAILDESC`) are only available once `freebsd/jail/kqueue` (or
+# `freebsd/jail/all`) is required. `freebsd/kqueue` alone does not load the jail module.
 class FreeBSD::Kqueue
   # Watches the jail *jid* (`EVFILT_JAIL`, FreeBSD 15) for the given
   # events. Same semantics as `FreeBSD::Jail.watch`; `Event#jail` decodes

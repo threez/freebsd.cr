@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "../../src/freebsd/cpuset"
 require "../../src/freebsd/capsicum"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 require "../../src/freebsd/bhyve"
 
 CPUSET_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0

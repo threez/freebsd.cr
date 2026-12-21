@@ -1,6 +1,6 @@
 require "../spec_helper"
 require "../../src/freebsd/audit"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 private alias Trail = FreeBSD::Audit::Trail
 

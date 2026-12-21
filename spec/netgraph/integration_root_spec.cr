@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 require "../../src/freebsd/pf"
 
 private def vnet_jail(tag : String) : FreeBSD::Jail::Handle

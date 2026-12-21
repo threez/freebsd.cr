@@ -3,7 +3,7 @@ require "./handle"
 require "./process"
 
 # Bridge between `FreeBSD::RC` and `FreeBSD::Jail`: `Service.new(name, jail: handle)`
-# runs the script inside the jail. Only there after `require "freebsd/jail"`;
+# runs the script inside the jail. Only there after `require "freebsd/jail/rc"` (or `freebsd/jail/all`);
 # `freebsd/rc` alone does not load the jail module.
 class FreeBSD::Jail::Handle
   include FreeBSD::RC::Target

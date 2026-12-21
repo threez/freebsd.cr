@@ -319,8 +319,10 @@ then `shards install`.
 
 Requiring a module does not load heavier modules it merely integrates with.
 Lower layers never require higher ones; a feature spanning two modules lives
-in a bridge file of the higher one (`freebsd/jail` adds `Kqueue#watch_jail`,
-`RC::Target` for jail handles, `Procstat::Process#rctl`). Optional pieces are
+in a bridge file of the higher one (`freebsd/jail/kqueue` adds `Kqueue#watch_jail`,
+`freebsd/jail/rc` makes jail handles an `RC::Target`, `freebsd/procstat/rctl` adds `Process#rctl`).
+`freebsd/jail` is the core only; `freebsd/jail/{mount,devfs,cpuset,net,rctl,mac,procstat,throttle}`
+add the spec/handle features and `freebsd/jail/all` loads everything. Optional pieces are
 separate requires (`freebsd/host/process`, `freebsd/devd/rctl`,
 `freebsd/sandbox/tls`, `freebsd/procstat/rctl`). `spec/require_policy_spec.cr`
 enforces this, so a program that does not use jails does not compile jail.

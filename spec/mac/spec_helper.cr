@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "file_utils"
 require "../../src/freebsd/mac"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root (CI) runs load the policy modules and change rules, always undoing
 # them; other runs check parsing and read what is there.

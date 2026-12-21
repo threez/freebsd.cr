@@ -4,7 +4,7 @@ Create, inspect, update and remove [jails] from Crystal, on top of
 [libjail(3)] from the FreeBSD base system.
 
 ```crystal
-require "freebsd/jail"
+require "freebsd/jail/all" # core plus every feature; or require freebsd/jail and just the ones you use
 ```
 
 > **Platform:** FreeBSD only. `FreeBSD::Jail::SUPPORTED` reports whether

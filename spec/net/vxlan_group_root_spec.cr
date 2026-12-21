@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root-only (CI): vxlan and epair interfaces of our own. Tunnels run over
 # 127.0.0.x, never over the primary interface, and no routes are touched.

@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root-only (CI): cloned interfaces, cross-checked against ifconfig(8).
 describe "FreeBSD::Net interfaces (root)" do
