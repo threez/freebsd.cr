@@ -10,6 +10,7 @@ module FreeBSD::Net
     getter description_value : String? = nil
     getter? description_set = false
     getter state : Bool? = nil
+    @down_first = false
     getter add_addresses = [] of IPAddress
     getter remove_addresses = [] of IPAddress
     getter add_members = [] of String
@@ -41,10 +42,12 @@ module FreeBSD::Net
     end
 
     def up(value : Bool = true) : Nil
+      @down_first = true unless value
       @state = value
     end
 
     def down : Nil
+      @down_first = true
       @state = false
     end
 
@@ -59,6 +62,103 @@ module FreeBSD::Net
 
     def remove_member(*names : String | Interface) : Nil
       names.each { |member| @remove_members << member.to_s }
+    end
+
+    # --- Interface groups ------------------------------------------------
+
+    getter add_groups = [] of String
+    getter remove_groups = [] of String
+
+    # Adds the interface to groups (`ifconfig … group dmz`). Names must not
+    # end in a digit.
+    def group(*names : String) : Nil
+      names.each { |name| @add_groups << Group.check(name) }
+    end
+
+    # Takes the interface out of groups (`-group dmz`).
+    def remove_group(*names : String) : Nil
+      names.each { |name| @remove_groups << Group.check(name) }
+    end
+
+    # --- VXLAN (vxlan interfaces; see `Vxlan::Settings`) --------------------
+
+    # The VXLAN changes recorded so far (nil when there are none).
+    getter vxlan_settings : Vxlan::Settings? = nil
+
+    private def vxlan : Vxlan::Settings
+      @vxlan_settings ||= Vxlan::Settings.new
+    end
+
+    # The 24-bit segment id (`vxlanid 108`).
+    def vxlan_id(vni : Int) : Nil
+      vxlan.vni(vni)
+    end
+
+    # The tunnel's local address (`vxlanlocal`).
+    def vxlan_local(address : String | IPAddress) : Nil
+      vxlan.local(address)
+    end
+
+    # The remote end of a unicast tunnel (`vxlanremote`).
+    def vxlan_remote(address : String | IPAddress) : Nil
+      vxlan.remote(address)
+    end
+
+    # The multicast group of a multicast tunnel (`vxlangroup`).
+    def vxlan_group(address : String | IPAddress) : Nil
+      vxlan.group(address)
+    end
+
+    # The interface that carries the group's multicast (`vxlandev`).
+    def vxlan_dev(interface : String | Interface) : Nil
+      vxlan.device(interface)
+    end
+
+    # UDP ports (default 4789; `vxlanlocalport` / `vxlanremoteport`).
+    def vxlan_local_port(port : Int) : Nil
+      vxlan.local_port(port)
+    end
+
+    def vxlan_remote_port(port : Int) : Nil
+      vxlan.remote_port(port)
+    end
+
+    # The source port range of outgoing packets (`vxlanportrange`).
+    def vxlan_port_range(min : Int, max : Int) : Nil
+      vxlan.port_range(min, max)
+    end
+
+    def vxlan_ttl(ttl : Int) : Nil
+      vxlan.ttl(ttl)
+    end
+
+    # Learn MAC to remote mappings from received packets (`vxlanlearn`).
+    def vxlan_learn(value : Bool = true) : Nil
+      vxlan.learn(value)
+    end
+
+    # Forwarding table timeout in seconds and size (`vxlantimeout`,
+    # `vxlanmaxaddr`).
+    def vxlan_timeout(seconds : Int) : Nil
+      vxlan.timeout(seconds)
+    end
+
+    def vxlan_max_addresses(count : Int) : Nil
+      vxlan.max_entries(count)
+    end
+
+    # A static forwarding entry: frames for `mac` go to `address`.
+    def vxlan_entry(mac : String | MACAddress, address : String | IPAddress) : Nil
+      vxlan.entry(mac, address)
+    end
+
+    def remove_vxlan_entry(mac : String | MACAddress) : Nil
+      vxlan.remove_entry(mac)
+    end
+
+    # Empties the forwarding table, static entries included.
+    def vxlan_flush : Nil
+      vxlan.flush
     end
 
     # --- WireGuard (wg interfaces; see `WireGuard::Settings`) ---------------
@@ -106,6 +206,55 @@ module FreeBSD::Net
       @wireguard_settings = settings
     end
 
+    # --- pfsync (see `PfSync::Settings`) --------------------------------------
+
+    # The pfsync changes recorded so far (nil when there are none).
+    getter pfsync_settings : PfSync::Settings? = nil
+
+    private def pfsync : PfSync::Settings
+      @pfsync_settings ||= PfSync::Settings.new
+    end
+
+    # The interface pfsync sends states on (nil stops synchronising).
+    def syncdev(value : (String | Interface)?) : Nil
+      pfsync.syncdev(value)
+    end
+
+    # Where pfsync sends states: a unicast host or a multicast group (nil:
+    # the default group).
+    def syncpeer(value : (String | IPAddress)?) : Nil
+      pfsync.syncpeer(value)
+    end
+
+    # Updates of one state before pfsync sends them (0..255).
+    def maxupd(value : Int) : Nil
+      pfsync.maxupd(value)
+    end
+
+    # Hold a new state's first packet until the peer acknowledged it.
+    def defer(value : Bool = true) : Nil
+      pfsync.defer(value)
+    end
+
+    # The pfsync message format: 0, 1301, 1400 or 1500.
+    def pfsync_version(value : Int) : Nil
+      pfsync.pfsync_version(value)
+    end
+
+    # vxlan(4) only changes its id, addresses and ports while down, and a
+    # block like `down; vxlan_id 109; up` has to keep that order.
+    private def apply_tunnels(iface : Interface) : Nil
+      vxlan_config = @vxlan_settings
+      if vxlan_config && !vxlan_config.empty?
+        iface.down if @down_first && iface.up?
+        iface.configure_vxlan(vxlan_config)
+      end
+      wireguard_config = @wireguard_settings
+      iface.configure_wireguard(wireguard_config) if wireguard_config && !wireguard_config.empty?
+      pfsync_config = @pfsync_settings
+      iface.configure_pfsync(pfsync_config) if pfsync_config && !pfsync_config.empty?
+    end
+
     # :nodoc:
     def apply(iface : Interface) : Interface
       if new_name = @new_name
@@ -118,7 +267,9 @@ module FreeBSD::Net
       @add_members.each { |member| iface.add_member(member) }
       apply_bridge(iface)
       apply_bridge_vlans(iface)
-      @wireguard_settings.try { |settings| iface.configure_wireguard(settings) unless settings.empty? }
+      @remove_groups.each { |group| iface.remove_group(group) }
+      @add_groups.each { |group| iface.add_group(group) unless iface.in_group?(group) }
+      apply_tunnels(iface)
       @remove_addresses.each { |address| iface.remove_address(address) }
       @add_addresses.each { |address| iface.add_address(address) }
       case @state
@@ -148,6 +299,13 @@ module FreeBSD::Net
       raise InvalidError.new("create", "a vlan needs vlan: (1..4094) and parent:") unless vlan && parent && 0 < vlan < 4095
       parent_iface = parent.is_a?(Interface) ? parent : interface(parent)
       tag = {vlan.to_u16, parent_iface.index}
+    end
+    # pfsync(4) has a single interface that exists as soon as the module is
+    # loaded and cannot be created or destroyed (EINVAL): "creating" it
+    # configures `pfsync0`.
+    if kind == "pfsync"
+      Kld.ensure_loaded("pfsync") rescue nil
+      return spec.apply(interface("pfsync0"))
     end
     iface = interface(clone(kind, tag))
     begin

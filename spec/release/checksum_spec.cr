@@ -2,7 +2,7 @@ require "./spec_helper"
 
 private alias R = FreeBSD::Release
 
-SAMPLE = [
+CHECKSUM_SAMPLE = [
   "SHA256 (FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz) = e4ca4db889f8559c9b9dfcacc70405c038476f4b6d41649b152d3809a2ed9e1f",
   "SHA256 (FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.raw.xz) = 926733d965078b5d635931eccc34022f74f803d35b79c05ccc2ec8a7f0ebcca2",
   "",
@@ -11,7 +11,7 @@ SAMPLE = [
 
 describe FreeBSD::Release::Checksums do
   it "parses BSD-style lines" do
-    sums = R::Checksums.parse(SAMPLE)
+    sums = R::Checksums.parse(CHECKSUM_SAMPLE)
     sums.size.should eq(3)
     sums.algorithm.should eq(R::Algorithm::Sha256)
     sums["FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.raw.xz"].hex
@@ -20,14 +20,14 @@ describe FreeBSD::Release::Checksums do
   end
 
   it "finds snapshot files listed with a build stamp" do
-    sums = R::Checksums.parse(SAMPLE)
+    sums = R::Checksums.parse(CHECKSUM_SAMPLE)
     sums["FreeBSD-15.2-STABLE-amd64-BASIC-CLOUDINIT-ufs.raw.xz"].hex.should start_with("b8f6b05d")
     sums["FreeBSD-15.2-STABLE-amd64-BASIC-CLOUDINIT-20261217-49986d608cb5-287428-ufs.raw.xz"].hex.should start_with("b8f6b05d")
   end
 
   it "raises for a missing file" do
-    expect_raises(R::ChecksumNotFoundError) { R::Checksums.parse(SAMPLE)["nope.raw.xz"] }
-    R::Checksums.parse(SAMPLE)["nope.raw.xz"]?.should be_nil
+    expect_raises(R::ChecksumNotFoundError) { R::Checksums.parse(CHECKSUM_SAMPLE)["nope.raw.xz"] }
+    R::Checksums.parse(CHECKSUM_SAMPLE)["nope.raw.xz"]?.should be_nil
   end
 
   it "parses SHA512 and the GNU form, and lower-cases hex" do

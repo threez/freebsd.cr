@@ -104,9 +104,25 @@ jail.remove
 spec.unmount        # …until you unmount them
 ```
 
+## fstab
+
+`require "freebsd/fstab"` reads, edits and writes `/etc/fstab` (typed
+entries, comments kept, atomic write), see [FreeBSD::Fstab](../fstab/README.md).
+Its entries map onto the calls above:
+
+```crystal
+FreeBSD::Fstab.read.mountable.each do |entry|
+  next if FreeBSD::Mount.find(entry.file)
+  FreeBSD::Mount.mount(entry.vfstype, entry.file, from: entry.spec) do
+    read_only if entry.read_only?
+  end
+end
+```
+
 ## Not covered
 
-- fstab(5) parsing (`mount -a`) and mount(8)'s option aliases.
+- Mounting from fstab (`mount -a`) and mount(8)'s option aliases; parsing
+  and writing fstab(5) is [`FreeBSD::Fstab`](../fstab/README.md).
 - Exports (NFS `export` options) and `MNT_UPDATE` beyond read-only /
   read-write.
 

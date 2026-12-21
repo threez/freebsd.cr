@@ -30,7 +30,8 @@ describe "FreeBSD::Sandbox.define directory directive" do
       writer.close
       out = reader.gets_to_end
       reader.close
-      process.wait.success?.should be_true
+      status = process.wait
+      fail "fixture exited #{status.inspect} (#{status.exit_reason}); output:\n#{out}" unless status.success?
 
       out.should contain("single-ok")
       out.should contain("explicit PAGE")

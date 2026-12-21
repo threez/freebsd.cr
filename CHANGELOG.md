@@ -4,6 +4,65 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.1.42] - 2026-12-21
+
+### Added
+
+Roadmap items 14-26 (IDEA.md):
+
+- `FreeBSD::Net`: VXLAN endpoints (vxlan(4)) with `vxlan_*` directives in
+  `Net.create`, `update` and jail `vnet_interface` blocks, `Interface#vxlan`
+  read-back and static forwarding-table entries; interface groups
+  (`add_group`, `remove_group`, `groups`, `Net.group_members`, `Net.groups`,
+  `group` in the create block); pfsync(4) (`Net.create(:pfsync)` configures
+  `pfsync0`, which the kernel creates when the module loads; `syncdev`,
+  `syncpeer`, `maxupd`, `defer`, `PfSync.stats`); and the OpenVPN DCO data
+  channel (ovpn(4): peers, keys, keepalive, stats, notifications).
+- `FreeBSD::BE` (`freebsd/be`): ZFS boot environments over libbe(3), like bectl(8).
+- `FreeBSD::Fstab`, `FreeBSD::ACL`, `FreeBSD::ExtAttr`, `FreeBSD::FileFlags`:
+  fstab(5) parsing and atomic editing, NFSv4 and POSIX.1e ACLs, extended
+  attributes and file flags.
+- `FreeBSD::Kqueue`: kqueue event source (process exit/fork/exec/track,
+  signals, vnodes, timers, jails, user events) that waits without blocking
+  other fibers; `FreeBSD::Inotify`: inotify(2) on FreeBSD 15, including
+  watches relative to a directory descriptor in capability mode (adds
+  `Capsicum::Capability::Right::InotifyAdd` / `InotifyRm`).
+- `FreeBSD::Procctl`: procctl(2) controls (parent-death signal, no-new-privs,
+  ASLR, PROT_MAX, stack gap, trap on capability violation, tracing, W^X) and
+  `Procctl::Reaper` (`supervise`, `terminate_all`) for init-style cleanup;
+  `FreeBSD::Kenv`: kenv(2) get/set/unset/dump and `Kenv::LoaderConf`.
+- `FreeBSD::Users`: users, groups and login classes without pw(8).
+- `FreeBSD::OCI`: OCI runtime-spec bundles as jails, with typed warnings and
+  a create/start/kill/delete lifecycle.
+- `FreeBSD::Host`: `Host.disks` (per-disk I/O rates, libdevstat),
+  `Host.memory_zones` (UMA zones, libmemstat) and `Host.swap_devices`.
+
+### Changed
+
+- CI runs the specs on FreeBSD 15.2 (was 15.1) and installs `pkgconf`, linked
+  into `/usr/bin` because the specs run the Crystal compiler with a scrubbed
+  `PATH`.
+
+### Fixed
+
+- `Capsicum::ProcessDescriptor#wait` raised `SystemError` ("kevent wait:
+  EINTR") when a signal interrupted it; it now retries with the remaining
+  timeout.
+- `Net.create(:pfsync)` configures the `pfsync0` that the kernel creates when
+  the module loads, instead of failing on a second clone.
+
+### Notes
+
+- Kqueue and inotify wait with `poll(2)` and a fiber sleep of at most 10 ms
+  (`FiberPoll`): Crystal 1.21's event loop registers a write filter that kqueue
+  and inotify descriptors reject.
+- libbe keeps what boots in its handle: `BE::Handle#activate` and `#deactivate`
+  start libbe again so that listings and `nextboot_name` are current.
+- Not exercised against a real system: `BE` on the running system's pool
+  (the specs use a file-backed pool), the OCI `freebsd` config section
+  (implemented from the ocijail binary's strings), kernel memory zones on
+  hosts where libmemstat hangs in a jail.
+
 ## [15.1.41] - 2026-12-20
 
 ### Added

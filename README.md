@@ -38,6 +38,17 @@ require "freebsd/unbound"   # local-unbound config and control socket
 require "freebsd/archive"   # libarchive — tar/cpio/zip/ISO 9660, xz/zstd/gzip
 require "freebsd/release"   # download, verify and unpack release VM images
 require "freebsd/cloud_init" # nuageinit seed ISO, user-data, Crypt.sha512, rearm
+require "freebsd/be"        # libbe — ZFS boot environments, like bectl
+require "freebsd/fstab"     # fstab parsing, editing and atomic writing
+require "freebsd/acl"       # NFSv4 and POSIX.1e ACLs
+require "freebsd/ext_attr"  # extattr(2) extended attributes
+require "freebsd/file_flags" # chflags(2) file flags
+require "freebsd/kqueue"    # kqueue event source: processes, signals, files, timers, jails
+require "freebsd/inotify"   # inotify(2) file and directory watches (FreeBSD 15)
+require "freebsd/procctl"   # procctl(2) controls and the reaper
+require "freebsd/kenv"      # kenv(2) kernel environment, loader.conf editing
+require "freebsd/users"     # users, groups and login classes without pw(8)
+require "freebsd/oci"       # OCI runtime-spec bundles as jails
 ```
 
 Mix and match only what your application needs.
@@ -126,6 +137,8 @@ Mix and match only what your application needs.
   tunnels (keys, peers, wg(8) config files), moving interfaces into vnet
   jails and configuring a vnet jail's interfaces and routes from the host.
   Uses rtnetlink plus a few ioctls.
+  Also VXLAN overlays (vxlan(4)), interface groups for pf rules, pfsync(4) and
+  the in-kernel OpenVPN data channel (ovpn(4)).
 
 - **`freebsd/netgraph`** — [libnetgraph] netgraph(4): nodes, hooks and
   control messages (node-specific ones in ngctl's text form), data hooks
@@ -189,6 +202,8 @@ Mix and match only what your application needs.
   uptime or ps: memory and swap, a CPU sampler (percent since its previous
   call, total and per CPU), load, uptime, and per-process %cpu and RSS.
   Works unprivileged, also in jails.
+  Also per-disk I/O rates (libdevstat), kernel UMA memory zones (libmemstat)
+  and swap devices.
 
 - **`freebsd/unbound`** — local-unbound: render unbound.conf (server clause,
   local zones with A/AAAA/PTR/CNAME/TXT/SOA records, forward and stub zones),
@@ -203,6 +218,36 @@ Mix and match only what your application needs.
   a file or device; and the nuageinit NoCloud seed ISO from typed user-data,
   meta-data and network config, `Crypt.sha512`, and `CloudInit.rearm` for
   cloned disks.
+
+- **`freebsd/be`** — [libbe] ZFS boot environments like bectl(8): list, create
+  (from the running BE, another BE or a snapshot), snapshot, activate (also
+  temporary), mount and `with_mounted` (patch a BE or use it as a jail root),
+  rename, destroy, export and import, with typed errors.
+
+- **`freebsd/fstab`**, **`freebsd/acl`**, **`freebsd/ext_attr`**,
+  **`freebsd/file_flags`** — file system metadata: fstab(5) parsing and an
+  atomic round-trip writer; NFSv4 and POSIX.1e ACLs (acl(3)); extended
+  attributes (extattr(2)); and file flags (chflags(2), with securelevel-aware
+  errors).
+
+- **`freebsd/kqueue`**, **`freebsd/inotify`**, **`freebsd/procctl`**,
+  **`freebsd/kenv`** — process and system events and control: a kqueue event
+  source for supervisors (process exit/fork/exec/track, signals, vnodes,
+  timers, jails, user wakeups) that waits without blocking other fibers;
+  inotify(2) on FreeBSD 15, also relative to a directory descriptor in
+  capability mode; procctl(2) controls and `Reaper.supervise` for init-style
+  cleanup of descendants; and kenv(2) with loader.conf editing.
+
+- **`freebsd/users`** — users, groups and login classes without pw(8):
+  libutil-locked edits of master.passwd and group on the host or under a root
+  prefix, SHA-512 password hashes, and typed login.conf(5) lookups with
+  setloginclass(2) and setusercontext(3).
+
+- **`freebsd/oci`** — OCI runtime-spec bundles as jails, the way ocijail does
+  for podman: `config.json` parsed into typed structs, converted to a
+  `Jail::Spec` (mounts, devfs rules, rctl limits, jail parameters, vnet) with
+  typed warnings for what cannot be applied, and `create`/`start`/`kill`/
+  `delete`/`state` with the state kept in JSON files.
 
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
@@ -232,6 +277,7 @@ Mix and match only what your application needs.
 [cpuset]: https://man.freebsd.org/cgi/man.cgi?query=cpuset&sektion=1
 [sysctl]: https://man.freebsd.org/cgi/man.cgi?query=sysctl&sektion=3
 [kld]: https://man.freebsd.org/cgi/man.cgi?query=kld&sektion=4
+[libbe]: https://man.freebsd.org/cgi/man.cgi?query=libbe&sektion=3
 [devd]: https://man.freebsd.org/cgi/man.cgi?query=devd&sektion=8
 [MAC]: https://man.freebsd.org/cgi/man.cgi?query=mac&sektion=4
 [libprocstat]: https://man.freebsd.org/cgi/man.cgi?query=libprocstat
@@ -294,6 +340,17 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/archive`](src/freebsd/archive/README.md)
 - [`freebsd/release`](src/freebsd/release/README.md)
 - [`freebsd/cloud_init`](src/freebsd/cloud_init/README.md)
+- [`freebsd/be`](src/freebsd/be/README.md)
+- [`freebsd/fstab`](src/freebsd/fstab/README.md)
+- [`freebsd/acl`](src/freebsd/acl/README.md)
+- [`freebsd/ext_attr`](src/freebsd/ext_attr/README.md)
+- [`freebsd/file_flags`](src/freebsd/file_flags/README.md)
+- [`freebsd/kqueue`](src/freebsd/kqueue/README.md)
+- [`freebsd/inotify`](src/freebsd/inotify/README.md)
+- [`freebsd/procctl`](src/freebsd/procctl/README.md)
+- [`freebsd/kenv`](src/freebsd/kenv/README.md)
+- [`freebsd/users`](src/freebsd/users/README.md)
+- [`freebsd/oci`](src/freebsd/oci/README.md)
 
 ## Development
 

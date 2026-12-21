@@ -80,6 +80,10 @@ module FreeBSD::Capsicum
       Event        = (1_u64 << 58) | 0x0000000000000020_u64
       KqueueEvent  = (1_u64 << 58) | 0x0000000000000040_u64
       KqueueChange = (1_u64 << 58) | 0x0000000000100000_u64
+      # inotify(2), FreeBSD 15: adding and removing watches on an inotify
+      # descriptor.
+      InotifyAdd = (1_u64 << 58) | 0x0000000000200000_u64
+      InotifyRm  = (1_u64 << 58) | 0x0000000000400000_u64
 
       # Coerce a `Symbol` or `Right` to a `Right`. Symbols name members
       # case-insensitively with `_` word separators (`:seek_tell` → `SeekTell`,
