@@ -1,6 +1,15 @@
 require "openssl"
 
 module FreeBSD::Unbound
+  lib LibUnboundControl
+    AF_UNIX       =          1
+    SOCK_STREAM   =          1
+    SOCK_CLOEXEC  = 0x10000000
+    SOCK_NONBLOCK = 0x20000000
+
+    fun connectat(fd : Int32, s : Int32, name : Void*, namelen : UInt32) : Int32
+  end
+
   # What `status` reports.
   struct Status
     getter version : String
@@ -48,6 +57,7 @@ module FreeBSD::Unbound
 
     getter address : String
     getter timeout : Time::Span
+    @connector : Proc(IO)? = nil
 
     # *address* is a unix socket path or `host@port` / `host:port`.
     # A *tls* context is used for the TCP form only, and the TCP form
@@ -58,6 +68,76 @@ module FreeBSD::Unbound
     # certificate must be valid for the *host* of the address.
     def initialize(@address : String = DEFAULT_SOCKET, @timeout : Time::Span = 5.seconds,
                    @tls : OpenSSL::SSL::Context::Client? = nil, *, @insecure : Bool = false)
+    end
+
+    # A control channel that gets its connections from *connector* (one call
+    # per command: unbound closes the connection after each answer). For a
+    # process that cannot open paths: `Control.at` connects relative to a
+    # directory descriptor, `Control.connected` serves one command on a
+    # socket that was connected earlier. A failing connector raises
+    # `IO::Error`, which becomes `ConnectionError`.
+    def initialize(@connector : Proc(IO), @timeout : Time::Span = 5.seconds)
+      @address = "(connector)"
+      @tls = nil
+      @insecure = false
+    end
+
+    # A control channel that connects to the unix socket *name* inside the
+    # directory *directory* with `connectat(2)`, so it works in capability
+    # mode with a directory descriptor opened before `cap_enter` (rights
+    # `CAP_LOOKUP | CAP_CONNECTAT`). *name* is one path component, e.g.
+    # `local_unbound.ctl`. The caller keeps *directory* open.
+    #
+    # ```
+    # dir = FreeBSD::SafeFS.open_dir("/var/run")
+    # control = FreeBSD::Unbound::Control.at(dir, "local_unbound.ctl")
+    # FreeBSD::Capsicum.sandbox!
+    # control.status
+    # ```
+    def self.at(directory : Int32 | IO::FileDescriptor, name : String = File.basename(DEFAULT_SOCKET),
+                timeout : Time::Span = 5.seconds) : Control
+      fd = directory.is_a?(IO::FileDescriptor) ? directory.fd : directory
+      if name.empty? || name.includes?('/') || name.includes?('\0') || name.bytesize > 100
+        raise InvalidError.new("control socket name must be one path component: #{name.inspect}")
+      end
+      holder = directory.is_a?(IO::FileDescriptor) ? directory : nil
+      new(-> : IO {
+        raise IO::Error.new("the control directory descriptor was closed") if holder.try(&.closed?)
+        connect_at(fd, name, timeout)
+      }, timeout)
+    end
+
+    # A control channel over one already connected stream socket. unbound
+    # answers one command per connection, so this serves exactly one command;
+    # the next raises `ConnectionError`.
+    def self.connected(socket : IO, timeout : Time::Span = 5.seconds) : Control
+      pending = socket.as(IO?)
+      new(-> : IO {
+        io = pending
+        raise IO::Error.new("the connected control socket was used already") unless io
+        pending = nil
+        io
+      }, timeout)
+    end
+
+    # :nodoc:
+    # socket(2) + connectat(2) on a non-blocking unix stream socket.
+    def self.connect_at(directory : Int32, name : String, timeout : Time::Span) : IO::FileDescriptor
+      fd = LibC.socket(LibUnboundControl::AF_UNIX, LibUnboundControl::SOCK_STREAM | LibUnboundControl::SOCK_CLOEXEC | LibUnboundControl::SOCK_NONBLOCK, 0)
+      raise IO::Error.from_errno("socket") if fd < 0
+      # struct sockaddr_un: u8 len, u8 family, char path[104]
+      addr = Bytes.new(106, 0_u8)
+      addr[0] = (2 + name.bytesize + 1).to_u8
+      addr[1] = LibUnboundControl::AF_UNIX.to_u8
+      name.to_slice.copy_to(addr + 2)
+      if LibUnboundControl.connectat(directory, fd, addr.to_unsafe.as(Void*), addr.size.to_u32) != 0
+        errno = Errno.value
+        LibC.close(fd)
+        raise IO::Error.from_os_error("connectat #{name}", errno)
+      end
+      io = IO::FileDescriptor.new(handle: fd, blocking: false)
+      io.read_timeout = io.write_timeout = timeout
+      io
     end
 
     # A client context for a TLS control interface: client *cert* and
@@ -157,7 +237,9 @@ module FreeBSD::Unbound
     end
 
     private def connect : IO
-      if @address.starts_with?('/')
+      if connector = @connector
+        connector.call
+      elsif @address.starts_with?('/')
         unix = UNIXSocket.new(@address)
         unix.read_timeout = unix.write_timeout = @timeout
         unix
