@@ -19,6 +19,19 @@ module FreeBSD::Users
     gecos : String,
     home : String,
     shell : String do
+    # Hides the password hash: `p user`, `to_s` and exception messages that
+    # embed a record must not leak it into logs.
+    def inspect(io : IO) : Nil
+      io << "#<FreeBSD::Users::User name=" << name.inspect << " uid=" << uid << " gid=" << gid
+      io << " password=" << (password.empty? ? "(none)" : "[REDACTED]")
+      io << " home=" << home.inspect << " shell=" << shell.inspect << ">"
+    end
+
+    # :ditto:
+    def to_s(io : IO) : Nil
+      inspect(io)
+    end
+
     # The master.passwd(5) line, without newline. Raises `InvalidError`
     # when a field cannot be written (a `:` or newline in it, a bad name).
     def to_line : String
@@ -82,8 +95,17 @@ module FreeBSD::Users
     end
   end
 
+  # Shape of a password field: optionally `*LOCKED*`, then `*` or a crypt(3)
+  # hash `$id$...` (`$6$salt$hash`, `$y$...`, `$2b$...`); empty is checked apart.
+  PASSWORD_RE = /\A(?:\*LOCKED\*)?(?:\*|\$[0-9A-Za-z]+\$[^:\s]+)?\z/
+
   # :nodoc:
   def self.validate_name!(name : String, what : String) : Nil
+    # "." and ".." match the character class but are directory names: as a
+    # user name they make the default home `/home/..`.
+    if name.each_char.all? { |char| char == '.' }
+      raise InvalidError.new("validate", "invalid #{what} name #{name.inspect} (only dots)")
+    end
     unless name.size <= MAX_NAME && name.matches?(/\A[A-Za-z0-9._][A-Za-z0-9._-]*\$?\z/)
       raise InvalidError.new("validate", "invalid #{what} name #{name.inspect} (letters, digits, '.', '_' and '-', at most #{MAX_NAME} characters, not starting with '-')")
     end
@@ -93,6 +115,38 @@ module FreeBSD::Users
   def self.validate_field!(value : String, what : String) : Nil
     if value.includes?(':') || value.includes?('\n') || value.includes?('\0')
       raise InvalidError.new("validate", "#{what}: field #{value.inspect} must not contain ':', newline or NUL")
+    end
+  end
+end
+
+module FreeBSD::Users
+  # :nodoc:
+  # A home directory must be a plain absolute path: no `..`, `.`, empty
+  # components or trailing slash, no NUL, `:` or newline. `/` and
+  # `/nonexistent` are accepted as values (they are never removed).
+  def self.validate_home!(home : String, what : String = "home") : Nil
+    validate_field!(home, what)
+    unless home.starts_with?('/')
+      raise InvalidError.new("validate", "#{what} #{home.inspect} must be an absolute path")
+    end
+    return if home == "/"
+    parts = home[1..].split('/', remove_empty: false)
+    if parts.any? { |part| part.empty? || part == "." || part == ".." }
+      raise InvalidError.new("validate", "#{what} #{home.inspect} must not contain '..', '.', empty components or a trailing slash")
+    end
+  end
+
+  # :nodoc:
+  # Refuses a password field that is not `*`, a `*LOCKED*` form or a crypt(3)
+  # hash. The empty string (login without a password) needs *allow_empty*.
+  def self.validate_password!(value : String, what : String, *, allow_empty : Bool = false) : Nil
+    if value.empty?
+      return if allow_empty
+      raise InvalidError.new("validate", "#{what}: an empty password allows login without one (pass allow_empty: true to set it)")
+    end
+    validate_field!(value, what)
+    unless PASSWORD_RE.matches?(value)
+      raise InvalidError.new("validate", "#{what}: not a crypt(3) hash, '*' or '*LOCKED*...' (hash it first, see FreeBSD::Crypt)")
     end
   end
 end

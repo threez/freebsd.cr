@@ -1,4 +1,5 @@
-require "file_utils"
+require "../safe_fs"
+require "./skel"
 
 module FreeBSD::Users
   # The user and group files under a root prefix: `/` for the host, or
@@ -32,7 +33,13 @@ module FreeBSD::Users
 
     getter root : String
 
-    def initialize(@root : String = "/")
+    # How symlinks inside *root* are treated when homes are made and removed:
+    # `Beneath` (default) follows relative links that stay below the root (the
+    # stock `/home -> usr/home`), `NoFollow` refuses every symlink. Links that
+    # leave the root are never followed (see `SafeFS`).
+    getter resolve : SafeFS::Resolve
+
+    def initialize(@root : String = "/", @resolve : SafeFS::Resolve = SafeFS::Resolve::Beneath)
     end
 
     # The directory holding the files (`<root>/etc`).
@@ -127,7 +134,9 @@ module FreeBSD::Users
     # (*create_group*) with the same number when free, else the next free
     # one; with `create_group: false` the user gets *gid* 65533 (nogroup).
     # *password* is a crypt(3) hash (`FreeBSD::Crypt.sha512`), default
-    # `*` (no password login). *groups* lists existing groups to add the
+    # `*` (no password login); anything else raises `InvalidError`, the empty
+    # string only with *allow_empty_password*. *home* must be a plain absolute
+    # path. uid 0 or gid 0 (a second superuser) needs *allow_zero_id*. *groups* lists existing groups to add the
     # user to as a member. *create_home* makes the home directory (mode
     # 0755, owned by the user, filled from `<root>/usr/share/skel`), which
     # needs root to set the owner.
@@ -135,11 +144,16 @@ module FreeBSD::Users
                  uid : Int? = nil, gid : Int? = nil, password : String = "*", gecos : String = "",
                  home : String? = nil, shell : String = "/usr/sbin/nologin", login_class : String = "",
                  expire : Int = 0, create_group : Bool = true, groups member_of : Array(String) = [] of String,
-                 create_home : Bool = false) : User
+                 create_home : Bool = false, allow_empty_password : Bool = false, allow_zero_id : Bool = false) : User
       Users.validate_name!(name, "user")
+      Users.validate_password!(password, "user #{name} password", allow_empty: allow_empty_password)
+      Users.validate_home!(home, "user #{name} home") if home
       raise ExistsError.new("add_user", "user #{name} exists") if user?(name)
       new_uid = uid ? id!(uid, "uid") : next_uid
       raise ExistsError.new("add_user", "uid #{new_uid} is in use") if user?(new_uid)
+      if !allow_zero_id && (new_uid == 0 || gid == 0)
+        raise InvalidError.new("add_user", "uid 0 / gid 0 is the superuser: pass allow_zero_id: true to create it")
+      end
       member_of.each { |member_group| group(member_group) }
 
       new_gid = if gid
@@ -166,8 +180,19 @@ module FreeBSD::Users
         delete_group(name) if gid.nil? && create_group && group?(name).try(&.gid) == new_gid
         raise ex
       end
-      member_of.each { |member_group| add_member(member_group, name) }
-      make_home(record) if create_home
+      made_home = false
+      begin
+        member_of.each { |member_group| add_member(member_group, name) }
+        made_home = make_home(record) if create_home
+      rescue ex
+        # Undo the partial account: user, memberships, private group, home.
+        begin
+          delete_user(name, delete_group: gid.nil? && create_group)
+          remove_home(record) if made_home
+        rescue
+        end
+        raise ex
+      end
       record
     end
 
@@ -176,7 +201,10 @@ module FreeBSD::Users
     def update_user(name : String, *, # ameba:disable Metrics/CyclomaticComplexity
                     new_name : String? = nil, uid : Int? = nil, gid : Int? = nil,
                     password : String? = nil, gecos : String? = nil, home : String? = nil, shell : String? = nil,
-                    login_class : String? = nil, expire : Int? = nil) : User
+                    login_class : String? = nil, expire : Int? = nil,
+                    allow_empty_password : Bool = false, allow_zero_id : Bool = false) : User
+      Users.validate_password!(password, "user #{name} password", allow_empty: allow_empty_password) if password
+      Users.validate_home!(home, "user #{name} home") if home
       result = nil
       edit_master do |all|
         old = all.find { |user| user.name == name } || raise NotFoundError.new("update_user", "no such user: #{name}")
@@ -186,6 +214,9 @@ module FreeBSD::Users
         end
         if uid && all.any? { |user| user.uid == uid && user.name != name }
           raise ExistsError.new("update_user", "uid #{uid} is in use")
+        end
+        if !allow_zero_id && ((uid == 0 && old.uid != 0) || (gid == 0 && old.gid != 0))
+          raise InvalidError.new("update_user", "uid 0 / gid 0 is the superuser: pass allow_zero_id: true")
         end
         result = old.with(name: new_name || old.name, uid: uid ? id!(uid, "uid") : old.uid, gid: gid ? id!(gid, "gid") : old.gid,
           password: password || old.password, gecos: gecos || old.gecos, home: home || old.home,
@@ -202,9 +233,14 @@ module FreeBSD::Users
     # Removes user *name*, and it from every group's member list. A group
     # named like the user is removed too when *delete_group* is set and
     # no other user has it as primary group. *remove_home* deletes the
-    # home directory tree (refused for `/` and `/nonexistent`).
+    # home directory tree: only a plain absolute home at least two levels
+    # deep (`/home/alice`; never `/`, `/home`, `/nonexistent`, nothing with
+    # `..`), below *root*, without following symlinks (`SafeFS.remove_tree`),
+    # and it does not cross onto another file system.
     def delete_user(name : String, *, delete_group : Bool = true, remove_home : Bool = false) : User
       removed = nil
+      # A home that cannot be removed safely fails the call before anything is changed.
+      user?(name).try { |existing| check_removable!(existing) } if remove_home
       edit_master do |all|
         old = all.find { |user| user.name == name } || raise NotFoundError.new("delete_user", "no such user: #{name}")
         removed = old
@@ -223,12 +259,19 @@ module FreeBSD::Users
     end
 
     # Sets the password to the crypt(3) *hash* (see `FreeBSD::Crypt`).
-    def set_password(name : String, hash : String) : User
-      update_user(name, password: hash)
+    # Anything that is not `*`, `*LOCKED*...` or a crypt hash raises
+    # `InvalidError`; `""` (no password needed to log in) only with
+    # *allow_empty*.
+    def set_password(name : String, hash : String, *, allow_empty : Bool = false) : User
+      update_user(name, password: hash, allow_empty_password: allow_empty)
     end
 
-    # Hashes *plain* with SHA-512 crypt and sets it.
-    def change_password(name : String, plain : String, *, rounds : Int32? = nil) : User
+    # Default SHA-512 crypt rounds of `change_password` (crypt(3) itself uses 5000).
+    DEFAULT_ROUNDS = 100_000
+
+    # Hashes *plain* with SHA-512 crypt (*rounds*, `DEFAULT_ROUNDS` by default)
+    # and sets it. The plain text is a Crystal String and cannot be wiped.
+    def change_password(name : String, plain : String, *, rounds : Int32? = DEFAULT_ROUNDS) : User
       set_password(name, Crypt.sha512(plain, rounds: rounds))
     end
 
@@ -352,27 +395,81 @@ module FreeBSD::Users
       groups.each { |group| remove_member(group.name, user) if group.member?(user) }
     end
 
-    private def make_home(user : User) : Nil
-      path = File.join(@root, user.home)
-      return if user.home == "/nonexistent" || File.directory?(path)
-      Dir.mkdir_p(path, 0o755)
-      skel = File.join(@root, "usr/share/skel")
-      if Dir.exists?(skel)
-        Dir.each_child(skel) do |entry|
-          target = File.join(path, entry.sub(/\Adot\./, "."))
-          next if File.exists?(target)
-          FileUtils.cp_r(File.join(skel, entry), target)
+    # Makes the home below the root with descriptors (`SafeFS`), owned by the
+    # user from the first moment, and copies the skeleton without following
+    # symlinks. Returns true when a directory was made.
+    private def make_home(user : User) : Bool
+      make_home_unwrapped(user)
+    rescue ex : SafeFS::Error
+      raise SystemError.new("make_home", "#{user.home}: #{ex.message}", ex.errno)
+    end
+
+    private def make_home_unwrapped(user : User) : Bool
+      return false if user.home == "/nonexistent"
+      Users.validate_home!(user.home, "user #{user.name} home")
+      parts = SafeFS.components(user.home)
+      return false if parts.empty?
+      last = parts.pop
+      root_fd = SafeFS.open_dir(@root)
+      begin
+        parent = SafeFS.walk(root_fd, parts, resolve: @resolve, create: true)
+        begin
+          return false if SafeFS.lstat(parent, last)
+          home = SafeFS.walk(parent, [last], resolve: @resolve, create: true, mode: 0o755, owner: {user.uid.to_i, user.gid.to_i})
+        ensure
+          LibC.close(parent)
         end
-      end
-      File.chown(path, user.uid.to_i, user.gid.to_i, follow_symlinks: false)
-      Dir.glob(File.join(path, "**", "*"), match: :dot_files).each do |entry|
-        File.chown(entry, user.uid.to_i, user.gid.to_i, follow_symlinks: false) rescue nil
+        begin
+          check_owner(home, user)
+          copy_skel(root_fd, home, user)
+        ensure
+          LibC.close(home)
+        end
+        true
+      ensure
+        LibC.close(root_fd)
       end
     end
 
+    # The home must belong to the user now: a failed chown (not root) is an error.
+    private def check_owner(fd : Int32, user : User) : Nil
+      stat = uninitialized LibC::Stat
+      raise SystemError.new("make_home", "fstat home failed", Errno.value) if LibC.fstat(fd, pointerof(stat)) != 0
+      return if stat.st_uid == user.uid && stat.st_gid == user.gid
+      raise PermissionError.new("make_home", "cannot give the home to #{user.uid}:#{user.gid} (needs root)")
+    end
+
+    # Copies `<root>/usr/share/skel` into the new home when it is a plain
+    # directory (`SkelCopy`: regular files and directories only).
+    private def copy_skel(root_fd : Int32, home : Int32, user : User) : Nil
+      skel = begin
+        SafeFS.walk(root_fd, ["usr", "share", "skel"], resolve: @resolve)
+      rescue SafeFS::Error
+        return
+      end
+      begin
+        SkelCopy.copy_tree(skel, home, user.uid, user.gid)
+      ensure
+        LibC.close(skel)
+      end
+    end
+
+    # True when the home is one that `remove_home` would delete. Validated
+    # again here: the field may come from a hostile master.passwd.
+    private def check_removable!(user : User) : Bool
+      return false if {"/", "/nonexistent", ""}.includes?(user.home)
+      Users.validate_home!(user.home, "user #{user.name} home")
+      if SafeFS.components(user.home).size < 2
+        raise InvalidError.new("remove_home", "refusing to remove #{user.home.inspect}: not a directory below a top-level one")
+      end
+      true
+    end
+
     protected def remove_home(user : User) : Nil
-      return if {"/", "/nonexistent", ""}.includes?(user.home)
-      FileUtils.rm_rf(File.join(@root, user.home))
+      return unless check_removable!(user)
+      SafeFS.remove_tree(@root, user.home, resolve: @resolve)
+    rescue ex : SafeFS::Error
+      raise SystemError.new("remove_home", "#{user.home}: #{ex.message}", ex.errno)
     end
 
     # Runs *block* under the master.passwd lock with the current users;
@@ -388,10 +485,12 @@ module FreeBSD::Users
             change = yield Parser.master(File.read(master_path))
             next unless change
             old, new = change
-            tmp = LibUsers.pw_tmp(-1)
-            raise Error.from_errno("pw_tmp", master_path) if tmp < 0
+            # Scan (validate) first: the temp file of pw_tmp is opened only when
+            # nothing else can fail before pw_copy takes over its descriptor.
             old_pw = scan_pw(old.to_line) if old
             new_pw = scan_pw(new.to_line) if new
+            tmp = LibUsers.pw_tmp(-1)
+            raise Error.from_errno("pw_tmp", master_path) if tmp < 0
             if LibUsers.pw_copy(lock.fd, tmp, new_pw, old_pw) != 0
               raise Error.from_errno("pw_copy", master_path)
             end
@@ -420,10 +519,10 @@ module FreeBSD::Users
             change = yield Parser.group(File.read(group_path))
             next unless change
             old, new = change
-            tmp = LibUsers.gr_tmp(-1)
-            raise Error.from_errno("gr_tmp", group_path) if tmp < 0
             old_gr = scan_gr(old.to_line) if old
             new_gr = scan_gr(new.to_line) if new
+            tmp = LibUsers.gr_tmp(-1)
+            raise Error.from_errno("gr_tmp", group_path) if tmp < 0
             if LibUsers.gr_copy(lock.fd, tmp, new_gr, old_gr) != 0
               raise Error.from_errno("gr_copy", group_path)
             end
@@ -452,6 +551,15 @@ module FreeBSD::Users
           errno = Errno.value
           file.close
           raise Error.from_errno(op, path, errno)
+        end
+        # pwd_mkdb replaces the file by rename: a lock won on the old, now
+        # unlinked inode excludes nobody. Refuse when the path moved on.
+        held = uninitialized ::LibC::Stat
+        current = uninitialized ::LibC::Stat
+        if ::LibC.fstat(file.fd, pointerof(held)) != 0 || ::LibC.stat(path, pointerof(current)) != 0 ||
+           held.st_ino != current.st_ino || held.st_dev != current.st_dev
+          file.close
+          raise LockedError.new(op, "#{op} #{path}: replaced while waiting for the lock (retry)", Errno::EWOULDBLOCK)
         end
         file
       rescue ex : File::Error

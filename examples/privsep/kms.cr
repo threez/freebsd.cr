@@ -18,14 +18,24 @@
 # create `_kms` with `pw useradd _kms -d /var/empty -s /usr/sbin/nologin`):
 #
 #   crystal build -D without_mt examples/privsep/kms.cr -o /tmp/kms_example
-#   head -c 32 /dev/random > /tmp/kms.key && chmod 600 /tmp/kms.key
-#   sudo KMS_KEY=/tmp/kms.key /tmp/kms_example
+#   sudo sh -c 'umask 077; head -c 32 /dev/random > /var/run/kms.key'  # root's, 0600 from the first byte
+#   sudo KMS_KEY=/var/run/kms.key /tmp/kms_example
 #   curl 'http://127.0.0.1:8080/sign?key=k1&data=hello'
 #   ps -o pid,user,command -ax | grep kms_example   # kms_example.frontend / .kms
 require "http/server"
 require "openssl/hmac"
 
 require "../../src/freebsd/sandbox"
+
+# Opened as root: refuse a key file somebody else could have swapped in (a
+# symlink, a file of another user, a group/world readable key).
+def open_trusted_key(path : String) : File
+  info = File.info?(path, follow_symlinks: false)
+  unless info && info.file? && info.owner_id == "0" && (info.permissions.value & 0o077) == 0
+    abort "#{path} must be a regular file owned by root with mode 0600 (and not a symlink)"
+  end
+  File.open(path)
+end
 
 # ---- The API between frontend and kms ---------------------------------------
 
@@ -104,7 +114,7 @@ FreeBSD::Sandbox.define do
   process :kms do
     serves KMS, with: KMSHandler
     user "_kms", chroot: "/var/empty"
-    open("keyfile", File, rights: [:read, :fstat]) { File.open(ENV["KMS_KEY"]) }
+    open("keyfile", File, rights: [:read, :fstat]) { open_trusted_key(ENV["KMS_KEY"]) }
     # `harden` (ptrace/core-dump off) is on by default in every child.
   end
 end
