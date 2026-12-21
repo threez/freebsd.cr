@@ -31,14 +31,16 @@ module FreeBSD::Net
     @@current = {} of Fiber => Vnet
     @@lock = Mutex.new
 
-    private OP_ATTACH  =      1
-    private OP_SOCKET  =      2
-    private OP_DGRAM   =      3
-    private OP_NO_VNET =      4
-    private AF_UNIX    =      1
-    private SOCK_DGRAM =      2
-    private SCM_RIGHTS =      1
-    private SOL_SOCKET = 0xffff
+    private OP_ATTACH  = 1
+    private OP_SOCKET  = 2
+    private OP_DGRAM   = 3
+    private OP_NO_VNET = 4
+    private AF_UNIX    = 1
+    private SOCK_DGRAM = 2
+    private SCM_RIGHTS = 1
+    # Received descriptors are close-on-exec (NET-1).
+    private MSG_CMSG_CLOEXEC = 0x40000
+    private SOL_SOCKET       =  0xffff
     # CMSG_DATA offset and CMSG_SPACE for two descriptors (LP64).
     private CMSG_HEADER = 16
     private CMSG_SPACE  = 24
@@ -48,8 +50,12 @@ module FreeBSD::Net
 
     # Opens the network stack of jail `jid`. Raises `NotFoundError` when
     # there is no such jail, `PermissionError` when not root.
+    #
+    # Forks the process to enter the jail, which needs the single-threaded
+    # runtime: compile with `-D without_mt`.
     def self.open(jid : Int) : Vnet
       {% if flag?(:freebsd) %}
+        {% raise("Net::Vnet.open forks and needs the single-threaded runtime; compile with `-D without_mt`") unless flag?(:without_mt) %}
         pair = StaticArray(Int32, 2).new(-1)
         raise Error.from_errno("socketpair") if LibC.socketpair(AF_UNIX, SOCK_DGRAM, 0, pair.to_unsafe) != 0
         pid = LibC.fork
@@ -143,12 +149,12 @@ module FreeBSD::Net
           # Without its own vnet the jail shares the host's network stack.
           op, errno = OP_NO_VNET, Errno::EINVAL.value
         else
-          fds[0] = LibNet.socket(FreeBSD::Netlink::AF_NETLINK, FreeBSD::Netlink::SOCK_RAW, FreeBSD::Netlink::NETLINK_ROUTE)
+          fds[0] = LibNet.socket(FreeBSD::Netlink::AF_NETLINK, FreeBSD::Netlink::SOCK_RAW | FreeBSD::Netlink::SOCK_CLOEXEC, FreeBSD::Netlink::NETLINK_ROUTE)
           if fds[0] < 0
             op, errno = OP_SOCKET, Errno.value.value
           else
-            fds[1] = LibNet.socket(AF_INET, SOCK_DGRAM, 0)
-            fds[1] = LibNet.socket(AF_UNIX, SOCK_DGRAM, 0) if fds[1] < 0
+            fds[1] = LibNet.socket(AF_INET, SOCK_DGRAM | FreeBSD::Netlink::SOCK_CLOEXEC, 0)
+            fds[1] = LibNet.socket(AF_UNIX, SOCK_DGRAM | FreeBSD::Netlink::SOCK_CLOEXEC, 0) if fds[1] < 0
             op, errno = OP_DGRAM, Errno.value.value if fds[1] < 0
           end
         end
@@ -182,7 +188,7 @@ module FreeBSD::Net
         msg.msg_controllen = control.size
         received = 0
         loop do
-          received = LibC.recvmsg(channel, pointerof(msg), 0)
+          received = LibC.recvmsg(channel, pointerof(msg), MSG_CMSG_CLOEXEC)
           break unless received < 0 && Errno.value.eintr?
         end
         raise Error.from_errno("recvmsg") if received < 0

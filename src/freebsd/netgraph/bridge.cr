@@ -46,6 +46,7 @@ module FreeBSD::Netgraph
 
     # The bridge named `name`, or nil.
     def self.find(name : String) : Bridge?
+      Netgraph.fixed(name, LibNetgraph::NG_NODESIZ, "node name")
       Netgraph.node?("#{name}:").try { |node| node.type == "bridge" ? new(node) : nil }
     end
 
@@ -215,6 +216,7 @@ module FreeBSD::Netgraph
       rescue Kld::Error
       end
     {% end %}
+    Netgraph.fixed(interface, LibNetgraph::NG_NODESIZ, "interface name")
     node = node?("#{interface}:") || raise NotFoundError.new("ether", "no ng_ether node for #{interface}")
     raise InvalidError.new("ether", "#{interface}: is a #{node.type} node, not ether") unless node.type == "ether"
     node

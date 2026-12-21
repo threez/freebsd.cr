@@ -85,7 +85,7 @@ module FreeBSD::Net
     # :nodoc:
     def self.open_socket(groups : Array(Int32)) : IO::FileDescriptor
       {% if flag?(:freebsd) %}
-        fd = LibNetlink.socket(FreeBSD::Netlink::AF_NETLINK, FreeBSD::Netlink::SOCK_RAW, FreeBSD::Netlink::NETLINK_ROUTE)
+        fd = LibNetlink.socket(FreeBSD::Netlink::AF_NETLINK, FreeBSD::Netlink::SOCK_RAW | FreeBSD::Netlink::SOCK_CLOEXEC, FreeBSD::Netlink::NETLINK_ROUTE)
         raise Error.from_errno("socket(AF_NETLINK)", Errno.value) if fd < 0
         groups.each do |group|
           value = group

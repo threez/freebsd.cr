@@ -11,6 +11,26 @@ describe "FreeBSD::Netgraph (root)" do
     ngcmd("ngctl", "list").should match(/Type: socket/)
   end
 
+  it "gives up on a message that is never answered and keeps the control socket close-on-exec" do
+    pending!("requires root") unless NETGRAPH_ROOT
+    socket = FreeBSD::Netgraph.socket
+    socket.control.should be >= 0
+    {socket.control, socket.data}.each do |fd|
+      LibC.fcntl(fd, LibC::F_GETFD).&(LibC::FD_CLOEXEC).should eq(LibC::FD_CLOEXEC)
+    end
+    hub = FreeBSD::Netgraph.create("hub", "crtmp", "a")
+    begin
+      socket.reply_timeout = 1.second
+      started = Time.utc
+      # "setpersistent" produces no reply: waiting for one must time out.
+      expect_raises(FreeBSD::Netgraph::Error) { hub.msg("setpersistent", reply: true) }
+      (Time.utc - started).should be < 10.seconds
+    ensure
+      socket.reply_timeout = 30.seconds
+      FreeBSD::Netgraph.release("crtmp")
+    end
+  end
+
   it "makes, names, connects and shuts down nodes" do
     pending!("requires root") unless NETGRAPH_ROOT
     hub = FreeBSD::Netgraph.create("hub", "crtmp", "a")

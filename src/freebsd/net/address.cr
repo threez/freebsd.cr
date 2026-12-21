@@ -9,7 +9,17 @@ module FreeBSD::Net
     getter bytes : Bytes
     getter prefix : Int32
 
+    # Raises `InvalidError` unless `bytes` is 4 bytes for `AF_INET` or 16
+    # for `AF_INET6` and the prefix fits the address.
     def initialize(@family : Int32, @bytes : Bytes, @prefix : Int32)
+      unless @family == AF_INET || @family == AF_INET6
+        raise InvalidError.new("address", "unsupported address family #{@family}")
+      end
+      size = @family == AF_INET6 ? 16 : 4
+      unless @bytes.size == size
+        raise InvalidError.new("address", "an #{@family == AF_INET6 ? "IPv6" : "IPv4"} address has #{size} bytes, not #{@bytes.size}")
+      end
+      raise InvalidError.new("address", "prefix length #{@prefix} out of range 0..#{size * 8}") unless 0 <= @prefix <= size * 8
     end
 
     def self.parse(value : IPAddress) : IPAddress
@@ -17,6 +27,8 @@ module FreeBSD::Net
     end
 
     def self.parse(text : String) : IPAddress
+      # inet_pton would stop at a NUL and accept the part before it.
+      raise InvalidError.new("address", "invalid address #{text.inspect}") if text.includes?('\0')
       ip, slash, bits = text.strip.partition('/')
       family = ip.includes?(':') ? AF_INET6 : AF_INET
       size = family == AF_INET6 ? 16 : 4

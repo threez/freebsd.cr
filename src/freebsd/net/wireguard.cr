@@ -1,6 +1,8 @@
 require "base64"
 require "socket"
 require "../nvlist"
+require "./nv_ioctl"
+require "../safe_fs"
 
 {% if flag?(:freebsd) %}
   # X25519 from the base system's libcrypto, for deriving public keys.
@@ -368,8 +370,35 @@ module FreeBSD::Net
         settings
       end
 
-      def self.load(path : String | Path, replace : Bool = true) : Settings
-        parse(File.read(path), replace)
+      # Reads and parses a configuration file. The file is opened without
+      # following a symlink in its last component. When it holds key
+      # material (`PrivateKey`, `PresharedKey`) it must also be owned by
+      # root or the calling user and not accessible by group or others
+      # (mode `0600`, as `wg-quick` expects); otherwise `InvalidError` is
+      # raised. `check_permissions: false` turns the ownership and mode
+      # check off (the symlink refusal stays).
+      def self.load(path : String | Path, replace : Bool = true, check_permissions : Bool = true) : Settings
+        text = begin
+          SafeFS.read_file(nil, path.to_s, max: 1024 * 1024) ||
+          raise InvalidError.new("wireguard", "cannot read #{path}: no such file")
+        rescue ex : SafeFS::Error
+          raise InvalidError.new("wireguard", "cannot read #{path}: #{ex.message}")
+        end
+        check_key_file!(path.to_s, text) if check_permissions
+        parse(text, replace)
+      end
+
+      private def self.check_key_file!(path : String, text : String) : Nil
+        return unless text.each_line.any?(&.matches?(/\A\s*(PrivateKey|PresharedKey)\s*=/i))
+        info = File.info(path, follow_symlinks: false)
+        mode = info.permissions.value
+        if mode & 0o077 != 0
+          raise InvalidError.new("wireguard", "#{path} holds keys but is accessible by group or others (mode #{mode.to_s(8)}); chmod 600 it")
+        end
+        owner = info.owner_id.to_u32
+        unless owner == 0 || owner == LibC.getuid
+          raise InvalidError.new("wireguard", "#{path} holds keys but is owned by uid #{owner}")
+        end
       end
 
       # :nodoc:
@@ -534,8 +563,9 @@ module FreeBSD::Net
           begin
             return WireGuard::Config.from_nvlist(NVList::PullParser.new(reply))
           ensure
+            NV.wipe_nvlist(reply) # libnv's own copy holds the private key too
             LibNv.nvlist_destroy(reply)
-            buffer.fill(0_u8) # may hold the private key
+            buffer.fill(0_u8)
           end
         end
       {% else %}
@@ -583,6 +613,7 @@ module FreeBSD::Net
             LibC.free(packed)
           end
         ensure
+          NV.wipe(builder)
           builder.close
         end
         self
@@ -593,9 +624,9 @@ module FreeBSD::Net
 
     # Applies a wg(8) configuration file, like `wg setconf` (or `wg
     # addconf` with `replace: false`). wg-quick's `Address` and `MTU` are
-    # applied too.
-    def load_wireguard_config(path : String | Path, replace : Bool = true) : self
-      settings = WireGuard::Settings.load(path, replace)
+    # applied too. See `WireGuard::Settings.load` for `check_permissions`.
+    def load_wireguard_config(path : String | Path, replace : Bool = true, check_permissions : Bool = true) : self
+      settings = WireGuard::Settings.load(path, replace, check_permissions)
       configure_wireguard(settings)
       settings.mtu.try { |value| self.mtu = value }
       settings.addresses.each { |address| add_address(address) }

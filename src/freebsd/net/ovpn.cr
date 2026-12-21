@@ -357,9 +357,18 @@ module FreeBSD::Net
       # `Cipher`, a symbol (`:aes_256_gcm`) or OpenVPN's name
       # (`"AES-256-GCM"`); the key sizes are checked first. The key
       # material in the arguments is yours to `KeyDirection#wipe`.
+      #
+      # The cipher `none` (no encryption, no authentication: the kernel
+      # forwards user data in the clear) is refused with `InvalidError`
+      # unless you pass `allow_none: true`, so a cipher name from a config
+      # file or a peer cannot silently switch the tunnel to plaintext.
       def new_key(peer_id : Int, key_id : Int, cipher : Cipher | String | Symbol,
-                  encrypt : KeyDirection, decrypt : KeyDirection, slot : KeySlot = KeySlot::Primary) : self
+                  encrypt : KeyDirection, decrypt : KeyDirection, slot : KeySlot = KeySlot::Primary,
+                  allow_none : Bool = false) : self
         suite = Cipher.lookup(cipher)
+        if suite.none? && !allow_none
+          raise InvalidError.new("ovpn", "cipher none sends data unencrypted; pass allow_none: true to use it")
+        end
         set("OVPN_NEW_KEY", Command::NewKey) do |builder|
           Ovpn.key_nvlist(builder, peer_id, slot, key_id, suite, encrypt, decrypt)
         end
