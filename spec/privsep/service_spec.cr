@@ -152,6 +152,14 @@ describe "FreeBSD::Privsep.service" do
     end
   end
 
+  it_on_capsicum "passes a device descriptor (received blocking, no O_NONBLOCK fcntl)" do
+    with_trap_capture do |traps|
+      kms = kms_pair
+      kms.write_to(File.open("/dev/null", "w", blocking: true), "x")
+      traps.none?.should be_true
+    end
+  end
+
   it_on_capsicum "delivers events to subscribed clients" do
     with_trap_capture do |_traps|
       kms = kms_pair

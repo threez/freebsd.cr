@@ -296,7 +296,7 @@ module FreeBSD::Privsep
                   raise ::FreeBSD::Privsep::ProtocolError.new("{{ mname }}: expected 1 fd in reply, got #{__frame.fds.size}")
                 end
                 ::FreeBSD::Privsep::Codec.decode(__frame.payload, Rpc{{ mname.camelcase }}Response)
-                IO::FileDescriptor.new(handle: __frame.fds.first)
+                IO::FileDescriptor.new(handle: __frame.fds.first, blocking: true)
               {% else %}
                 unless __frame.fds.empty?
                   __frame.close_fds
@@ -362,7 +362,7 @@ module FreeBSD::Privsep
               {% fdi = 0 %}
               if __cb = @on_{{ ev[0] }}
                 {% for p in ev[1] %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
-                  __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
+                  __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}], blocking: true)
                   {% fdi += 1 %}
                 {% end %}{% end %}
                 {% fdi = 0 %}
@@ -432,7 +432,7 @@ module FreeBSD::Privsep
               end
               {% fdi = 0 %}
               {% for p in params %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
-                __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
+                __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}], blocking: true)
                 {% fdi += 1 %}
               {% end %}{% end %}
               {% fdi = 0 %}

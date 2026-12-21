@@ -89,7 +89,7 @@ module FreeBSD::Privsep
           keep_only(name, pairs)
           {% if flag?(:freebsd) %}
             title = "#{String.new(LibC.getprogname)}.#{name}"
-            LibC.setproctitle("- %s", title.to_unsafe)
+            LibC.setproctitle("-%s", title.to_unsafe)
           {% end %}
           yield
           0

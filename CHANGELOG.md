@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.4] - 2026-12-21
+
+### Fixed
+
+- Privsep `service`: descriptors received by a handler or an event callback are wrapped as blocking, so a
+  device (a zvol, a tty) no longer fails with ENOTTY from Crystal's `fcntl(O_NONBLOCK)`.
+- Helper process titles no longer start with a blank (`setproctitle("-%s", ...)`).
+
 ## [15.2.3] - 2026-12-21
 
 ### Fixed

@@ -283,7 +283,7 @@ module FreeBSD::Casper
           _helper_sock = UNIXSocket.new(fd: FreeBSD::Casper::Helper.helper_fds[{{ name }}],
                                         type: Socket::Type::STREAM)
           {% unless name.empty? %}
-            LibC.setproctitle("- %s", (String.new(LibC.getprogname) + ".{{ name.id }}").to_unsafe)
+            LibC.setproctitle("-%s", (String.new(LibC.getprogname) + ".{{ name.id }}").to_unsafe)
           {% end %}
           _server = FreeBSD::Casper::Helper::Server(FreeBSD::Casper::Codec::NVList).new(_helper_sock)
           {{ block.args[0].id }} = _server
@@ -380,7 +380,7 @@ module FreeBSD::Casper
         {% if flag?(:freebsd) || flag?(:dragonfly) %}
           progname = String.new(LibC.getprogname)
           title = name.empty? ? "#{progname}.helper" : "#{progname}.#{name}"
-          LibC.setproctitle("- %s", title.to_unsafe)
+          LibC.setproctitle("-%s", title.to_unsafe)
         {% end %}
         helper_sock = UNIXSocket.new(fd: helper_fd, type: Socket::Type::STREAM)
         # Force blocking: the child has no event loop, so reads must block in-kernel.
@@ -418,7 +418,7 @@ module FreeBSD::Casper
         {% if flag?(:freebsd) || flag?(:dragonfly) %}
           progname = String.new(LibC.getprogname)
           title = name.empty? ? "#{progname}.helper" : "#{progname}.#{name}"
-          LibC.setproctitle("- %s", title.to_unsafe)
+          LibC.setproctitle("-%s", title.to_unsafe)
         {% end %}
         server = Server(C).new(helper_sock)
         begin
