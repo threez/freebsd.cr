@@ -1,5 +1,6 @@
 require "./api"
 require "../../safe_fs"
+require "../../capsicum/directory"
 
 module FreeBSD::Services::Unbound
   # Answers `Api` by driving a `FreeBSD::Unbound::Control` and, for
@@ -15,7 +16,8 @@ module FreeBSD::Services::Unbound
   # - *max_ttl*, *max_records*: the largest TTL, and the most records that may
   #   exist below the allowed suffixes at once.
   # - *persist_dir*: a directory descriptor (the conf.d directory) opened by
-  #   the launcher; `persist` / `unpersist` are denied without it.
+  #   the launcher, an `IO::FileDescriptor` or the `Capsicum::Directory` of a
+  #   `directory` directive; `persist` / `unpersist` are denied without it.
   # - *status*, *reload*: allow the commands of that name.
   #
   # The control channel is built by the launcher before the process drops
@@ -38,7 +40,7 @@ module FreeBSD::Services::Unbound
                    zone_types : Enumerable(::FreeBSD::Unbound::ZoneType) = [::FreeBSD::Unbound::ZoneType::Static],
                    @max_ttl : Int32 = 86_400,
                    @max_records : Int32 = 1000,
-                   @persist_dir : IO::FileDescriptor? = nil,
+                   @persist_dir : (IO::FileDescriptor | ::FreeBSD::Capsicum::Directory)? = nil,
                    @status : Bool = false,
                    @reload : Bool = false)
       @zones = zones.map { |zone| ::FreeBSD::Unbound::Record.fqdn(zone).downcase }.uniq!
@@ -94,10 +96,10 @@ module FreeBSD::Services::Unbound
       @lock.synchronize { control(&.local_zone_remove(owner)) }
     end
 
-    def list_local_data : Items(RecordData)
+    def list_local_data : Array(RecordData)
       deny("list_local_data", "") if @zones.empty?
       records = control { |control| owned_records(control.list_local_data) }
-      Items.new(records.map { |record| RecordData.from(record) })
+      records.map { |record| RecordData.from(record) }
     end
 
     def reload : Nil

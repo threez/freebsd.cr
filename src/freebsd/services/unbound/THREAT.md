@@ -18,6 +18,7 @@ The client is a less trusted process (a provisioning agent, a tenant-facing API)
 - `persist`/`unpersist` only touch a regular file that starts with the library header (`NotManaged` otherwise), so an administrator's `lab.conf` or a planted symlink is neither overwritten nor deleted. An unchanged file is not rewritten.
 - The control channel is a descriptor-relative `connectat(2)` (or a given connected socket), so the process needs no path access and runs in capability mode. The details of a control failure are logged by the service and the client only sees `Unreachable` or the declared `CommandFailed` (unbound's own `error ...` line).
 - Every denied call is a handler error charged to the edge's `error_budget` / `error_rate`.
+- **Typed wire, benign refusals.** Records, status and listings cross as `Privsep::Fields` types (`Array`, `Hash`): the old hand-made list encoding is gone. `Denied`, `Invalid`, `LimitExceeded`, `NoSuchZone` and `NotManaged` are *benign* (no error budget spent; rate and in-flight limits still apply). As a graph process it holds exactly two descriptors (`CAP_CONNECTAT` on the control directory; the conf.d directory with create/write/rename/unlink rights, narrowed with the `:renameat_source` / `:renameat_target` rights) and is in capability mode (spec: `unbound_launch_spec.cr`).
 
 ## Residual risks
 

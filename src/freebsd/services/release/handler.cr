@@ -22,13 +22,6 @@ module FreeBSD::Services::Release
     private class HostDenied < Exception
     end
 
-    ARCHS = {"amd64" => ::FreeBSD::Release::Arch::Amd64, "aarch64" => ::FreeBSD::Release::Arch::Aarch64,
-             "riscv64" => ::FreeBSD::Release::Arch::Riscv64}
-    FLAVORS      = {"plain" => ::FreeBSD::Release::Flavor::Plain, "cloudinit" => ::FreeBSD::Release::Flavor::CloudInit}
-    FILE_SYSTEMS = {"ufs" => ::FreeBSD::Release::Fs::Ufs, "zfs" => ::FreeBSD::Release::Fs::Zfs}
-    FORMATS      = {"raw" => ::FreeBSD::Release::DiskFormat::Raw, "qcow2" => ::FreeBSD::Release::DiskFormat::Qcow2,
-                    "vhd" => ::FreeBSD::Release::DiskFormat::Vhd, "vmdk" => ::FreeBSD::Release::DiskFormat::Vmdk}
-
     getter mirrors : Array(String)
     @hosts : Array(String)
     @url_check : ::FreeBSD::Release::UrlCheck
@@ -122,12 +115,8 @@ module FreeBSD::Services::Release
     # The image of *spec*, after the allow-lists.
     private def image_for(spec : ImageSpec) : ::FreeBSD::Release::Image
       check_allowed(spec.version, spec.branch)
-      arch = ARCHS[spec.arch]? || raise Api::Denied.new(what: "arch")
-      flavor = FLAVORS[spec.flavor]? || raise Api::Denied.new(what: "flavor")
-      fs = FILE_SYSTEMS[spec.fs]? || raise Api::Denied.new(what: "fs")
-      format = FORMATS[spec.format]? || raise Api::Denied.new(what: "format")
       begin
-        ::FreeBSD::Release::Image.new(spec.version, spec.branch, arch, flavor, fs, format, mirror_for(spec))
+        ::FreeBSD::Release::Image.new(spec.version, spec.branch, spec.arch, spec.flavor, spec.fs, spec.format, mirror_for(spec))
       rescue ::FreeBSD::Release::ParseError
         raise Api::Denied.new(what: "version")
       end
@@ -135,8 +124,9 @@ module FreeBSD::Services::Release
 
     # The configured mirror *spec* names (the first one when it names none).
     private def mirror_for(spec : ImageSpec) : String
-      return @mirrors.first? || raise Api::Denied.new(what: "mirror") if spec.mirror.empty?
-      wanted = spec.mirror.chomp('/')
+      mirror = spec.mirror
+      return @mirrors.first? || raise Api::Denied.new(what: "mirror") unless mirror
+      wanted = mirror.chomp('/')
       @mirrors.find { |known| known == wanted } || raise Api::Denied.new(what: "mirror")
     end
 

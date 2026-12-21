@@ -85,6 +85,10 @@ module FreeBSD::Capsicum
       Connectat = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000010000000000_u64)
       Symlinkat = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000008000000_u64)
       Unlinkat  = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000010000000_u64)
+      # `renameat(2)` needs the source right on the directory of the old name
+      # and the target right on the directory of the new one.
+      RenameatSource = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000004000000_u64)
+      RenameatTarget = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000040000000000_u64)
 
       # Index 1 rights (bits per <sys/capsicum.h>).
       Event        = (1_u64 << 58) | 0x0000000000000020_u64

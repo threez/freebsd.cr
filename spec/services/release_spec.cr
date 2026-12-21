@@ -122,7 +122,7 @@ describe "FreeBSD::Services::Release" do
           client = svc_rel_client(svc_rel_server(base))
           client.image_url(svc_rel_spec).should eq("#{base}#{SVC_REL_DIR}/#{SVC_REL_NAME}")
           client.image_url(svc_rel_spec(mirror: base + "/")).should eq("#{base}#{SVC_REL_DIR}/#{SVC_REL_NAME}")
-          client.image_url(svc_rel_spec(flavor: "cloudinit", fs: "zfs", format: "qcow2")).should end_with("FreeBSD-15.2-RELEASE-amd64-BASIC-CLOUDINIT-zfs.qcow2.xz")
+          client.image_url(svc_rel_spec(flavor: FreeBSD::Release::Flavor::CloudInit, fs: FreeBSD::Release::Fs::Zfs, format: FreeBSD::Release::DiskFormat::Qcow2)).should end_with("FreeBSD-15.2-RELEASE-amd64-BASIC-CLOUDINIT-zfs.qcow2.xz")
           mirror.hits.should be_empty
         end
       end
@@ -207,7 +207,7 @@ describe "FreeBSD::Services::Release" do
           svc_rel_tmpdir do |dir|
             client = svc_rel_client(svc_rel_server(base))
             directory = File.open(dir)
-            expect_raises(SR::Api::DownloadFailed) { client.fetch(svc_rel_spec(arch: "riscv64"), directory, true) }.status.should eq(404)
+            expect_raises(SR::Api::DownloadFailed) { client.fetch(svc_rel_spec(arch: FreeBSD::Release::Arch::Riscv64), directory, true) }.status.should eq(404)
             directory.close
           end
         end
@@ -291,11 +291,7 @@ describe "FreeBSD::Services::Release" do
             denied.call("version", SR::ImageSpec.release("16.0"))
             denied.call("version", SR::ImageSpec.release("15.2.1"))
             denied.call("version", SR::ImageSpec.release("115.20"))
-            denied.call("branch", SR::ImageSpec.new("15.2", "CURRENT", "amd64", "plain", "ufs", "raw", ""))
-            denied.call("arch", svc_rel_spec(arch: "sparc64"))
-            denied.call("flavor", svc_rel_spec(flavor: "x"))
-            denied.call("fs", svc_rel_spec(fs: "ntfs"))
-            denied.call("format", svc_rel_spec(format: "iso"))
+            denied.call("branch", SR::ImageSpec.new("15.2", "CURRENT", FreeBSD::Release::Arch::Amd64, FreeBSD::Release::Flavor::Plain, FreeBSD::Release::Fs::Ufs, FreeBSD::Release::DiskFormat::Raw, nil))
             directory.close
             mirror.hits.should be_empty
             Dir.children(dir).should be_empty

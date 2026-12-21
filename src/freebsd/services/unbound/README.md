@@ -21,12 +21,12 @@ client and `SU::Server` the handler.
 
 | Command | Arguments | Returns | Allowed when |
 | --- | --- | --- | --- |
-| `status` | | `StatusInfo(version, pid, running?, fields)` | `status: true` |
+| `status` | | `StatusInfo(version, pid : UInt32?, running?, fields : Hash(String, String))` | `status: true` |
 | `local_data` | `RecordData(name, ttl, type, rdata)` | | name below a suffix, type in `record_types`, `ttl <= max_ttl`, below `max_records` |
 | `local_data_remove` | `name` | | name below a suffix |
 | `local_zone` | `name`, `type` (`"static"`, ...) | | name below a suffix, type in `zone_types` |
 | `local_zone_remove` | `name` | | name below a suffix |
-| `list_local_data` | | `Items(RecordData)` | `zones` not empty; only records below a suffix |
+| `list_local_data` | | `Array(RecordData)` | `zones` not empty; only records below a suffix |
 | `reload` | | | `reload: true` |
 | `persist` | `zone` | `Bool` (the file changed) | `persist_dir` given, name below a suffix |
 | `unpersist` | `zone` | `Bool` (a file was removed) | same |
@@ -49,9 +49,11 @@ line breaks, NUL and a trailing backslash but does not check the data against
 the type. Names are normalized to a lower case fqdn.
 
 Errors (declared): `Denied (command, what)`, `Invalid (what)`,
-`LimitExceeded (limit)`, `CommandFailed (command, response)` (unbound
-answered `error ...`), `Unreachable` (control socket), `NoSuchZone (zone)`,
-`NotManaged (file)`, `PersistFailed (file)`.
+`LimitExceeded (limit)`, `NoSuchZone (zone)` and `NotManaged (file)` are
+*benign* (expected refusals: they do not spend the client's error budget);
+`CommandFailed (command, response)` (unbound answered `error ...`),
+`Unreachable` (control socket) and `PersistFailed (file)` count as ordinary
+errors.
 
 ## Limits (default: deny everything)
 
@@ -89,7 +91,36 @@ The service **runs in capability mode**. The launcher opens, before
    `renameat` source and target, `unlinkat`; the spec uses a descriptor with
    all rights).
 
-The spec runs the whole handler inside `in_sandbox_child` after
+As a graph process (`spec/services/fixtures/unbound_launch.cr`):
+
+```crystal
+FreeBSD::Sandbox.define do
+  talks_to :unbound
+  process :unbound do
+    directory "ctl", "/var/run", rights: [:connectat]
+    directory "conf", "/var/unbound/conf.d",
+      rights: [:create, :read, :write, :fchmod, :fsync, :unlinkat, :renameat_source, :renameat_target]
+    serves FreeBSD::Services::Unbound::Api, with: -> {
+      FreeBSD::Services::Unbound::Server.new(
+        FreeBSD::Unbound::Control.at(FreeBSD::Sandbox::Processes::Unbound.ctl.fd, "local_unbound.ctl"),
+        zones: ["lab.example"], record_types: ["A", "AAAA", "TXT"],
+        persist_dir: FreeBSD::Sandbox::Processes::Unbound.conf, status: true)
+    }
+    user "unbound-admin" # after the directories are open
+  end
+end
+```
+
+(`:renameat_source` / `:renameat_target` are the rights `SafeFS.replace_file`
+needs; `FreeBSD::Sandbox::Processes::Unbound.conf` is a `Capsicum::Directory`,
+accepted by `persist_dir:` as well as an `IO::FileDescriptor`.) As a
+standalone daemon the same `Server` runs under `Privsep::Daemon.run(Api,
+-> { Server.new(...) }, socket: ..., allow_uids: [...])`; build the `Control`
+there with `Control.new(path)` (the daemon is not in capability mode unless
+you enter it after `start`).
+
+The in-process spec runs the whole handler inside `in_sandbox_child` after
+
 `Capsicum.sandbox!`: every command and `persist`/`unpersist` work, opening
 the control socket by path (`Control.new(path)`) fails with `ConnectionError`
 and opening a file by path fails with `File::Error`.
@@ -112,6 +143,14 @@ persist/unpersist (unchanged file, sub-zones, foreign file, symlink,
 permissions), `Control.connected`, and the capability-mode run described
 above. Against a real `local_unbound` only a root run could show the
 protocol; the existing `spec/unbound` root specs cover `Control` itself.
+
+`spec/services/unbound_launch_spec.cr` starts the graph above as a built
+fixture (a fake unbound control socket lives in the spec process): the
+process is in capability mode, `status`, `local_zone`, `local_data`,
+`list_local_data`, `persist` / `unpersist` and `reload` work through the two
+descriptors, and a name outside the suffix is `Denied`. A second example
+serves the same handler through `Privsep::Daemon` on a temporary socket and
+shows that 200 denied calls do not trap the client.
 
 ## Security
 

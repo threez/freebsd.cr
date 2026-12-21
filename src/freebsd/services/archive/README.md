@@ -22,19 +22,23 @@ itself.
 | `read_entry` | `input`, `path : String`, `output : IO::FileDescriptor`, `max_bytes : UInt64` | bytes written (`UInt64`) | first regular file called `path`; data goes to `output` |
 | `decompress` | `input`, `output`, `filter : String`, `max_bytes : UInt64` | bytes written | one raw compressed stream; `filter` is the compression the input must have |
 
-`EntryInfo` carries `path`, `kind` (`type` gives the `Archive::EntryType`),
-`size` (`size?` is nil when the format stores none), `mode`, `mtime`, `uid`,
+`EntryInfo` (a `Privsep::Fields` record: nothing is encoded by hand) carries
+`path`, `type` (the `Archive::EntryType` enum, sent by member name), `size`
+(`Int64?`, nil when the format stores none), `mode`, `mtime` (a `Time`), `uid`,
 `gid`, `uname`, `gname`, `symlink_target`: the header as the archive says it
 (raw: absolute paths, `..` and setuid bits are passed on; the consumer must
 sanitise before it extracts).
 
-Declared errors (the only ones whose content crosses the edge):
+Declared errors (the only ones whose content crosses the edge). *Benign*
+errors are expected refusals: they do not spend the client's `error_budget` /
+`error_rate` (the rate and in-flight limits still apply). `BadArchive` is not
+benign on purpose: a client that keeps feeding it garbage is trapped.
 
 | Error | Meaning |
 | --- | --- |
-| `FilterDenied(filter)` | the compression is not in the handler's allow-list |
-| `LimitExceeded(what)` | `entries`, `total_bytes`, `entry_bytes`, `output`, `path` or `max_entries` (a page size of 0) |
-| `NotFound(path)` | no regular file of that path |
+| `FilterDenied(filter)` | the compression is not in the handler's allow-list (benign) |
+| `LimitExceeded(what)` | `entries`, `total_bytes`, `entry_bytes`, `output`, `path` or `max_entries` (a page size of 0) (benign) |
+| `NotFound(path)` | no regular file of that path (benign) |
 | `BadArchive` | corrupt, truncated or unknown archive or compression, or not the compression named |
 | `OutputFailed` | writing `output` failed |
 
@@ -75,15 +79,18 @@ bytes written to `output`.
 
 ## Starting it
 
-As a process of a graph (the recommended way): the process gets the edge to
-its client, the handler is built after `cap_enter`, and nothing else is
-needed because the service opens nothing:
+**As a process of a graph** (the recommended way): the handler is built by a
+factory after `cap_enter`, and nothing else is needed because the service
+opens nothing. An empty configuration allows nothing, so give the limits:
 
 ```crystal
 FreeBSD::Sandbox.define do
   talks_to :archive
   process :archive do
-    serves FreeBSD::Services::Archive::Api, with: MyArchive
+    serves FreeBSD::Services::Archive::Api, with: -> {
+      FreeBSD::Services::Archive::Server.new(filters: ["xz", "zstd", "gzip"], max_entries: 100_000,
+        max_entry_bytes: 1_u64 << 30, max_total_bytes: 4_u64 << 30)
+    }
     user "nobody", chroot: "/var/empty"
   end
 end
@@ -91,10 +98,26 @@ end
 archive = FreeBSD::Sandbox.archive # Api::Client
 ```
 
-`with:` calls `Handler.new` with no arguments, so a configured service is a
-subclass as above. As a standalone daemon on a Unix socket: the privsep
-standalone-daemon support serves the same `Api`/`Server` (see
-[privsep](../../privsep/README.md)).
+(`with: Server, args: {filters: [...], ...}` does the same without a proc.)
+`spec/services/archive_launch_spec.cr` builds such a graph as a fixture
+(`spec/services/fixtures/archive_launch.cr`) and shows the process is in
+capability mode (`File.open("/etc/passwd")` fails in it) while `list`,
+`read_entry` and `decompress` work on the descriptors main sends.
+
+**As a standalone daemon** on a Unix socket, one handler per client:
+
+```crystal
+FreeBSD::Privsep::Daemon.run(FreeBSD::Services::Archive::Api,
+  -> { FreeBSD::Services::Archive::Server.new(filters: ["xz"], max_entries: 100_000,
+         max_entry_bytes: 1_u64 << 30, max_total_bytes: 4_u64 << 30) },
+  socket: "/var/run/archive/archive.sock", allow_uids: [1001])
+
+client = FreeBSD::Services::Archive::Api::Client.connect("/var/run/archive/archive.sock")
+```
+
+The daemon itself is an ordinary process: to confine it, call
+`Capsicum.sandbox!` after `Daemon#start` (descriptors are what the clients
+send), or run it as the graph process above.
 
 The client opens the descriptors:
 

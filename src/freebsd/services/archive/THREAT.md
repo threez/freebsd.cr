@@ -23,6 +23,7 @@ The client is trusted to pick the descriptors, but not to be honest about sizes:
 - **No leakage through errors.** Only declared errors with fixed fields cross; the libarchive message (which can contain attacker-chosen path text) does not. An undeclared exception reaches the client as `internal error`.
 - **Wire decoding is defensive** (privsep codec): integers are range checked, types checked, descriptors counted per command.
 - **Output descriptor only.** The service never creates, truncates or renames anything: it writes at the current position of the descriptor it was given.
+- **Typed wire, benign refusals.** Entries and pages cross as `Privsep::Fields` records (enum by name, `Time`, `Array`): no hand-written codec, and the decoder's count cap (`Codec::MAX_ITEMS`) bounds a page. `FilterDenied`, `LimitExceeded` and `NotFound` are *benign*: they do not spend the client's error budget (rate and in-flight limits still apply). `BadArchive` is not benign: a client that feeds the parser garbage is trapped after the budget. Launched as a `Sandbox.define` process the service is in capability mode (spec: `archive_launch_spec.cr` probes it from inside); as a `Privsep::Daemon` it is an ordinary process unless the operator calls `Capsicum.sandbox!` after `start`.
 
 ## Residual risks
 

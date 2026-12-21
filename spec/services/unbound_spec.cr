@@ -106,18 +106,18 @@ describe "FreeBSD::Services::Unbound" do
       client.status.running?.should be_true
       client.status.pid.should eq(77)
       client.status.version.should eq("1.2.3")
-      client.status.fields.map(&.key).should contain("uptime")
+      client.status.fields.keys.should contain("uptime")
       client.local_zone("lab.example", "static")
       client.local_data(rec("Web.Lab.Example", "A", "10.0.0.5"))
       client.local_data(rec("lab.example", "MX", "10 mail.lab.example"))
       client.local_data(rec("t.lab.example", "TXT", %(it's "x")))
       memory.zones.should eq({"lab.example." => "static"})
       memory.data.should contain("web.lab.example. 300 IN A 10.0.0.5")
-      listed = client.list_local_data.items
+      listed = client.list_local_data
       listed.map(&.type).sort!.should eq(["A", "MX", "TXT"])
       listed.find!(&.type.==("A")).rdata.should eq("10.0.0.5")
       client.local_data_remove("web.lab.example")
-      client.list_local_data.items.map(&.type).sort!.should eq(["MX", "TXT"])
+      client.list_local_data.map(&.type).sort!.should eq(["MX", "TXT"])
       client.reload
       memory.reloads.should eq(1)
       client.local_zone_remove("lab.example")
@@ -184,7 +184,7 @@ describe "FreeBSD::Services::Unbound" do
     memory.data << "lab.example.evil.com. 3600 IN A 10.8.8.8"
     with_fake_unbound(memory.handler) do |fake|
       client = unbound_client(configured(UB::Control.new(fake.path)))
-      client.list_local_data.items.map(&.name).should eq(["web.lab.example."])
+      client.list_local_data.map(&.name).should eq(["web.lab.example."])
     end
   end
 
@@ -314,7 +314,7 @@ describe "FreeBSD::Services::Unbound" do
           client.status.running?.should be_true
           client.local_zone("lab.example", "static")
           client.local_data(rec("web.lab.example", "A", "10.0.0.5"))
-          client.list_local_data.items.size.should eq(1)
+          client.list_local_data.size.should eq(1)
           client.persist("lab.example").should be_true
           client.persist("lab.example").should be_false
           client.local_data_remove("web.lab.example")

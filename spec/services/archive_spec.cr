@@ -93,7 +93,6 @@ describe "FreeBSD::Services::Archive" do
         by["dir"].mode.should eq(0o750_u32)
         by["dir/a.txt"].file?.should be_true
         by["dir/a.txt"].size.should eq(6)
-        by["dir/a.txt"].size?.should eq(6)
         by["dir/a.txt"].mode.should eq(0o640_u32)
         (Time.utc - by["b.txt"].mtime).should be < 1.minute
         by["link"].symlink?.should be_true
