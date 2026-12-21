@@ -88,8 +88,7 @@ module FreeBSD::Privsep
           @@pds.try &.clear
           keep_only(name, pairs)
           {% if flag?(:freebsd) %}
-            title = "#{String.new(LibC.getprogname)}.#{name}"
-            LibC.setproctitle("-%s", title.to_unsafe)
+            LibC.setproctitle("%s", name.to_unsafe) # "<progname>: <name>", like libcasper
           {% end %}
           yield
           0

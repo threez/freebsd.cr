@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.5] - 2026-12-21
+
+### Changed
+
+- Helper and graph process titles follow libcasper: `<progname>: <name>` (`setproctitle("%s", name)`),
+  instead of the hand-built `<progname>.<name>` of 15.2.4.
+
 ## [15.2.4] - 2026-12-21
 
 ### Fixed
