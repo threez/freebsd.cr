@@ -564,7 +564,7 @@ An interface can be moved into a vnet jail, where it disappears from the
 host, and reclaimed later. This works together with `freebsd/jail`:
 
 ```crystal
-require "freebsd/jail"
+require "freebsd/jail/all"
 require "freebsd/net"
 
 host_side, jail_side = FreeBSD::Net.epair
