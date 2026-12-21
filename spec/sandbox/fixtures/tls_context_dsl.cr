@@ -22,6 +22,7 @@
 require "http/client"
 
 require "../../../src/freebsd/sandbox"
+require "../../../src/freebsd/sandbox/tls"
 require "../../../src/freebsd/casper/net"
 require "../../../src/freebsd/casper/integrate/net"
 require "../../../src/freebsd/casper/integrate/dns"

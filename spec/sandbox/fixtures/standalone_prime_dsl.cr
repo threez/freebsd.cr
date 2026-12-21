@@ -8,6 +8,7 @@
 # no-op rather than a double-build or a raise.
 
 require "../../../src/freebsd/sandbox"
+require "../../../src/freebsd/sandbox/tls"
 
 FreeBSD::Sandbox.prime_tz_data!
 FreeBSD::Sandbox.prime_tls_context!

@@ -1,3 +1,6 @@
+require "../host"
+require "../procstat"
+
 module FreeBSD::Host
   # CPU and memory of one process at a sample (`ProcessSampler#sample`).
   record ProcessUsage,

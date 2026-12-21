@@ -1,4 +1,5 @@
 require "./api"
+require "../../host/process"
 
 module FreeBSD::Services::Host
   # Answers `Api` from the in-process `FreeBSD::Host` code.

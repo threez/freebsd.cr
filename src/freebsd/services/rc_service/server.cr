@@ -46,7 +46,7 @@ module FreeBSD::Services::RcService
     @limit = ::FreeBSD::Privsep::Allow(String).unrestricted
 
     def initialize(*, @services : Array(String) = [] of String, @actions : Array(String) = [] of String,
-                   @force : Bool = false, @jail : ::FreeBSD::Jail::Handle? = nil, @root : String? = nil,
+                   @force : Bool = false, @jail : ::FreeBSD::RC::Target? = nil, @root : String? = nil,
                    @trusted_root : Bool = false, @max_output : Int32 = DEFAULT_MAX_OUTPUT)
       @actions.each { |action| raise ArgumentError.new("unknown action #{action.inspect}") unless ACTIONS.includes?(action) }
       if (path = @root) && path != "/" && @jail.nil? && !@trusted_root

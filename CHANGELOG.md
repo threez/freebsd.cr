@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.10] - 2026-12-21
+
+### Changed (breaking for code that relied on implicit loading)
+
+- Modules no longer load heavier modules they only integrate with. The
+  integration is there once you also require the other module:
+  - `freebsd/kqueue` no longer loads `freebsd/jail`; `Kqueue#watch_jail` and
+    `#watch_jail_descriptor` come with `require "freebsd/jail"`.
+  - `freebsd/rc` no longer loads `freebsd/jail`; `RC::Service`'s `jail:` takes
+    any `RC::Target`, which `Jail::Handle` is once `freebsd/jail` is required.
+  - `freebsd/procstat` no longer loads `freebsd/rctl`; `Procstat::Process#rctl`
+    needs `require "freebsd/procstat/rctl"` (also loaded by `freebsd/jail`).
+  - `freebsd/host` no longer loads `freebsd/procstat`; `Host::ProcessSampler`
+    needs `require "freebsd/host/process"`.
+  - `freebsd/devd` no longer loads `freebsd/rctl`; `Devd::RctlEvent` and
+    `#each_rctl` need `require "freebsd/devd/rctl"`.
+  - `freebsd/sandbox` no longer compiles the HTTP client and OpenSSL; the
+    `tls_context` directive, `Sandbox.prime_tls_context!` and
+    `.http_client_builder` need `require "freebsd/sandbox/tls"`.
+  - `freebsd/services/pkg` no longer loads `freebsd/jail`; a jail target needs
+    `require "freebsd/jail"` (a clear error is raised otherwise).
+
+### Added
+
+- `spec/require_policy_spec.cr` guards the module layering: it checks which
+  modules a bare require pulls in. See "Module layering" in the README.
+
 ## [15.2.9] - 2026-12-21
 
 ### Fixed

@@ -1,6 +1,7 @@
 require "../spec_helper"
 require "file_utils"
 require "../../src/freebsd/procstat"
+require "../../src/freebsd/procstat/rctl"
 
 # Root (CI) runs look at other users' processes and jails; other runs look
 # at their own processes.

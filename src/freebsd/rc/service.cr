@@ -1,12 +1,20 @@
-require "../jail"
-
 module FreeBSD::RC
+  # Somewhere an rc script can run besides the host and a chroot: today a
+  # jail (`FreeBSD::Jail::Handle` includes this once `freebsd/jail` is
+  # required; this module does not load jail itself). Needs the root of the
+  # target as seen from the host and a way to run one command in it.
+  module Target
+    abstract def path : String
+    abstract def run_script(command : String, args : Array(String), env : Hash(String, String),
+                            output : IO, error : IO) : ::Process::Status
+  end
+
   # An rc script, driven like service(8): the script in `/etc/rc.d` or the
   # `local_startup` directories (`/usr/local/etc/rc.d`) is run with the
   # action as its argument. Nothing about pids is re-implemented; the
   # script decides.
   #
-  # With `jail:` the script runs inside that jail (`Jail::Handle#run`) and
+  # With `jail:` (a `Target`, e.g. a `Jail::Handle`) the script runs inside that jail and
   # files are looked up under the jail's path; with `root:` alone it would
   # run under `chroot(8)`, which is *not* a confinement for a root process,
   # so running it raises `UntrustedRootError` unless *trusted_root* is true
@@ -79,7 +87,7 @@ module FreeBSD::RC
 
     getter name : String
     getter root : String
-    getter jail : Jail::Handle?
+    getter jail : Target?
     # Whether scripts of a non-host `root:` may run under chroot on the host.
     getter? trusted_root : Bool
     # The most bytes of standard output and of standard error that are kept
@@ -87,7 +95,7 @@ module FreeBSD::RC
     # its output is dropped after the limit (`Result#truncated?`).
     getter max_output : Int32?
 
-    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil, *, @trusted_root : Bool = false,
+    def initialize(@name : String, root : String? = nil, @jail : Target? = nil, *, @trusted_root : Bool = false,
                    @max_output : Int32? = nil)
       Conf.check_service(@name)
       @root = root || @jail.try(&.path) || "/"
@@ -166,7 +174,7 @@ module FreeBSD::RC
       stderr = Capture.new(@max_output)
       env = {"PATH" => PATH, "HOME" => "/", "TERM" => ENV["TERM"]? || "dumb"}
       status = if jail = @jail
-                 jail.run(path, argv, env: env, clear_env: true, output: stdout, error: stderr)
+                 jail.run_script(path, argv, env, stdout, stderr)
                elsif @root == "/"
                  ::Process.run(path, argv, env: env, clear_env: true, output: stdout, error: stderr)
                else

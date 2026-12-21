@@ -40,7 +40,7 @@ kq.close
 | `watch_signal(signal, ignore:)` | `EVFILT_SIGNAL` | `count` deliveries since the last report |
 | `watch_vnode(file / fd / path, events)` | `EVFILT_VNODE` | `vnode_events`: write, delete, rename, attrib, link, revoke and 15's open / close / close-write / read |
 | `timer(id, interval, one_shot:)` | `EVFILT_TIMER` | `count` expirations (nanosecond resolution) |
-| `watch_jail(jid or handle, events)` | `EVFILT_JAIL` / `EVFILT_JAILDESC` | `event.jail`, the same `FreeBSD::Jail::Notification` as `Jail::Watcher` |
+| `watch_jail(jid or handle, events)` (after `require "freebsd/jail"`) | `EVFILT_JAIL` / `EVFILT_JAILDESC` | `event.jail`, the same `FreeBSD::Jail::Notification` as `Jail::Watcher` |
 | `user(id)` / `trigger(id)` | `EVFILT_USER` | wake a waiter from any fiber or thread |
 
 Every call takes a `tag:` (an integer returned in `Event#tag`), so a

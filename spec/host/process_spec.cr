@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../../src/freebsd/host/process"
 
 private alias H = FreeBSD::Host
 

@@ -315,6 +315,16 @@ dependencies:
 
 then `shards install`.
 
+## Module layering
+
+Requiring a module does not load heavier modules it merely integrates with.
+Lower layers never require higher ones; a feature spanning two modules lives
+in a bridge file of the higher one (`freebsd/jail` adds `Kqueue#watch_jail`,
+`RC::Target` for jail handles, `Procstat::Process#rctl`). Optional pieces are
+separate requires (`freebsd/host/process`, `freebsd/devd/rctl`,
+`freebsd/sandbox/tls`, `freebsd/procstat/rctl`). `spec/require_policy_spec.cr`
+enforces this, so a program that does not use jails does not compile jail.
+
 ## Sub-libraries
 
 See each sub-library's README for full API documentation and examples:

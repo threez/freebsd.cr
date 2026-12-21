@@ -1,6 +1,7 @@
 require "../spec_helper"
 require "file_utils"
 require "../../src/freebsd/devd"
+require "../../src/freebsd/devd/rctl"
 
 DEVD_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0
 

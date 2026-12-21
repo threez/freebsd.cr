@@ -57,3 +57,6 @@ require "./jail/spec"
 require "./jail/enter"
 require "./jail/watch"
 require "./jail/throttle"
+require "./procstat/rctl" # Procstat::Process#rctl
+require "./jail/rc"       # RC::Service in a jail (the rc module itself does not load jail)
+require "./jail/kqueue"   # Kqueue#watch_jail (the kqueue module itself does not load jail)
