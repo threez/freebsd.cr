@@ -180,7 +180,7 @@ module FreeBSD::Jail
             unless @@diag_done
               @@diag_done = true
               STDERR.puts "JAILDIAG attach jid=#{jid} errno=#{errno}"
-              {"/usr/sbin/jls" => ["-v"], "/bin/ps" => ["-axo", "pid,ppid,jid,uid,stat,flags,flags2,command"],
+              {"/usr/sbin/jls" => ["-d", "-v"], "/usr/bin/rctl" => [] of String, "/usr/bin/cpuset" => ["-g"], "/usr/bin/limits" => [] of String, "/usr/bin/procstat" => ["-f", ::Process.pid.to_s], "/bin/ps" => ["-axo", "pid,ppid,jid,uid,stat,flags,flags2,command"],
                "/sbin/sysctl" => ["security.jail", "kern.securelevel", "security.mac"],
                "/sbin/kldstat" => [] of String, "/usr/sbin/ugidfw" => ["list"], "/usr/bin/id" => [] of String}.each do |cmd, args|
                 STDERR.puts "JAILDIAG $ #{cmd} #{args.join(' ')}"
