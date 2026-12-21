@@ -348,8 +348,13 @@ A compromised sandboxed caller cannot choose its identity: for every
 user range 32768..65535 are accepted by default (so the sandbox cannot write
 kernel events such as login); narrow it further with
 `register_audit_helper(events: [MyApp::AUE_X, ...])`. The `text`, `address`
-and `terminal` fields are still the client's own claims: the audit trail
-proves *which process* wrote a record, not that its text is true. Requests
+and `terminal` fields are still the client's own claims, but they are marked:
+every record starts with a helper-written text token
+(`audit-helper: client-pid=<pid> (kernel); ...`, the pid taken from the
+kernel) and every client `text` token is prefixed with `sandbox-client: `, so
+a text token without that prefix was not written by the client and a client
+cannot impersonate helper-written text. The audit trail proves *which process*
+wrote a record, not that its text is true. Requests
 are limited to 64 tokens and the helper bounds every field before it calls
 libbsm.
 
