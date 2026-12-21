@@ -49,6 +49,8 @@ module FreeBSD::PF
 
     def self.attr_string(io : IO, type : Int, value : String) : Nil
       FreeBSD::Netlink.attr_string(io, type, value)
+    rescue ex : FreeBSD::Netlink::InvalidError
+      raise InvalidError.new("netlink", ex.message || "NUL byte in string", Errno::EINVAL)
     end
 
     def self.attr_u8(io : IO, type : Int, value : UInt8) : Nil

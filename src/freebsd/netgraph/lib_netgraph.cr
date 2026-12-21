@@ -34,6 +34,12 @@
       cmdstr : UInt8[32]
     end
 
+    struct Pollfd
+      fd : LibC::Int
+      events : Int16
+      revents : Int16
+    end
+
     struct Nodeinfo
       name : UInt8[32]
       type : UInt8[32]
@@ -76,6 +82,8 @@
     fun NgSendData(ds : LibC::Int, hook : LibC::Char*, buf : UInt8*, len : LibC::SizeT) : LibC::Int
     fun NgRecvData(ds : LibC::Int, buf : UInt8*, len : LibC::SizeT, hook : LibC::Char*) : LibC::Int
     fun dup(fd : LibC::Int) : LibC::Int
+    fun fcntl(fd : LibC::Int, cmd : LibC::Int, ...) : LibC::Int
+    fun poll(fds : Pollfd*, nfds : LibC::UInt, timeout : LibC::Int) : LibC::Int
     fun NgSetDebug(level : LibC::Int) : LibC::Int
     fun NgSetErrLog(log : Void*, logx : Void*) : Void
   end

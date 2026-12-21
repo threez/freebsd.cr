@@ -67,7 +67,7 @@ describe "FreeBSD::Net::WireGuard (root)" do
       # A wg-quick file: keys and peers replace, Address and MTU apply.
       path = File.tempname("crwg", ".conf")
       other = WG::Key.generate
-      File.write(path, <<-CONF)
+      File.write(path, <<-CONF, perm: 0o600)
         [Interface]
         PrivateKey = #{other}
         ListenPort = 51902

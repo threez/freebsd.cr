@@ -320,6 +320,8 @@ end
 wg.update { remove_peer old_key }         # the same directives work in update/create
 wg.load_wireguard_config("/usr/local/etc/wireguard/wg0.conf")  # wg setconf
 wg.load_wireguard_config(path, replace: false)                  # wg addconf
+# A file with PrivateKey/PresharedKey must be mode 0600, owned by root or you, and not
+# a symlink, else InvalidError (check_permissions: false skips the mode/owner check).
 ```
 
 Configuration files are read by `WireGuard::Settings.parse` / `.load`:
@@ -476,6 +478,12 @@ FreeBSD::Net::PfSync.stats              # net.pfsync.stats, no root needed
 FreeBSD::Net::PfSync.stats.received("upd_c")
 ```
 
+**Security:** pfsync has no authentication or encryption of its own. Anyone
+who can send to the sync group (the default is the multicast group
+`224.0.0.240`, reachable by every host on the segment) can inject or
+delete states in the firewall. Run it on a dedicated back-to-back link or
+through IPsec (`syncpeer` over `enc0`), never on a shared network.
+
 The kernel replaces the whole configuration on every request and ignores
 a request that lacks `maxupdates`, `flags` or `version`, so changes are sent
 on top of the current settings. It also ignores errors in the sync peer
@@ -527,7 +535,15 @@ socket, a second socket is `BusyError` while peers exist; a peer id is
 (`ENOLINK`); notifications are polled (`pending` / `next_notification`),
 the kernel keeps 32; `stats.tunnel_bytes.output` and `transport_bytes.output`
 repeat the input counters (if_ovpn.c reads the received counter for both).
-Key material is only as long-lived as your `KeyDirection`s: call `wipe`.
+The library wipes the copies it makes while sending keys to the kernel
+(the packed buffer and libnv's own nvlist copy), but the `KeyDirection`
+keeps its own copy of the key (and Crystal strings holding a parsed config
+are never wiped): call `KeyDirection#wipe` as soon as the keys are
+installed, and do not expect the process memory to be free of keys.
+
+The cipher `none` (no encryption, no authentication) is refused unless
+`new_key` gets `allow_none: true`, so a cipher name that comes from a
+config file or a peer cannot silently turn the tunnel into plaintext.
 
 ## Jails
 

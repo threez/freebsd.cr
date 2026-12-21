@@ -10,27 +10,33 @@ lib LibNetlink
 end
 
 module FreeBSD::Netlink
-  AF_NETLINK      =     38
-  SOCK_RAW        =      3
-  NETLINK_ROUTE   =      0
-  NETLINK_GENERIC =     16
-  SOL_NETLINK     =    270
-  NETLINK_CAP_ACK =     10
-  NETLINK_EXT_ACK =     11
-  NLMSG_ERROR     =    0x2
-  NLMSG_DONE      =    0x3
-  NLM_F_REQUEST   =   0x01
-  NLM_F_ACK       =   0x04
-  NLM_F_REPLACE   =  0x100
-  NLM_F_EXCL      =  0x200
-  NLM_F_CREATE    =  0x400
-  NLM_F_APPEND    =  0x800
-  NLM_F_DUMP      =  0x300
-  NLM_F_ACK_TLVS  =  0x200
-  NLA_TYPE_MASK   = 0x3fff
+  AF_NETLINK = 38
+  SOCK_RAW   =  3
+  # OR-ed into a socket type: the descriptor is closed on exec.
+  SOCK_CLOEXEC    = 0x10000000
+  NETLINK_ROUTE   =          0
+  NETLINK_GENERIC =         16
+  SOL_NETLINK     =        270
+  NETLINK_CAP_ACK =         10
+  NETLINK_EXT_ACK =         11
+  NLMSG_ERROR     =        0x2
+  NLMSG_DONE      =        0x3
+  NLM_F_REQUEST   =       0x01
+  NLM_F_ACK       =       0x04
+  NLM_F_REPLACE   =      0x100
+  NLM_F_EXCL      =      0x200
+  NLM_F_CREATE    =      0x400
+  NLM_F_APPEND    =      0x800
+  NLM_F_DUMP      =      0x300
+  NLM_F_ACK_TLVS  =      0x200
+  NLA_TYPE_MASK   =     0x3fff
   # How long a request waits for the kernel's next reply message before
   # giving up (a reply that never ends must not hang the caller).
   REPLY_TIMEOUT = 30.seconds
+  # The whole request, including every message of a dump, must finish
+  # within this (a kernel trickling a dump cannot hold the caller forever).
+  TOTAL_TIMEOUT = 5.minutes
+  private MSG_TRUNC     =   0x10
   private SOL_SOCKET    = 0xffff
   private SO_RCVTIMEO   = 0x1006
   HEADER        =     16
@@ -52,6 +58,16 @@ module FreeBSD::Netlink
 
     def initialize(@errno : Errno, @kernel_message : String?, message : String)
       super(message)
+    end
+  end
+
+  # A value that cannot be sent (a NUL byte inside a string attribute: the
+  # kernel would read only up to it, so the checked and the used value
+  # would differ). Raised before anything is sent; its errno is EINVAL, so
+  # callers map it like a kernel EINVAL.
+  class InvalidError < Error
+    def initialize(message : String)
+      super(Errno::EINVAL, nil, message)
     end
   end
 
@@ -158,7 +174,12 @@ module FreeBSD::Netlink
     attr(io, type, inner.to_slice)
   end
 
+  # A NUL-terminated string attribute. Raises `InvalidError` for a string
+  # holding a NUL byte.
   def self.attr_string(io : IO, type : Int, value : String) : Nil
+    if value.includes?('\0')
+      raise InvalidError.new("string attribute #{type} contains a NUL byte: #{value.inspect}")
+    end
     bytes = Bytes.new(value.bytesize + 1)
     bytes.copy_from(value.to_unsafe, value.bytesize)
     attr(io, type, bytes)
@@ -190,7 +211,7 @@ module FreeBSD::Netlink
       raise Error.new(Errno::EOPNOTSUPP, nil, "netlink requires FreeBSD")
     {% end %}
     scoped = scoped_socket(protocol)
-    fd = scoped || LibNetlink.socket(AF_NETLINK, SOCK_RAW, protocol)
+    fd = scoped || LibNetlink.socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, protocol)
     raise Error.new(Errno.value, nil, "socket(AF_NETLINK): #{Errno.value.message}") if fd < 0
     begin
       one = 1
@@ -216,8 +237,19 @@ module FreeBSD::Netlink
       dump = flags & NLM_F_DUMP == NLM_F_DUMP
       acked = flags & NLM_F_ACK != 0
       buffer = Bytes.new(256 * 1024)
+      deadline = monotonic + TOTAL_TIMEOUT
       loop do
-        received = LibNetlink.recv(fd, buffer.to_unsafe.as(Void*), buffer.size, 0)
+        raise Error.new(Errno::ETIMEDOUT, nil, "netlink: request not finished within #{TOTAL_TIMEOUT}") if monotonic > deadline
+        iov = LibC::Iovec.new(iov_base: buffer.to_unsafe.as(Void*), iov_len: LibC::SizeT.new(buffer.size))
+        msg = LibC::Msghdr.new
+        msg.msg_iov = pointerof(iov)
+        msg.msg_iovlen = 1
+        received = LibC.recvmsg(fd, pointerof(msg), 0).to_i64
+        # A datagram larger than the buffer is cut: refuse instead of
+        # returning an incomplete dump.
+        if received >= 0 && msg.msg_flags & MSG_TRUNC != 0
+          raise Error.new(Errno::EMSGSIZE, nil, "netlink: reply larger than #{buffer.size} bytes (truncated)")
+        end
         if received < 0
           next if Errno.value.eintr?
           if Errno.value.in?(Errno::EAGAIN, Errno::EWOULDBLOCK)
@@ -250,6 +282,11 @@ module FreeBSD::Netlink
     ensure
       LibC.close(fd) unless scoped
     end
+  end
+
+  private def self.monotonic : Time::Span
+    seconds, nanoseconds = Crystal::System::Time.monotonic
+    Time::Span.new(seconds: seconds, nanoseconds: nanoseconds)
   end
 
   # NLMSG_ERROR: int error, the (capped) original header, then TLVs.

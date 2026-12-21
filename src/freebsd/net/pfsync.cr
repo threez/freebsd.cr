@@ -104,7 +104,9 @@ module FreeBSD::Net
 
       # Where to send states: a unicast address (for example through
       # ipsec(4)'s `enc0`) or a multicast group; nil goes back to the
-      # default group (`syncpeer 224.0.0.240` / `ff12::f0`).
+      # default group (`syncpeer 224.0.0.240` / `ff12::f0`). pfsync is
+      # neither authenticated nor encrypted: use a dedicated link or IPsec,
+      # not a shared segment (the multicast group accepts anyone's states).
       def syncpeer(value : (String | IPAddress)?) : Nil
         @syncpeer = value.try { |text| PfSync.parse_peer(text) }
         @syncpeer_set = true
