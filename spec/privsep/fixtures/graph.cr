@@ -77,7 +77,7 @@ FreeBSD::Sandbox.define do
 
   process :kms do
     serves FixtureKMS, with: FixtureKMSHandler
-    pwd
+    pwd { |p| p.limit_users(names: ["root"]) } # ameba:disable Style/VerboseBlock
     open("keyfile", File, rights: [:read, :fstat]) { File.open(ENV["FIXTURE_KEY"]) }
   end
 end

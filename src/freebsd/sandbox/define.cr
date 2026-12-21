@@ -508,11 +508,11 @@ module FreeBSD::Sandbox
             {% elsif expr.name == "connect_dns" %}
               FreeBSD::Casper.register_connect_dns({{ expr.args.splat }})
             {% elsif expr.name == "pwd" %}
-              FreeBSD::Casper.register_pwd {{ expr.block }}
+              FreeBSD::Casper.register_pwd({{ (expr.named_args ? expr.named_args.splat : "").id }}) {{ expr.block }}
             {% elsif expr.name == "grp" %}
-              FreeBSD::Casper.register_grp {{ expr.block }}
+              FreeBSD::Casper.register_grp({{ (expr.named_args ? expr.named_args.splat : "").id }}) {{ expr.block }}
             {% elsif expr.name == "sysctl" %}
-              FreeBSD::Casper.register_sysctl {{ expr.block }}
+              FreeBSD::Casper.register_sysctl({{ (expr.named_args ? expr.named_args.splat : "").id }}) {{ expr.block }}
             {% elsif expr.name == "syslog" %}
               FreeBSD::Casper.register_syslog({{ expr.args.splat }})
             {% elsif expr.name == "fileargs" %}
@@ -531,6 +531,10 @@ module FreeBSD::Sandbox
                   {{ expr.raise "rights: requires an fd-bearing handle (IO::FileDescriptor or Socket), got #{rtype}" }}
                 {% end %}
                 ::FreeBSD::Sandbox.__apply_rights({{ ns }}.{{ expr.args[0].id }}.fd, {{ rights }})
+              {% elsif rights == nil && expr.args[1].resolve <= IO::FileDescriptor %}
+                # No `rights:` on a file handle: limit it to what its open
+                # mode needs (`rights: false` keeps the old unrestricted fd).
+                ::FreeBSD::Sandbox.__apply_default_file_rights({{ ns }}.{{ expr.args[0].id }}.fd)
               {% end %}
             {% elsif expr.name == "directory" %}
               {% rights = nil %}
@@ -767,6 +771,22 @@ module FreeBSD::Sandbox
                           rights : Enumerable(Symbol | ::FreeBSD::Capsicum::Capability::Right)) : Nil
     set = ::FreeBSD::Capsicum::Capability::Rights.new
     rights.each { |right| set.set(::FreeBSD::Capsicum::Capability::Right.from(right)) }
+    set.apply_to(fd)
+  end
+
+  # :nodoc:
+  # Default rights of an `open` handle that is a file: reading, or reading and
+  # writing, according to how the descriptor was opened, plus the rights
+  # Crystal IO needs. Never `fchmod`, `fchown`, `ftruncate`, `futimes` or
+  # mapping executable, which a compromised body has no use for.
+  def self.__apply_default_file_rights(fd : Int32) : Nil
+    flags = LibC.fcntl(fd, LibC::F_GETFL)
+    raise ::FreeBSD::Capsicum::Error.from_errno("fcntl(F_GETFL)") if flags < 0
+    set = ::FreeBSD::Capsicum::Capability::Rights.new(
+      :seek, :fstat, :fcntl, :event, :flock, :mmap)
+    access = flags & 3 # O_ACCMODE
+    set.set(:read) unless access == LibC::O_WRONLY
+    set.set(:write, :fsync) unless access == LibC::O_RDONLY
     set.apply_to(fd)
   end
 end

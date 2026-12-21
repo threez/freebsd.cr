@@ -151,6 +151,13 @@ module FreeBSD::Casper
       # later `register` frames skip forking and client setup.
       def self.detach! : Nil
         @@detached = true
+        close_siblings!
+      end
+
+      # :nodoc:
+      # Closes the client sockets and process descriptors of every helper
+      # forked so far (the copies inherited by a later-forked child).
+      def self.close_siblings! : Nil
         @@client_fds.try &.each_value { |fd| LibC.close(fd) }
         @@client_fds.try &.clear
         @@pds.try &.each(&.close)
@@ -237,12 +244,16 @@ module FreeBSD::Casper
           end
 
           fds = uninitialized LibC::Int[2]
-          if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_STREAM, 0, fds) != 0
+          if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_STREAM | LibC::SOCK_CLOEXEC, 0, fds) != 0
             raise FreeBSD::Capsicum::Error.from_errno("socketpair")
           end
 
           pd = FreeBSD::Capsicum.pdfork do
             LibC.close(fds[0])
+            # Helpers forked earlier in the chain hold their client socket and
+            # process descriptor in the parent; this child inherited copies.
+            # Close them so a compromised helper cannot reach its siblings.
+            FreeBSD::Casper::Helper.close_siblings!
             FreeBSD::Casper::Helper.helper_fds[{{ name }}] = fds[1]
             # Mark this process as *this* registration's helper child, then boot
             # the runtime. The matching top-level block below serves the loop.
@@ -358,7 +369,7 @@ module FreeBSD::Casper
       # Use raw socketpair(2) — UNIXSocket.pair touches the event loop which
       # doesn't exist yet at this call site.
       fds = uninitialized LibC::Int[2]
-      if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_STREAM, 0, fds) != 0
+      if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_STREAM | LibC::SOCK_CLOEXEC, 0, fds) != 0
         raise ::FreeBSD::Capsicum::Error.from_errno("socketpair")
       end
       client_fd = fds[0]
@@ -487,7 +498,20 @@ module FreeBSD::Casper
     # and must return the reply payload as `Bytes`. Exceptions are caught
     # and sent back to the client as a `RemoteError`.
     class Server(C)
+      # Default cap on the op name length a client may send.
+      DEFAULT_MAX_OP = 256_u32
+      # Default cap on the request payload a client may send.
+      DEFAULT_MAX_PAYLOAD = 1_u32 << 20
+
       @handlers = Hash(String, Proc(Bytes, Bytes)).new
+
+      # Largest op name accepted. A longer header makes `#serve` raise
+      # before allocating anything (the helper then exits).
+      property max_op : UInt32 = DEFAULT_MAX_OP
+
+      # Largest request payload accepted (default 1 MiB); raise it with
+      # `server.max_payload = ...` when the helper legitimately takes more.
+      property max_payload : UInt32 = DEFAULT_MAX_PAYLOAD
 
       def initialize(@io : UNIXSocket)
       end
@@ -524,10 +548,14 @@ module FreeBSD::Casper
           break if n == 0 # clean EOF — client disconnected
           raise IO::EOFError.new("partial header (#{n} of 4 bytes)") if n != 4
           op_size = FORMAT.decode(UInt32, size_buf)
+          raise IO::Error.new("helper request: op of #{op_size} bytes exceeds #{@max_op}") if op_size > @max_op
           op_buf = Bytes.new(op_size)
           @io.read_fully(op_buf)
           op = String.new(op_buf)
           payload_size = @io.read_bytes(UInt32, FORMAT)
+          if payload_size > @max_payload
+            raise IO::Error.new("helper request: payload of #{payload_size} bytes exceeds #{@max_payload}")
+          end
           payload = Bytes.new(payload_size)
           @io.read_fully(payload)
 

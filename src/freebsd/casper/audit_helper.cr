@@ -2,6 +2,9 @@ require "../casper"
 require "../audit"
 require "../audit/record_builder"
 require "./codec/nvlist"
+{% if flag?(:freebsd) || flag?(:dragonfly) %}
+  require "../procstat"
+{% end %}
 
 module FreeBSD::Casper
   # Capsicum-safe BSM audit writes via a privileged privsep helper.
@@ -183,7 +186,9 @@ module FreeBSD::Casper
       def initialize(pull : FreeBSD::NVList::PullParser)
         @event = pull.read_number("event").to_u16
         @write = pull.read_bool("write")
-        count = pull.read_number("count").to_i
+        count = pull.read_number("count")
+        raise ArgumentError.new("too many tokens (#{count} > #{MAX_TOKENS})") if count > MAX_TOKENS
+        count = count.to_i
         @tokens = Array(Token).new(count) do |i|
           Casper::Codec::NVList.decode(pull.read_binary("t#{i}"), Token)
         end
@@ -325,6 +330,153 @@ module FreeBSD::Casper
         raise FreeBSD::Audit::SystemError.new(resp.message || "audit helper error") unless resp.ok?
       end
     end
+
+    # Largest number of tokens one request may carry.
+    MAX_TOKENS = 64
+    # Largest text token (the BSM text token has a 16-bit length).
+    MAX_TEXT = 4096
+
+    # Third-party / user-space BSM event numbers (OpenBSM spec). Kernel and
+    # system events below this range (login, su, ...) cannot be written
+    # through the helper unless explicitly listed in `events:`.
+    USER_EVENTS = 32768_u16..UInt16::MAX
+
+    # :nodoc:
+    def self.event_allowed?(event : UInt16, events : Array(UInt16)?) : Bool
+      events ? events.includes?(event) : USER_EVENTS.includes?(event)
+    end
+
+    # :nodoc:
+    # Checks the shape of every token before libbsm is touched. Returns an
+    # error text, or nil when the request is well formed.
+    def self.validate(req : Request) : String?
+      return "too many tokens (#{req.tokens.size} > #{MAX_TOKENS})" if req.tokens.size > MAX_TOKENS
+      req.tokens.each do |tok|
+        if error = validate_token(tok)
+          return error
+        end
+      end
+      nil
+    end
+
+    private def self.validate_token(tok : Token) : String?
+      case tok.kind
+      when "text"
+        text = tok.text || return "text token without text"
+        "text token too long" if text.bytesize > MAX_TEXT
+      when "subject"
+        term = tok.terminal
+        "invalid terminal address" if term && !valid_address?(term)
+      when "address"
+        addr = tok.addr || return "address token without address"
+        "invalid address" unless valid_address?(addr)
+      when "return"
+        validate_return(tok)
+      else
+        "unknown token kind #{tok.kind.inspect}"
+      end
+    end
+
+    private def self.validate_return(tok : Token) : String?
+      status = tok.status || return "return token without status"
+      retval = tok.retval || return "return token without retval"
+      if status > UInt8::MAX
+        "return status out of range"
+      elsif retval > UInt32::MAX
+        "return value out of range"
+      end
+    end
+
+    # :nodoc:
+    def self.valid_address?(text : String) : Bool
+      Socket::IPAddress.valid?(text)
+    end
+
+    # :nodoc:
+    # Helper-side handler: validates *req*, takes the subject identity from the
+    # kernel's record of process *client_pid* (never from the request) and
+    # writes the record through libbsm. Always returns a `Response`.
+    def self.write_record(req : Request, client_pid : Int32, events : Array(UInt16)?) : Response
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        unless event_allowed?(req.event, events)
+          return Response.new(ok: false, message: "audit event #{req.event} is not permitted")
+        end
+        if error = validate(req)
+          return Response.new(ok: false, message: error)
+        end
+        client = begin
+          Procstat.process?(client_pid)
+        rescue
+          nil
+        end
+        return Response.new(ok: false, message: "audit client process is gone") unless client
+
+        d = LibBsm.au_open
+        return Response.new(ok: false, message: "au_open failed (errno #{Errno.value})") if d == -1
+        closed = false
+        begin
+          req.tokens.each do |tok|
+            t = build_token(tok, client)
+            # au_write takes ownership on success (0); on failure (-1) the
+            # token is untouched and must be freed by the caller.
+            LibBsm.au_free_token(t) if LibBsm.au_write(d, t) == -1
+          end
+          keep = req.write? ? LibBsm::AU_TO_WRITE : LibBsm::AU_TO_NO_WRITE
+          LibBsm.au_close(d, keep, req.event)
+          closed = true
+          Response.new(ok: true)
+        rescue ex
+          Response.new(ok: false, message: ex.message)
+        ensure
+          LibBsm.au_close(d, LibBsm::AU_TO_NO_WRITE, 0_u16) unless closed
+        end
+      {% else %}
+        Response.new(ok: false, message: "unsupported platform")
+      {% end %}
+    end
+
+    {% if flag?(:freebsd) || flag?(:dragonfly) %}
+      # Builds one BSM token. The tokens were validated by `.validate`.
+      private def self.build_token(tok : Token, client : FreeBSD::Procstat::Process) : LibBsm::AuToken
+        case tok.kind
+        when "text"
+          LibBsm.au_to_text(tok.text.not_nil!)
+        when "subject"
+          # Identity comes from the kernel, not from the request.
+          uid = client.uid
+          ruid = client.ruid
+          rgid = client.gid
+          egid = client.groups.first? || rgid
+          pid = client.pid
+          sid = client.sid.to_u32
+          if (term = tok.terminal) && term.includes?(':')
+            tid6 = LibBsm::AuTidAddr.new(at_port: 0_u32, at_type: 16_u32)
+            LibBsm.inet_pton(Socket::Family::INET6.value, term, tid6.at_addr.to_unsafe.as(Void*))
+            LibBsm.au_to_subject32_ex(LibBsm::AU_NOAUDITID, uid, egid, ruid, rgid, pid, sid, pointerof(tid6))
+          else
+            in4 = LibC::InAddr.new
+            if term
+              LibBsm.inet_pton(Socket::Family::INET.value, term, pointerof(in4).as(Void*))
+            end
+            tid4 = LibBsm::AuTid.new(port: 0_u32, machine: in4.s_addr)
+            LibBsm.au_to_subject32(LibBsm::AU_NOAUDITID, uid, egid, ruid, rgid, pid, sid, pointerof(tid4))
+          end
+        when "address"
+          addr_str = tok.addr.not_nil!
+          if addr_str.includes?(':')
+            in6 = LibC::In6Addr.new
+            LibBsm.inet_pton(Socket::Family::INET6.value, addr_str, pointerof(in6).as(Void*))
+            LibBsm.au_to_in_addr_ex(pointerof(in6))
+          else
+            in4 = LibC::InAddr.new
+            LibBsm.inet_pton(Socket::Family::INET.value, addr_str, pointerof(in4).as(Void*))
+            LibBsm.au_to_in_addr(pointerof(in4))
+          end
+        else # "return"
+          LibBsm.au_to_return32(tok.status.not_nil!.to_u8, tok.retval.not_nil!.to_u32)
+        end
+      end
+    {% end %}
   end
 
   # ---------------------------------------------------------------------------
@@ -374,88 +526,19 @@ module FreeBSD::Casper
   # end
   # ```
   # ---------------------------------------------------------------------------
-  macro register_audit_helper(name = "audit")
+  macro register_audit_helper(name = "audit", events = nil)
     # 1. Fork the helper. Helper.register injects its own Crystal.main_user_code
     #    override that pdforks before the runtime. In the helper child the block
     #    runs (register handler + serve_typed). In the parent the client socket
     #    is stored in Helper._clients[name].
     FreeBSD::Casper::Helper.register(name: {{ name }}) do |_audit_server|
+      # The helper is a pdfork child of the client: its parent is the process
+      # whose identity the records must carry (captured now, before the parent
+      # can exit and the helper is reparented).
+      _audit_client_pid = LibC.getppid
+      _audit_events : Array(UInt16)? = {% if events %}({{ events }}).map(&.to_u16){% else %}nil{% end %}
       _audit_server.on(FreeBSD::Casper::AuditHelper::Request) do |req|
-        \{% if flag?(:freebsd) || flag?(:dragonfly) %}
-          begin
-            d = LibBsm.au_open
-            if d == -1
-              FreeBSD::Casper::AuditHelper::Response.new(ok: false, message: "au_open failed (errno #{Errno.value})")
-            else
-              req.tokens.each do |tok|
-                # Construct the BSM token and write it. Mirror Record#write_token:
-                # au_write takes ownership on success (return 0); on failure (-1)
-                # the token is untouched and must be freed by the caller.
-                # Unknown kind values are skipped without producing a token.
-                next unless tok.kind == "text" || tok.kind == "subject" ||
-                            tok.kind == "address" || tok.kind == "return"
-                t : LibBsm::AuToken = case tok.kind
-                                      when "text"
-                                        LibBsm.au_to_text(tok.text.not_nil!)
-                                      when "subject"
-                                        auid = LibBsm::AU_NOAUDITID
-                                        uid  = tok.uid.not_nil!.to_u32
-                                        egid = tok.egid.not_nil!.to_u32
-                                        ruid = tok.ruid.not_nil!.to_u32
-                                        rgid = tok.rgid.not_nil!.to_u32
-                                        pid  = tok.pid.not_nil!.to_i32
-                                        sid  = tok.session.not_nil!.to_u32
-                                        if term = tok.terminal
-                                          if term.includes?(':')
-                                            tid6 = LibBsm::AuTidAddr.new(at_port: 0_u32, at_type: 16_u32)
-                                            LibBsm.inet_pton(Socket::Family::INET6.value, term,
-                                                             tid6.at_addr.to_unsafe.as(Void*))
-                                            LibBsm.au_to_subject32_ex(auid, uid, egid, ruid, rgid,
-                                                                        pid, sid, pointerof(tid6))
-                                          else
-                                            in4 = LibC::InAddr.new
-                                            LibBsm.inet_pton(Socket::Family::INET.value, term,
-                                                             pointerof(in4).as(Void*))
-                                            tid4 = LibBsm::AuTid.new(port: 0_u32, machine: in4.s_addr)
-                                            LibBsm.au_to_subject32(auid, uid, egid, ruid, rgid,
-                                                                     pid, sid, pointerof(tid4))
-                                          end
-                                        else
-                                          tid4 = LibBsm::AuTid.new(port: 0_u32, machine: 0_u32)
-                                          LibBsm.au_to_subject32(auid, uid, egid, ruid, rgid,
-                                                                   pid, sid, pointerof(tid4))
-                                        end
-                                      when "address"
-                                        addr_str = tok.addr.not_nil!
-                                        if addr_str.includes?(':')
-                                          in6 = LibC::In6Addr.new
-                                          LibBsm.inet_pton(Socket::Family::INET6.value, addr_str,
-                                                           pointerof(in6).as(Void*))
-                                          LibBsm.au_to_in_addr_ex(pointerof(in6))
-                                        else
-                                          in4 = LibC::InAddr.new
-                                          LibBsm.inet_pton(Socket::Family::INET.value, addr_str,
-                                                           pointerof(in4).as(Void*))
-                                          LibBsm.au_to_in_addr(pointerof(in4))
-                                        end
-                                      else # "return"
-                                        LibBsm.au_to_return32(tok.status.not_nil!.to_u8,
-                                                              tok.retval.not_nil!.to_u32)
-                                      end
-                if LibBsm.au_write(d, t) == -1
-                  LibBsm.au_free_token(t)
-                end
-              end
-              keep = req.write? ? LibBsm::AU_TO_WRITE : LibBsm::AU_TO_NO_WRITE
-              LibBsm.au_close(d, keep, req.event)
-              FreeBSD::Casper::AuditHelper::Response.new(ok: true)
-            end
-          rescue ex
-            FreeBSD::Casper::AuditHelper::Response.new(ok: false, message: ex.message)
-          end
-        \{% else %}
-          FreeBSD::Casper::AuditHelper::Response.new(ok: false, message: "unsupported platform")
-        \{% end %}
+        FreeBSD::Casper::AuditHelper.write_record(req, _audit_client_pid, _audit_events)
       end
       _audit_server.serve_typed
     end

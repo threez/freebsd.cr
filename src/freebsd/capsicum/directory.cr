@@ -90,6 +90,7 @@ module FreeBSD::Capsicum
     def self.open(path : String,
                   rights : Enumerable(Symbol | Capability::Right)? = nil,
                   exact_rights : Bool = false) : Directory
+      FreeBSD::Capsicum.check_path!(path)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         if exact_rights && rights.nil?
           raise ArgumentError.new("exact_rights: true requires an explicit rights: list")
@@ -151,10 +152,24 @@ module FreeBSD::Capsicum
     # `perm` is the create mode for `"w"`/`"a"` modes; like `open(2)` it is masked
     # by the process umask, so the default `0o644` yields `0o644 & ~umask` on disk
     # — matching `File.open`'s default create permissions.
-    def open_fd(relpath : String, mode : String = "r", perm : Int32 = 0o644) : Int32
+    #
+    # `nofollow: true` adds `O_NOFOLLOW` (a symlink as the last component fails
+    # with `ELOOP` instead of being followed, so a write cannot be redirected
+    # through a link planted in the directory). `exclusive: true` adds `O_EXCL`
+    # to a creating mode (`"w"`/`"a"`): the open fails if the name already
+    # exists. Neither stops a *hard* link planted by another user.
+    # A `relpath` with a NUL byte raises `ArgumentError`.
+    def open_fd(relpath : String, mode : String = "r", perm : Int32 = 0o644, *,
+                nofollow : Bool = false, exclusive : Bool = false) : Int32
+      FreeBSD::Capsicum.check_path!(relpath)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         flags = Directory.open_flag(mode)
+        if exclusive
+          raise ArgumentError.new("exclusive: needs a creating mode (\"w\" or \"a\")") unless mode[0] == 'w' || mode[0] == 'a'
+          flags |= LibC::O_EXCL
+        end
+        flags |= LibC::O_NOFOLLOW if nofollow
         fd = FreeBSD::Capsicum.syscall do
           LibOpenat.openat(@fd, relpath, flags, LibC::ModeT.new(perm))
         end
@@ -169,19 +184,22 @@ module FreeBSD::Capsicum
 
     # `openat` `relpath` and wrap the fd as an `IO::FileDescriptor`. Use when you
     # only need raw read/write on the fd.
-    def open_io(relpath : String, mode : String = "r", perm : Int32 = 0o644) : IO::FileDescriptor
-      IO::FileDescriptor.new(open_fd(relpath, mode, perm))
+    def open_io(relpath : String, mode : String = "r", perm : Int32 = 0o644, *,
+                nofollow : Bool = false, exclusive : Bool = false) : IO::FileDescriptor
+      IO::FileDescriptor.new(open_fd(relpath, mode, perm, nofollow: nofollow, exclusive: exclusive))
     end
 
     # `openat` `relpath` and wrap it as a real `::File` (same shape as
     # `File.open(path, mode)`, carrying `.path`). Block form closes the file.
-    def open(relpath : String, mode : String = "r", perm : Int32 = 0o644) : ::File
-      ::File.from_fd(::File.join(@base, relpath), open_fd(relpath, mode, perm), mode)
+    def open(relpath : String, mode : String = "r", perm : Int32 = 0o644, *,
+             nofollow : Bool = false, exclusive : Bool = false) : ::File
+      ::File.from_fd(::File.join(@base, relpath), open_fd(relpath, mode, perm, nofollow: nofollow, exclusive: exclusive), mode)
     end
 
     # :ditto:
-    def open(relpath : String, mode : String = "r", perm : Int32 = 0o644, &)
-      file = open(relpath, mode, perm)
+    def open(relpath : String, mode : String = "r", perm : Int32 = 0o644, *,
+             nofollow : Bool = false, exclusive : Bool = false, &)
+      file = open(relpath, mode, perm, nofollow: nofollow, exclusive: exclusive)
       begin
         yield file
       ensure
@@ -196,6 +214,7 @@ module FreeBSD::Capsicum
     # on the directory fd (the default rights provide both); other errnos raise
     # `File::Error`.
     def info?(relpath : String, follow_symlinks : Bool = true) : ::File::Info?
+      FreeBSD::Capsicum.check_path!(relpath)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         flag = LibOpenat::AT_RESOLVE_BENEATH
@@ -226,6 +245,7 @@ module FreeBSD::Capsicum
     # is an `access(2)` mode (`F_OK`/`R_OK`/`W_OK`/`X_OK`). Non-raising, mirroring
     # the stdlib `File.readable?`/`writable?` family.
     def accessible?(relpath : String, flag : Int32) : Bool
+      FreeBSD::Capsicum.check_path!(relpath)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         FreeBSD::Capsicum.syscall do
@@ -243,6 +263,7 @@ module FreeBSD::Capsicum
     # file raises `File::Error`; pass `raise_on_missing: false` (or use
     # `#delete?`) to treat a missing file as a no-op returning `false`.
     def delete(relpath : String, raise_on_missing : Bool = true) : Bool
+      FreeBSD::Capsicum.check_path!(relpath)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         ret = FreeBSD::Capsicum.syscall do
@@ -303,6 +324,7 @@ module FreeBSD::Capsicum
     # owns it and `closedir` never touches this `Directory`'s own fd. Public so
     # the `integrate/dir` `Crystal::System::Dir.open` hook can reuse it.
     def opendir_at(relpath : String) : LibC::DIR*
+      FreeBSD::Capsicum.check_path!(relpath)
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         check_open!
         subfd = FreeBSD::Capsicum.syscall do
@@ -469,6 +491,7 @@ module FreeBSD::Capsicum
   def self.directory_for(path : String) : {Directory, String}?
     return if @@directories.empty?
 
+    check_path!(path)
     p = ::Path[path]
     return unless p.absolute?
     normalized = p.normalize

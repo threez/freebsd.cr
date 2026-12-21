@@ -95,6 +95,7 @@ module FreeBSD::Casper
         if rc != 0
           raise ::FreeBSD::Capsicum::Error.from_errno("cap_grp_limit_groups")
         end
+        mark_limited!
       {% else %}
         raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
       {% end %}
@@ -166,14 +167,22 @@ module FreeBSD::Casper
   # FreeBSD::Capsicum.sandbox!
   # FreeBSD::Casper.grp?.try(&.getgrgid(0_u32)).try(&.name) # => "wheel"
   # ```
-  macro register_grp(&block)
+  macro register_grp(unrestricted = false, &block)
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
       # Plain top-level install (runtime up); no main_user_code override. See net.cr.
+      {% if !block && !unrestricted %}
+        {% raise "register_grp: pass a block that calls limit_groups to narrow the service, or `unrestricted: true` to install it unrestricted" %}
+      {% end %}
       _chan = FreeBSD::Casper::Channel.open
       _grp  = _chan.grp
       {% if block %}
         {{ block.args[0].id }} = _grp
         {{ block.body }}
+      {% end %}
+      {% unless unrestricted %}
+        unless _grp.limited?
+          raise FreeBSD::Capsicum::Error.new("register_grp: the service is unrestricted; call limit_groups in the block (or pass `unrestricted: true`)")
+        end
       {% end %}
       _chan.close
       FreeBSD::Casper.install_grp(_grp)

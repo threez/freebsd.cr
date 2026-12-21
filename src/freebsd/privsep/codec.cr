@@ -25,6 +25,7 @@ module FreeBSD::Privsep
           ptr = LibNv.nvlist_pack(builder.to_unsafe, pointerof(size))
           raise Error.new("nvlist_pack failed") if ptr.null?
           buf = Bytes.new(ptr.as(UInt8*), size).dup
+          LibPrivsep.explicit_bzero(ptr.as(Void*), size) # the pack buffer may hold a secret
           LibC.free(ptr)
           buf
         ensure
