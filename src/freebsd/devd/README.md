@@ -98,3 +98,7 @@ event.rctl                      # any Event as an RctlEvent, or nil
 `Devd::Error` is the base. `NotRunningError` (no devd), `ParseError` (from
 `Event.parse`; `receive` skips lines that are not events) and
 `UnsupportedPlatformError`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

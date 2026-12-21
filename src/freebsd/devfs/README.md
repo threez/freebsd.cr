@@ -102,3 +102,7 @@ FreeBSD::Jail.with(spec) { |jail| jail.run("pfctl", ["-s", "info"]) }
 
 - devfs(8) `rule show` name lookup (users and groups print as ids).
 - The `devfs link` (symlinks in a devfs mount) command.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

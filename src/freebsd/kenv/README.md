@@ -80,3 +80,7 @@ open it once without blocking and accept only a regular file.
 `NotFoundError` (ENOENT), `PermissionError` (EPERM), `InvalidError` (bad
 name/value, ENAMETOOLONG, EINVAL), `SystemError`; all
 `FreeBSD::Kenv::Error` with `op` and `errno`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

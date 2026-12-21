@@ -120,3 +120,7 @@ description.
   dereferences its handle; `Handle#valid_name?` also asks libbe.
 - Snapshot names given to `create` without `/` are relative to the BE root
   (`default@snap`); with `/` they are full dataset names.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -173,3 +173,7 @@ end
 
 # "secret" is never written to or read from the nvlist
 ```
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

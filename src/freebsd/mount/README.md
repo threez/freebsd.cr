@@ -134,3 +134,7 @@ end
 [nmount(2)]: https://man.freebsd.org/nmount/2
 [unmount(2)]: https://man.freebsd.org/unmount/2
 [getfsstat(2)]: https://man.freebsd.org/getfsstat/2
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

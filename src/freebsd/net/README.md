@@ -614,3 +614,7 @@ All errors are `FreeBSD::Net::Error`, with `op` (`"RTM_NEWLINK"`,
 Span ports and static bridge address entries, media/capabilities,
 vxlan hardware offload settings, wireless, carp, lagg, wg-quick's DNS,
 routing rules and hooks, and watching interface and address changes.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

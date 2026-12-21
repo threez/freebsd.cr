@@ -187,3 +187,7 @@ Hard links are not detected.
 - `pdfork`, `pdgetpid`, `pdkill`
 - `ProcessDescriptor`: `kill`, `wait` (with optional timeout), `close`, `pid`,
   `current_pid`
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -125,3 +125,7 @@ input and never fill them from untrusted data.
   instead of passwords).
 - The root spec (`spec/cloud_init/cloud_init_root_spec.cr`) mounts the image
   with mdconfig(8); the other specs need no privileges.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

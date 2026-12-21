@@ -121,3 +121,7 @@ an OID looked up before entering capability mode,
 (`kern.racct.*` settings, `kern.hz`), `bhyve` (`Bhyve.available?`) and
 `zfs` (the ioctl version check) read and write their sysctls through this
 module.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

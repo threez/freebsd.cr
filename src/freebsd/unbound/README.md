@@ -113,3 +113,7 @@ raises `ConnectionError`.
 - local_unbound runs chrooted in `/var/unbound`; paths in config you write
   there are relative to it.
 - dnsmasq (DHCP reservations) is out of scope.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

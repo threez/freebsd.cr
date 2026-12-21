@@ -108,3 +108,7 @@ Unit specs run offline against a local HTTP server (redirects, resume,
 timeouts, verification, extraction). `spec/release/network_spec.cr` talks
 to the real mirror and only runs with `FREEBSD_CR_NETWORK=1`; it skips when
 the network is unreachable.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -181,3 +181,7 @@ Sysctl failures raise `FreeBSD::Sysctl::Error` subclasses.
 [vmstat(8)]: https://man.freebsd.org/cgi/man.cgi?query=vmstat&sektion=8
 [uptime(1)]: https://man.freebsd.org/cgi/man.cgi?query=uptime&sektion=1
 [ps(1)]: https://man.freebsd.org/cgi/man.cgi?query=ps&sektion=1
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

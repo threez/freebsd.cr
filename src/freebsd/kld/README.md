@@ -101,3 +101,7 @@ FreeBSD::Kld.symbol?("no_such_symbol")         # => nil
 | `SystemError` | anything else |
 
 All carry `op` (`"kldload"`, `"kldunload"`, …) and `errno`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

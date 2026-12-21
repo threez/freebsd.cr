@@ -85,3 +85,7 @@ guest.cpuset.cpus   # => [2, 3]
 
 [cpuset(1)]: https://man.freebsd.org/cpuset/1
 [cpuset(2)]: https://man.freebsd.org/cpuset/2
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

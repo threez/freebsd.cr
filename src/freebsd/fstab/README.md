@@ -79,3 +79,7 @@ symlink at the target raises `SafeFS::SymlinkError` unless `follow_symlinks: tru
 
 [fstab(5)]: https://man.freebsd.org/fstab/5
 [getfsent(3)]: https://man.freebsd.org/getfsent/3
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).
