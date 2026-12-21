@@ -95,7 +95,7 @@ module FreeBSD::PF
       stack = key(get.call(6), family)
       outbound = direction.out?
       peer_state = ->(attr : Netlink::Attr?) do
-        attr.try { |peer| peer.nested.find { |field| field.type == 10 }.try(&.u8) } || 0_u8
+        attr.try(&.nested.find { |field| field.type == 10 }.try(&.u8)) || 0_u8
       end
       rule = get.call(10).try(&.u32)
       new(

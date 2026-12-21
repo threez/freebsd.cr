@@ -77,7 +77,7 @@ module FreeBSD::Netgraph
     # The first link hook not in use (`"link3"`), e.g. for a bhyve guest's
     # `network "netgraph", path: bridge.path, peerhook: bridge.free_link`.
     def free_link : String
-      used = links.compact_map { |hook| hook.name.lchop?("link").try(&.to_i?) }
+      used = links.compact_map(&.name.lchop?("link").try(&.to_i?))
       "link#{(0..).find { |number| !used.includes?(number) }}"
     end
 

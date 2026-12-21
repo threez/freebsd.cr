@@ -291,7 +291,6 @@ module FreeBSD::Release
     # Decompresses the xz stream *source* into *destination*; see `#extract`.
     def self.decompress(source : IO, destination : String | IO, *, sync : Bool = true,
                         follow_symlinks : Bool = false, & : Int64 ->) : Int64
-      written = 0_i64
       case destination
       in String
         file = Files.open_destination(destination, follow_symlinks)
@@ -299,14 +298,15 @@ module FreeBSD::Release
           written = pump(source, file) { |done| yield done }
           file.flush
           file.fsync if sync
+          written
         ensure
           file.close
         end
       in IO
         written = pump(source, destination) { |done| yield done }
         destination.flush
+        written
       end
-      written
     end
 
     def self.decompress(source : IO, destination : String | IO, *, sync : Bool = true,
