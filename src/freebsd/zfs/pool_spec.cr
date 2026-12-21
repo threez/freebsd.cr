@@ -244,8 +244,12 @@ module FreeBSD::ZFS
     # Like `zpool create` without `-f`, it first asks libzfs (`zpool_in_use`)
     # whether a device already carries the label of another pool (active,
     # exported, spare or cache device) and raises `BusyError` instead of
-    # overwriting it; `force: true` skips the check. A device that holds a
-    # mounted UFS or swap is not detected: check that yourself.
+    # overwriting it; `force: true` skips the check. The same check refuses a
+    # block device that is a mount source or active swap, or whose partition
+    # parent or child (`ada0` / `ada0p2`, `ada0p2.eli`) is (see
+    # `Pool.in_use_reasons`); regular files are not checked that way. A
+    # device that is only a consumer of another GEOM provider with an
+    # unrelated name (a `mirror/gm0` member) is not detected.
     #
     # ```
     # pool = FreeBSD::ZFS::Pool.create "scratch" do
@@ -263,7 +267,10 @@ module FreeBSD::ZFS
     def self.create(name : String, spec : PoolSpec, *, mount : Bool = true, force : Bool = false) : Pool
       {% if flag?(:freebsd) %}
         ZFS.check_no_nul!(name)
-        refuse_devices_in_use(spec) unless force
+        unless force
+          refuse_devices_in_use(spec)
+          refuse_busy_devices(spec)
+        end
         nvroot = spec.nvroot
         pool_props = Pool.with_default_features(spec.properties)
         props = pool_props.empty? ? nil : NvList.strings(pool_props)
@@ -285,6 +292,38 @@ module FreeBSD::ZFS
       {% else %}
         raise UnsupportedPlatformError.new
       {% end %}
+    end
+
+    # Why *path* must not be handed to `zpool create`: it (or its partition
+    # parent or child) is one of *mount_sources* (`MountPoint#from`) or
+    # *swap_devices* (`SwapDevice#name`). Empty when nothing holds it. Pure:
+    # `create` feeds it the live mount and swap tables. A regular file or a
+    # path outside `/dev` has no reasons.
+    def self.in_use_reasons(path : String, mount_sources : Enumerable(String), swap_devices : Enumerable(String)) : Array(String)
+      return [] of String unless path.starts_with?("/dev/")
+      reasons = [] of String
+      mount_sources.each do |source|
+        reasons << "#{source} is mounted" if related_device?(path, source)
+      end
+      swap_devices.each do |swap|
+        reasons << "#{swap} is active swap" if related_device?(path, swap)
+      end
+      reasons.uniq
+    end
+
+    # True when *a* and *b* name the same device node, or one is a
+    # partition/slice/label-derived child of the other (`ada0` and
+    # `ada0p2`, `ada0s1a`, `ada0p2.eli`).
+    protected def self.related_device?(a : String, b : String) : Bool
+      a == b || derived_device?(a, b) || derived_device?(b, a)
+    end
+
+    private def self.derived_device?(child : String, base : String) : Bool
+      return false unless child.size > base.size && child.starts_with?(base)
+      rest = child[base.size..]
+      # A BSD label letter (`ada0s1` / `ada0s1a`) only follows a digit.
+      return true if rest.size == 1 && rest.matches?(/[a-h]/) && base[-1].ascii_number?
+      rest.matches?(/\A(?:[ps]\d+[a-h]?|\.[a-z]+)+\z/)
     end
 
     # A pool found on devices but not imported (see `Pool.importable`).
@@ -473,6 +512,21 @@ module FreeBSD::ZFS
               LibC.close(fd)
             end
           end
+        end
+      end
+
+      # Raises `BusyError` when a block-device leaf of *spec* is a mount
+      # source or swap device (or its partition parent or child is).
+      private def self.refuse_busy_devices(spec : PoolSpec) : Nil
+        devices = spec.device_paths.select(&.starts_with?("/dev/")).reject { |path| File.file?(path) }
+        return if devices.empty?
+        sources = Mount.all.map(&.from).select(&.starts_with?("/dev/"))
+        swaps = Host.swap_devices.map(&.name)
+        devices.each do |path|
+          resolved = File.realpath(path) rescue path
+          reasons = in_use_reasons(path, sources, swaps) | in_use_reasons(resolved, sources, swaps)
+          next if reasons.empty?
+          raise BusyError.new("zpool_create", "#{path} is in use: #{reasons.join(", ")} (force: true overrides)")
         end
       end
 

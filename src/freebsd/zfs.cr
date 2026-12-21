@@ -44,6 +44,8 @@ end
 
 require "socket"
 require "./sysctl"
+require "./mount"
+require "./host"
 require "./zfs/errors"
 require "./zfs/lib_zfs"
 require "./zfs/library"

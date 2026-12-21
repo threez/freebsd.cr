@@ -75,6 +75,30 @@ describe "FreeBSD::ZFS hardening" do
     end
   end
 
+  describe "in_use_reasons" do
+    it "finds a mounted device and its partition relatives" do
+      pool = FreeBSD::ZFS::Pool
+      pool.in_use_reasons("/dev/ada0p2", ["/dev/ada0p2"], [] of String).should eq(["/dev/ada0p2 is mounted"])
+      pool.in_use_reasons("/dev/ada0", ["/dev/ada0p2"], [] of String).size.should eq(1)
+      pool.in_use_reasons("/dev/ada0p2", ["/dev/ada0p2.eli"], [] of String).size.should eq(1)
+      pool.in_use_reasons("/dev/ada0s1", ["/dev/ada0s1a"], [] of String).size.should eq(1)
+      pool.in_use_reasons("/dev/ada0p2.eli", ["/dev/ada0"], [] of String).size.should eq(1)
+    end
+
+    it "finds active swap" do
+      pool = FreeBSD::ZFS::Pool
+      pool.in_use_reasons("/dev/ada0p3", [] of String, ["/dev/ada0p3"]).should eq(["/dev/ada0p3 is active swap"])
+      pool.in_use_reasons("/dev/ada0", [] of String, ["/dev/ada0p3"]).size.should eq(1)
+    end
+
+    it "does not confuse neighbours, files or other paths" do
+      pool = FreeBSD::ZFS::Pool
+      pool.in_use_reasons("/dev/ada1", ["/dev/ada10", "/dev/ada0p1", "tank/x"], ["/dev/ada11p2"]).should be_empty
+      pool.in_use_reasons("/dev/gpt/a", ["/dev/gpt/ab"], [] of String).should be_empty
+      pool.in_use_reasons("/var/tmp/x.img", ["/var/tmp/x.img"], ["/var/tmp/x.img"]).should be_empty
+    end
+  end
+
   it "refuses a NUL byte in names handed to libzfs" do
     expect_raises(ArgumentError) { FreeBSD::ZFS.check_no_nul!("tank/a\0b") }
     FreeBSD::ZFS.check_no_nul!("tank/a").should eq("tank/a")
