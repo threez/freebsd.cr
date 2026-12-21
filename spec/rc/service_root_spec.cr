@@ -38,7 +38,7 @@ describe "FreeBSD::RC::Service (root)" do
       FileUtils.cp("/rescue/sh", "#{root}/rescue/sh")
       put(root, "/etc/rc.d/probe", "#!/rescue/sh\necho \"arg=$1\"\n[ \"$1\" = onestatus ] && exit 1\nexit 0\n")
       File.chmod("#{root}/etc/rc.d/probe", 0o755)
-      service = FreeBSD::RC::Service.new("probe", root: root)
+      service = FreeBSD::RC::Service.new("probe", root: root, trusted_root: true)
       service.running?.should be_false
       service.start.output.should eq("arg=start\n")
       service.restart(force: true).output.should eq("arg=onerestart\n")

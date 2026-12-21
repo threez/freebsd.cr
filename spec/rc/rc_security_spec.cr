@@ -123,5 +123,33 @@ describe "FreeBSD::RC security controls" do
         expect_raises(FreeBSD::SafeFS::TooLargeError) { FreeBSD::RC::Service.new("big", root: root).enabled? }
       end
     end
+
+    it "refuses to run the script of a non-host root without trusted_root" do
+      with_rc_root do |root|
+        with_rc_outside do |outside|
+          marker = File.join(outside, "ran")
+          put(root, "/etc/rc.d/evil", "#!/bin/sh\necho x > #{marker}\n")
+          File.chmod(File.join(root, "etc/rc.d/evil"), 0o755)
+          service = FreeBSD::RC::Service.new("evil", root: root)
+          service.trusted_root?.should be_false
+          error = expect_raises(FreeBSD::RC::UntrustedRootError) { service.start }
+          error.service.should eq("evil")
+          error.root.should eq(root)
+          expect_raises(FreeBSD::RC::UntrustedRootError) { service.running? }
+          expect_raises(FreeBSD::RC::UntrustedRootError) { service.execute("rcvar") }
+          File.exists?(marker).should be_false
+          # reading is not affected
+          service.exists?.should be_true
+          service.enabled?.should be_true
+        end
+      end
+    end
+
+    it "accepts trusted_root: true" do
+      with_rc_root do |root|
+        put(root, "/etc/rc.d/x", "#!/bin/sh\n")
+        FreeBSD::RC::Service.new("x", root: root, trusted_root: true).trusted_root?.should be_true
+      end
+    end
   end
 end

@@ -74,7 +74,7 @@ cron.onestart                 # same as start(force: true)
 cron.reload; cron.stop; cron.status
 
 FreeBSD::RC::Service.new("web", jail: handle)        # runs in the jail
-FreeBSD::RC::Service.new("web", root: "/mnt/guest")  # chroot(8)
+FreeBSD::RC::Service.new("web", root: "/mnt/staging", trusted_root: true)  # chroot(8)
 ```
 
 - The script is run with the action as its argument and the environment
@@ -82,13 +82,17 @@ FreeBSD::RC::Service.new("web", root: "/mnt/guest")  # chroot(8)
   re-implemented; the script decides.
 - With `jail:` the script runs through `Jail::Handle#run` and files are
   read below the jail's path; with only `root:` the host's `chroot(8)`
-  runs it. Both need root. `chroot(8)` is **not** a confinement: the
-  script runs as root and can leave the tree. Never start a script of an
-  untrusted `root:` (a guest disk) on the host; use `jail:`. Reading it to
-  decide `enabled?` is safe (no symlinks, at most 1 MiB).
+  would run it. Both need root. `chroot(8)` is **not** a confinement: the
+  script runs as root and can leave the tree. Running a script of a
+  `root:` other than `/` without `jail:` therefore raises
+  `UntrustedRootError` unless you pass `trusted_root: true` (only for a
+  tree you control); for a guest disk use `jail:`. `exists?`, `enabled?`
+  and the other reading calls are not affected (no symlinks, at most
+  1 MiB).
 - Failures are typed: `CommandError` (`service`, `action`, `exit_status`,
   `output` of stdout then stderr; 128 + signal if killed),
-  `NotFoundError` (no script), `InvalidNameError` (service, variable or
+  `NotFoundError` (no script), `UntrustedRootError` (see above),
+  `InvalidNameError` (service, variable or
   action names that could be shell syntax or paths). `execute` returns the
   `Result` whatever the status; `run!` and the named actions raise.
 - `enabled?` reads `name=` and `rcvar=` literally from the script text
