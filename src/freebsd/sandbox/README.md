@@ -168,6 +168,14 @@ description:
   `cap_enter`).
 - `talks_to :peer, …, limits: {…}` — an edge to `peer`; generates the typed
   client `FreeBSD::Sandbox.<peer>`.
+- `run { … }` — a process that runs code instead of serving an Api (a web
+  server's accept loop). It runs after `bind`/`open`/`user`/`sandbox`; `serves`
+  is optional then, and the process exits 0 when the block returns.
+- `process :web, restart: :on_failure, backoff: 1.second..30.seconds do … end`
+  — a *restartable* process: main keeps running when it dies or traps and starts
+  it again (see below). Default `restart: :never`: any loss stops the group.
+- `daemonize pidfile: "/var/run/x.pid", log: "/var/log/x.log"` (main only) —
+  detach before anything else (see below).
 - `harden` / `harden false` — disable ptrace attach and core dumps
   (`Privsep.harden!`). Default: on in every `process`, off in main.
 - `jail name do … end` — give the process its own jail (see below).
@@ -192,6 +200,63 @@ end
 
 FreeBSD::Sandbox.kms.sign("k1", data) # => Bytes
 ```
+
+#### Restartable processes and `run`
+
+```crystal
+FreeBSD::Sandbox.define do
+  sandbox false                       # main must be able to fork and exec
+  serves EngineApi, with: Engine
+
+  process :web, restart: :on_failure, backoff: 1.second..30.seconds do
+    talks_to :main                    # the web process calls main's API
+    bind "http", Config.load.host, Config.load.port   # before `user`, as root
+    user "_web", chroot: "/var/empty"
+    run { Kemal.run }                 # code, not an Api
+  end
+end
+
+FreeBSD::Privsep::Graph.on_exit { |event| log "#{event.process} ended, restart in #{event.restart_in}" }
+```
+
+- `restart: :on_failure` restarts after a non-zero exit, a signal or a trap;
+  `:always` also after a clean exit. The delay doubles from the first to the
+  second bound of `backoff:` and resets once the process ran longer than the
+  upper bound. `Graph.on_exit` receives a `ChildExit` (status, trapped,
+  `restart_in`, nil when it is not restarted).
+- A restart **re-executes** the program (`pdfork` + `execve` of the running
+  executable with its original arguments and `FREEBSD_PRIVSEP_RESPAWN` set; the
+  edge to main arrives as descriptor 3). Code before `Sandbox.define` therefore
+  runs again in the new process, as root: keep it free of side effects. The
+  fresh image has fresh ASLR and none of main's state. Edges are re-created on
+  every start: the client for the process (`FreeBSD::Sandbox.web`, if main
+  `talks_to :web`) keeps working and raises `Privsep::PeerRestartingError`
+  (a `PeerGoneError`) while the process is down; retry later. A child's client
+  of main needs nothing: the new process connects afresh.
+- Restrictions, checked when compiling: a restartable process talks to main
+  only; main declares `sandbox false` and no `user`/`jail`, because a main in
+  capability mode or without root cannot start a process (a privileged
+  spawner process is a possible future extension).
+- `bind` and every other directive take any Crystal expression: they run in the
+  child, as root, before `user` and `cap_enter`, so a config file readable by
+  root only works. Exceptions raised there end the process; with `restart:` it
+  is started again after the backoff.
+- Stdout and stderr of every graph process are those of main (inherited, also
+  across restarts), so a daemonized main gives one log for the whole tree.
+- `talks_to :main` works from any child (main `serves` the Api, per client edge
+  with a `->(edge) { … }` factory if it needs per-client state).
+
+#### `daemonize`
+
+`daemonize pidfile:, log:` (string literals; main only) detaches the program
+when it is started with `--daemonize` (`flag: "-D"` to rename it, `flag: nil` for
+always): fork, `setsid`, `chdir /`, stdin from `/dev/null`, stdout/stderr to
+the log (append), the pid to the pidfile. The flag is removed from `ARGV`. It
+is the outermost frame, so the graph below it is the daemon's tree, it uses
+libc only (the event loop must not start before the graph forks), and the
+starting process returns only once the pidfile is written, so `service start`
+cannot race `service status`. The pidfile is not removed on exit; let the rc
+script do that.
 
 With a graph, the macro adds a phase before everything else: a pre-runtime
 `Crystal.main_user_code` frame that creates one socketpair per edge and

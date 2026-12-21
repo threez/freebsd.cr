@@ -266,6 +266,15 @@ module FreeBSD::Privsep
           @edge.on_event { |op, payload, fds| __dispatch_event(op, payload, fds) }
         end
 
+        # :nodoc:
+        # Move this client to a new edge (a `restart:` process was started
+        # again); registered event handlers stay.
+        def __rebind(edge : ::FreeBSD::Privsep::Edge) : Nil
+          @edge = edge
+          edge.expect(API_ID)
+          edge.on_event { |op, payload, fds| __dispatch_event(op, payload, fds) }
+        end
+
         {% for rpc, i in rpcs %}
           {% mname = rpc[0]; params = rpc[1]; returns = rpc[2]; returns_fd = rpc[3] %}
           {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}

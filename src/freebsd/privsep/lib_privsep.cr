@@ -41,5 +41,10 @@
     fun bindat(fd : Int32, s : Int32, addr : Void*, addrlen : UInt32) : Int32
     fun connectat(fd : Int32, s : Int32, addr : Void*, addrlen : UInt32) : Int32
     fun geteuid : LibC::UidT
+    # Respawn (re-exec) and daemonize support.
+    fun closefrom(lowfd : Int32) : Void
+    fun setsid : LibC::PidT
+    fun sigprocmask(how : Int32, set : LibC::SigsetT*, oset : LibC::SigsetT*) : Int32
+    SIG_SETMASK = 3
   end
 {% end %}

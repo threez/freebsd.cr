@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.6] - 2026-12-21
+
+### Added
+
+- `Sandbox.define`: `process :name, restart: :on_failure | :always, backoff: min..max` makes a graph
+  process restartable. Main keeps running when it dies or traps, reaps it, reports a
+  `Privsep::Graph::ChildExit` to `Graph.on_exit` and starts it again by re-executing the program
+  (fresh image, the edge to main inherited as descriptor 3). Clients of the process keep working
+  (`PeerRestartingError`, a `PeerGoneError`, while it is down). Restartable processes talk to main only;
+  main must declare `sandbox false` (compile-time checks). Default stays `restart: :never`.
+- `run { … }` process directive: a process that runs code (a web server) instead of serving an Api;
+  `serves` is optional.
+- `daemonize pidfile:, log:` directive (flag `--daemonize` by default): detaches in the outermost
+  `main_user_code` frame with plain libc calls, hides the flag from `ARGV`, returns in the parent only
+  after the pidfile is written.
+- Docs and specs for `talks_to :main` from a child, `bind` values from configuration and the inherited
+  stdout/stderr of graph processes.
+
 ## [15.2.5] - 2026-12-21
 
 ### Changed

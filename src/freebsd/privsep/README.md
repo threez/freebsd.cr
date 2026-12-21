@@ -198,7 +198,12 @@ What happens:
 3. Each process wraps its socket ends in edges and starts them. Children serve
    forever; main runs the program body.
 
-Code at the top level *before* `Sandbox.define` runs in every process.
+Code at the top level *before* `Sandbox.define` runs in every process (and
+again in a re-executed `restart:` process).
+
+Children whose loss should not stop the group, children that only run code
+(`run { }`), `daemonize` and `talks_to :main`: see the
+[sandbox README](../sandbox/README.md#restartable-processes-and-run).
 
 > **Recommended pattern** (as in OpenBSD daemons): keep `main` minimal — no
 > resources, it only supervises — and put the code that handles untrusted

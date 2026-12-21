@@ -13,6 +13,18 @@ module FreeBSD::Privsep
   @@trap_handler : Proc(TrapEvent, Nil)? = nil
   @@peer_gone_handler : Proc(TrapEvent, Nil)? = nil
 
+  @@restarting : Hash(String, Bool)? = nil
+
+  # :nodoc:
+  def self.mark_restarting(name : String, value : Bool) : Nil
+    (@@restarting ||= {} of String => Bool)[name] = value
+  end
+
+  # True while the `restart:` process *name* is down and will be started again.
+  def self.restarting?(name : String) : Bool
+    @@restarting.try(&.[name]?) || false
+  end
+
   # Zero `bytes` in a way the compiler cannot drop (`explicit_bzero(3)`).
   # Used on buffers that may have carried secret material. Read-only slices
   # are left alone.

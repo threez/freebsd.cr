@@ -250,21 +250,41 @@ module FreeBSD::Sandbox
   macro define(&block)
     {% directives = block.body.is_a?(Expressions) ? block.body.expressions : [block.body] %}
     {% directives = directives.reject(&.is_a?(Nop)) %}
-    {% graph_kw = ["process", "talks_to", "serves"] %}
+    {% graph_kw = ["process", "talks_to", "serves", "run"] %}
 
     # ---- Process graph (privsep), collected at compile time -------------
     # scopes: {name, accessor namespace, setup directives, is_child}
     {% scopes = [{"main", "::FreeBSD::Sandbox", directives.reject { |e| e.is_a?(Call) && graph_kw.includes?(e.name.stringify) }, false}] %}
     {% serves = {} of Nil => Nil %}
+    {% runs = {} of Nil => Nil %}
+    {% restarts = {} of Nil => Nil %}
     {% calls = [] of Nil %}
     {% names = ["main"] %}
     {% for e in directives %}
       {% if e.is_a?(Call) && e.name == "process" %}
         {% pname = e.args[0].id.stringify %}
-        {% e.raise "process: expected `process :name do … end`" unless e.args.size == 1 && e.block %}
+        {% e.raise "process: expected `process :name, restart: …, backoff: … do … end`" unless e.args.size == 1 && e.block %}
         {% e.raise "process name #{pname} is reserved" if pname == "main" %}
         {% e.raise "duplicate process #{pname}" if names.includes?(pname) %}
         {% names << pname %}
+        {% rpolicy = "never" %}
+        {% rmin = "1.second".id %}
+        {% rmax = "30.seconds".id %}
+        {% if e.named_args %}
+          {% for na in e.named_args %}
+            {% if na.name == "restart" %}
+              {% rpolicy = na.value.id.stringify %}
+              {% na.raise "process #{pname}: restart: expected :never, :on_failure or :always" unless ["never", "on_failure", "always"].includes?(rpolicy) %}
+            {% elsif na.name == "backoff" %}
+              {% na.raise "process #{pname}: backoff: expected a range like `1.second..30.seconds`" unless na.value.is_a?(RangeLiteral) %}
+              {% rmin = na.value.begin %}
+              {% rmax = na.value.end %}
+            {% else %}
+              {% na.raise "process #{pname}: unknown option #{na.name}" %}
+            {% end %}
+          {% end %}
+        {% end %}
+        {% restarts[pname] = {rpolicy, rmin, rmax} unless rpolicy == "never" %}
       {% end %}
     {% end %}
     {% for e in directives %}
@@ -287,6 +307,7 @@ module FreeBSD::Sandbox
         {% for d in list %}
           {% if d.name == "serves" %}
             {% d.raise "#{owner}: only one `serves` per process" if serves[owner] %}
+            {% d.raise "#{owner}: a process either `serves` an API or `run`s code, not both" if runs[owner] %}
             {% handler = nil %}
             {% if d.named_args %}{% for na in d.named_args %}{% if na.name == "with" %}{% handler = na.value %}{% end %}{% end %}{% end %}
             {% d.raise "serves: expected `serves Api, with: HandlerClass`" unless d.args.size == 1 && handler %}
@@ -294,6 +315,12 @@ module FreeBSD::Sandbox
             {% if d.named_args %}{% for na in d.named_args %}{% if na.name == "args" %}{% hargs = na.value %}{% elsif na.name != "with" %}{% na.raise "serves: unknown option #{na.name}" %}{% end %}{% end %}{% end %}
             {% d.raise "serves: `args:` is only valid with a handler class (`with: Handler, args: {…}`)" if hargs && handler.is_a?(ProcLiteral) %}
             {% serves[owner] = {d.args[0], handler, hargs} %}
+          {% elsif d.name == "run" %}
+            {% d.raise "run: only valid inside a `process` (main continues into the program body)" if owner == "main" %}
+            {% d.raise "run: expected `run { … }`" if !d.block || !d.args.empty? || d.named_args %}
+            {% d.raise "#{owner}: only one `run` per process" if runs[owner] %}
+            {% d.raise "#{owner}: a process either `serves` an API or `run`s code, not both" if serves[owner] %}
+            {% runs[owner] = d.block %}
           {% elsif d.name == "talks_to" %}
             {% lim = nil %}
             {% if d.named_args %}
@@ -337,6 +364,23 @@ module FreeBSD::Sandbox
         {% pairs << {"main", n, nil} unless found %}
       {% end %}
     {% end %}
+    {% for r, rspec in restarts %}
+      {% for pair in pairs %}
+        {% if (pair[0] == r && pair[1] != "main") || (pair[1] == r && pair[0] != "main") %}
+          {% raise "process #{r.id}: a `restart:` process may only talk to main (its edges are re-created on every restart)" %}
+        {% end %}
+      {% end %}
+      {% for d in scopes[0][2] %}
+        {% if d.is_a?(Call) && (d.name == "user" || d.name == "jail") %}
+          {% d.raise "process #{r.id} has `restart:`: main respawns it by exec, which a `#{d.name}` directive in main forbids (main would run without the rights to start it)" %}
+        {% end %}
+      {% end %}
+      {% unsandboxed = false %}
+      {% for d in scopes[0][2] %}
+        {% if d.is_a?(Call) && d.name == "sandbox" && d.args.size == 1 && d.args[0].is_a?(BoolLiteral) && !d.args[0] %}{% unsandboxed = true %}{% end %}
+      {% end %}
+      {% raise "process #{r.id} has `restart:`: main must declare `sandbox false` (capability mode forbids the exec that starts a process again)" unless unsandboxed %}
+    {% end %}
     {% callees = [] of Nil %}
     {% for c in calls %}{% callees << c[1] unless callees.includes?(c[1]) %}{% end %}
 
@@ -359,6 +403,18 @@ module FreeBSD::Sandbox
           # :nodoc:
           def self.__set_peer_{{ callee.id }}(client : {{ api }}::Client) : Nil
             @@__privsep_peer_{{ callee.id }} = client
+          end
+
+          # :nodoc:
+          # (Re)connect the client of `{{ callee.id }}` to a new edge: a
+          # `restart:` process gets a fresh edge on every start, the caller's
+          # client object stays the same.
+          def self.__connect_peer_{{ callee.id }}(edge : ::FreeBSD::Privsep::Edge) : Nil
+            if client = @@__privsep_peer_{{ callee.id }}
+              client.__rebind(edge)
+            else
+              @@__privsep_peer_{{ callee.id }} = {{ api }}::Client.new(edge)
+            end
           end
 
           # Client for process `{{ callee.id }}` (serves `{{ api }}`). Raises
@@ -496,9 +552,34 @@ module FreeBSD::Sandbox
       # runs first: the recorded list is exactly what the parent process
       # handed over (the `close_inherited` directive sweeps only those).
       def Crystal.main_user_code(argc : Int32, argv : UInt8**)
+        {% if restarts.size > 0 %}
+          # A re-executed `restart:` child becomes an ordinary graph child here.
+          ::FreeBSD::Privsep::Graph.adopt_respawn!({{ pairs.size }})
+        {% end %}
         ::FreeBSD::Capsicum.snapshot_inherited!
         previous_def
       end
+
+      # --- Phase 1c: daemonize (outermost frame) --------------------------
+      {% for expr in directives %}
+        {% if expr.is_a?(Call) && expr.name == "daemonize" %}
+          {% dpid = nil %}{% dlog = nil %}{% dflag = "--daemonize" %}
+          {% expr.raise "daemonize: expected `daemonize pidfile: \"…\", log: \"…\"[, flag: \"--daemonize\" | nil]`" unless expr.args.empty? && expr.named_args %}
+          {% for na in expr.named_args %}
+            {% if na.name == "pidfile" %}{% dpid = na.value %}
+            {% elsif na.name == "log" %}{% dlog = na.value %}
+            {% elsif na.name == "flag" %}{% dflag = na.value %}
+            {% else %}{% na.raise "daemonize: unknown option #{na.name}" %}
+            {% end %}
+          {% end %}
+          {% for v in [dpid, dlog] %}{% expr.raise "daemonize: pidfile: and log: must be string literals (the process detaches before the runtime starts)" unless v == nil || v.is_a?(StringLiteral) %}{% end %}
+          {% expr.raise "daemonize: flag: must be a string literal or nil" unless dflag == nil || dflag.is_a?(StringLiteral) %}
+          def Crystal.main_user_code(argc : Int32, argv : UInt8**)
+            argc = ::FreeBSD::Sandbox.__daemonize(argc, argv, {{ dflag }}, {{ dpid }}, {{ dlog }})
+            previous_def
+          end
+        {% end %}
+      {% end %}
 
       # --- Phase 2: post-runtime setup, privdrop, sandbox ------------------
       # One guard for the whole block: a pdfork helper child must not run any
@@ -616,7 +697,8 @@ module FreeBSD::Sandbox
                   {{ ns }}.{{ expr.args[0].id }}.fd,
                   {% if rights_given %}{{ rights }}{% else %}::FreeBSD::Sandbox::DEFAULT_LISTENER_RIGHTS{% end %})
               {% end %}
-            {% elsif expr.name == "audit_helper" || expr.name == "helper" %}
+            {% elsif expr.name == "audit_helper" || expr.name == "helper" || expr.name == "daemonize" %}
+              {% expr.raise "daemonize is only allowed in the main scope" if expr.name == "daemonize" && is_child %}
               # handled in phase 1
             {% else %}
               {{ expr.raise "unknown FreeBSD::Sandbox directive: #{expr.name}" }}
@@ -689,6 +771,30 @@ module FreeBSD::Sandbox
               {% other = pair[0] == sname ? pair[1] : pair[0] %}
               {% s_calls = calls.any? { |call| call[0] == sname && call[1] == other } %}
               {% o_calls = calls.any? { |call| call[0] == other && call[1] == sname } %}
+              {% if sname == "main" && restarts[other] %}
+                {% rs = restarts[other] %}
+                __privsep_build_{{ other.id }} = ->(__sock : ::UNIXSocket) {
+                  __e = ::FreeBSD::Privsep::Edge.new(__sock, peer: {{ other }}, local: {{ sname }},
+                    limits: ::FreeBSD::Privsep::Limits.new({% if pair[2] %}**{{ pair[2] }}{% end %}))
+                  {% if o_calls %}
+                    {% if per_edge %}
+                      __e.serve(({{ serves[sname][1] }}).call(__e))
+                    {% else %}
+                      __e.serve(__privsep_handler)
+                    {% end %}
+                  {% end %}
+                  {% if s_calls %}
+                    ::FreeBSD::Sandbox.__connect_peer_{{ other.id }}(__e)
+                  {% end %}
+                  ::FreeBSD::Privsep::Graph.attach_restartable({{ other }}, __e)
+                  __e.start
+                  nil
+                }
+                ::FreeBSD::Privsep::Graph.register_restart({{ other }}, {{ i }}, {{ pair[0] == other ? 0 : 1 }},
+                  ::FreeBSD::Privsep::Graph::Restart::{{ rs[0].camelcase.id }}, {{ rs[1] }}, {{ rs[2] }},
+                  __privsep_build_{{ other.id }})
+                __privsep_build_{{ other.id }}.call(::FreeBSD::Privsep::Graph.socket({{ i }}, {{ side }}))
+              {% else %}
               __privsep_edge = ::FreeBSD::Privsep::Edge.new(
                 ::FreeBSD::Privsep::Graph.socket({{ i }}, {{ side }}),
                 peer: {{ other }}, local: {{ sname }},
@@ -706,6 +812,7 @@ module FreeBSD::Sandbox
               __privsep_edges << __privsep_edge
               {% if sname == "main" || other == "main" %}
                 __privsep_control << __privsep_edge
+              {% end %}
               {% end %}
             {% end %}
           {% end %}
@@ -725,7 +832,12 @@ module FreeBSD::Sandbox
           {% end %}
           __privsep_edges.each(&.start)
           {% if is_child %}
-            ::FreeBSD::Privsep::Graph.serve_forever
+            {% if runs[sname] %}
+              {{ runs[sname].body }}
+              ::FreeBSD::Privsep::Graph.run_done
+            {% else %}
+              ::FreeBSD::Privsep::Graph.serve_forever
+            {% end %}
           {% end %}
         end
         {% end %}
