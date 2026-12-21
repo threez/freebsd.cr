@@ -4,12 +4,12 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-2 findings: 1 fixed, 1 partly-fixed.
+2 findings: 2 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | CORE-5 | low | fixed | `RC::Conf.set` etc. accept arbitrary file paths and `..` (path traversal through `file:`/`root:`) |
-| CORE-6 | low | partly-fixed | `RC::Service` reads and trusts script text from the (possibly untrusted) root to decide enablement; executes root-controlled scripts on the host when `root:` is used without jail |
+| CORE-6 | low | fixed | `RC::Service` reads and trusts script text from the (possibly untrusted) root to decide enablement; executes root-controlled scripts on the host when `root:` is used without jail |
 
 ## Also affected
 
@@ -42,7 +42,7 @@ Findings recorded under another module that touch this one:
 
 ### CORE-6 `RC::Service` reads and trusts script text from the (possibly untrusted) root to decide enablement; executes root-controlled scripts on the host when `root:` is used without jail
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/rc/service.cr:72-78, 145-162, 120-129
 - Class: process execution / privilege boundary
 - Attacker / precondition: untrusted contents under `root:`.
@@ -50,5 +50,6 @@ Findings recorded under another module that touch this one:
 - Evidence: service.cr:127-128 (`chroot` then script) and 73 (`File.read` through symlinks, see CORE-2). `File.read` of the script has no size limit.
 - Fix: document that `root:` execution is not a confinement; prefer `jail:`; bound reads.
 - Control: reads of rc.conf files are bounded (`Conf::MAX_FILE` 4 MiB) and rc scripts read for `enabled?` are bounded (`Service::MAX_SCRIPT` 1 MiB) and never follow symlinks below `root:`. Docs (rc/README.md, Service class comment) now state that `root:` without `jail:` runs the script under chroot(8), which is not a confinement for a root process; untrusted trees must use `jail:`.
-- Test: rc_security_spec.cr "refuses to read an rc.conf above the limit", "does not read a symlinked or oversized rc script to decide enablement"
-- Residual risk / behaviour change: executing a script of an untrusted root on the host is accepted (documented), not prevented.
+  Update (15.2.0): `RC::Service#execute` (so `start`/`stop`/`running?`/`run!`/...) raises `UntrustedRootError` when the service has a `root:` other than "/" and no `jail:` unless the caller passed `trusted_root: true` to `Service.new`; checked after action validation and script lookup, before anything is executed. Execution through `jail:` and with root "/" is unchanged; `exists?`, `script`, `enabled?` (text parsing) are unaffected. (src/freebsd/rc/service.cr, errors.cr, README.md)
+- Test: rc_security_spec.cr "refuses to read an rc.conf above the limit", "does not read a symlinked or oversized rc script to decide enablement"; update (15.2.0): spec/rc/rc_security_spec.cr "refuses to run the script of a non-host root without trusted_root" (marker file is not written; reading still works), "accepts trusted_root: true"; spec/rc/service_root_spec.cr chroot example passes trusted_root: true.
+- Residual risk / behaviour change (15.2.0): callers running scripts of a `root:` (chroot) must now pass `trusted_root: true`; with it, the script still runs as root on the host with chroot, which is not a confinement (caller's responsibility; use `jail:` for untrusted trees).

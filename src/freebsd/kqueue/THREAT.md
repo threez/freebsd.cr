@@ -35,9 +35,9 @@ Findings recorded under another module that touch this one:
 - Evidence: kqueue/api.cr:96-98 as above. Not executed.
 - Fix: open with `O_RDONLY | O_CLOEXEC | O_NONBLOCK` (and `O_NOFOLLOW` unless the caller asked to follow), then `fstat` and reject types the caller did not expect; optionally `O_DIRECTORY` when a directory is intended.
 - Control: `Kqueue#watch_vnode(path, ..., follow: true, special: false)` opens `O_RDONLY|O_CLOEXEC|O_NONBLOCK` (a planted FIFO cannot block), `fstat`s the descriptor and raises `InvalidError` unless it is a regular file or directory (`special: true` opts out); `follow: false` still uses `O_NOFOLLOW`. Doc recommends `follow: false` for directories others can write.
-- Test: spec/kqueue/kqueue_spec.cr "does not block on a planted FIFO and refuses special files", "does not follow a symlink with follow: false..."
-- Residual risk / behaviour change: default stays `follow: true` (API compatibility), so a planted symlink is followed unless the caller passes `follow: false`. Watching a device or FIFO now needs `special: true`.
-
+  Update (15.2.0): `Kqueue#watch_vnode(path)` (src/freebsd/kqueue/api.cr) defaults to `follow: false`, i.e. opens with `O_NOFOLLOW` (a symlink fails with `Error`); `follow: true` opts in. Docs corrected (a link cannot be watched itself).
+- Test: spec/kqueue/kqueue_spec.cr "does not block on a planted FIFO and refuses special files", "does not follow a symlink with follow: false..."; update (15.2.0): spec/kqueue/kqueue_spec.cr "does not follow a symlink by default, only with follow: true, and refuses NUL"
+- Residual risk / behaviour change (15.2.0): BREAKING: `watch_vnode("/path/that/is/a/symlink")` now raises; pass `follow: true`.
 ### SYS-15 Kqueue max event count and fiber polling have no upper bound (callers only)
 - Severity: info
 - Status: fixed

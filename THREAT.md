@@ -89,34 +89,22 @@ Partly fixed or accepted findings; the reason is in the module file that holds t
 |---|---|---|---|---|
 | JAIL-2 | medium | partly-fixed | [oci](src/freebsd/oci/THREAT.md) | the final `nmount(2)` still resolves its path by name, so there is a small window between the guard and the mount (not atomic). Needs an attacker who can write into the rootfs or a shared volume concurrently. A nested destination below a read-only volume th... |
 | JAIL-5 | medium | partly-fixed | [jail](src/freebsd/jail/THREAT.md) | `/dev/vmmctl`, which libvmmapi may open internally, is not reachable from Crystal and is not marked; a bhyve started with `Process.new` still inherits any other non-CLOEXEC descriptor of the parent (Crystal cannot close others). In `fork` mode the in-jail C... |
-| JAIL-6 | medium | partly-fixed | [jail](src/freebsd/jail/THREAT.md) | the default `clear_env` stays false (compatibility); callers running untrusted code must pass `clear_env: true`. `new_session: true` is the new default: interactive shells started with `Inherit` lose job control/Ctrl-C delivery unless `new_session: false`. ... |
-| SBX-1 | medium | partly-fixed | [casper](src/freebsd/casper/THREAT.md) | the `text`, `address` and `terminal` contents are still the sandboxed client's claims (no helper-written marker prefix was added); a compromised client can still write any text under an allowed event number, as its own pid/uid. Default events outside 32768.... |
-| CORE-6 | low | partly-fixed | [rc](src/freebsd/rc/THREAT.md) | executing a script of an untrusted root on the host is accepted (documented), not prevented. |
-| CORE-10 | low | partly-fixed | [users](src/freebsd/users/THREAT.md) | libutil internals (whether pw_copy closes the temp fd on its error path) could not be verified, /usr/src is absent. Multi-file operations stay several separate edits (not a transaction). A partially created home is left if skeleton copying fails after the d... |
-| FS-5 | low | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | a device that holds a mounted UFS, swap or other non-ZFS data is not detected (zpool_in_use only reads ZFS labels). `create` can newly raise `BusyError` for devices with an exported pool label; use `force: true`. |
+| CORE-10 | low | partly-fixed | [users](src/freebsd/users/THREAT.md) | Unreadable skeleton files and symlink loops do not fail the copy (SkelCopy skips what it cannot open or that is a symlink), so they show a clean home rather than a rollback; the failing hostile skeleton is nesting beyond MAX_DEPTH or an I/O error. Parent di... |
+| FS-5 | low | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | a device that is a consumer of a GEOM provider with an unrelated name (member of `mirror/gm0`, a gstripe, a geli provider under a different name) is not detected; no GEOM topology (kern.geom.confxml) is parsed. Mounts and swap are a racy snapshot (TOCTOU). ... |
 | FS-6 | low | partly-fixed | [devfs](src/freebsd/devfs/THREAT.md) | the empty window between clear and add remains (the kernel has no swap call); callers should define rulesets before the jails using them start. `replace` can now raise `RestoreError` (a subclass of `Devfs::Error`). |
-| FS-7 | low | partly-fixed | this file | path-based `get`/`set`/`ExtAttr`/`ACL.get/set` with `follow: true` still resolve the path per call: for untrusted trees use the fd form (`File.open` then pass the IO) as documented; `follow: false` variants stay path-based (a symlink cannot be opened). `Fil... |
-| NET-3 | low | partly-fixed | [nvlist](src/freebsd/nvlist/THREAT.md) | `WireGuard::Key` / `KeyDirection` keep their own copies, `Key#to_slice` dup, `Base64.decode` results and the config text in a Crystal String are not wiped (Crystal strings cannot be wiped reliably). The wiper reads libnv's pointer via `nvlist_get_binary`; u... |
-| PF-5 | low | accepted | [pf](src/freebsd/pf/THREAT.md) | a process that forks without calling PF.close leaks the fd to the child. No `fork_safe!` added. |
-| PKG-12 | low | partly-fixed | [pkg](src/freebsd/pkg/THREAT.md) | `bootstrap!` no longer passes e.g. `SSL_CERT_FILE`/custom variables to the stub (add them via `env_passthrough`). `Pkg.init` is opt-in (default keeps the environment) so a root caller with an untrusted environment must pass `sanitize_env: true`; `Pkg.ensure... |
-| PKG-17 | low | partly-fixed | [cloud_init](src/freebsd/cloud_init/THREAT.md) | `UserData#warnings` has additional entries (a spec that expected an empty list for a `type: text` chpasswd user was adjusted). Passwords/keys still sit in the ISO in clear text when the caller chooses so, and Strings/the crypt buffer are not zeroized (not d... |
-| SBX-8 | low | partly-fixed | this file | no inherited-descriptor sweep before `cap_enter` was added. A safe one needs a snapshot of the descriptors that existed at process start (the runtime's own kqueue/pipes are created later and fd numbers get reused), which cannot be done reliably inside `defi... |
-| SBX-9 | low | partly-fixed | [casper](src/freebsd/casper/THREAT.md) | symlinks in declared paths are still followed by default (defaulting to O_NOFOLLOW would break `/etc/localtime`-style declared symlinks); opt-in only. Callers that wrote through a fileargs fd must keep `flags` writable (write is then granted) but lose fchmo... |
-| SBX-11 | low | partly-fixed | [privsep](src/freebsd/privsep/THREAT.md) | heap copies remain: the `Frame` payload `.dup` and decoded `Bytes` on the receive side, the `Codec.encode` result `Bytes`, and anything the File had already buffered before `Secret.read` (pass a fresh IO). `mlock` stays best effort by default (`locked?`). |
+| NET-3 | low | partly-fixed | [nvlist](src/freebsd/nvlist/THREAT.md) | Crystal Strings cannot be wiped reliably. The substrings the parser cuts from the config text, `to_base64` strings and any String the caller passed (`private_key("...")`) stay on the heap until GC reuse; `Settings.load` only zeroes the original file text. A... |
+| SBX-11 | low | partly-fixed | [privsep](src/freebsd/privsep/THREAT.md) | still unwipeable: Crystal Strings, bytes a File had already buffered before `Secret.read` (pass a fresh IO), libnv's internal unpacked nvlist (`nvlist_destroy` frees without zeroing), the nvlist Builder's own internal copy in `Codec.encode`, and payloads wi... |
 | SYS-6 | low | accepted | [procctl](src/freebsd/procctl/THREAT.md) | still possible when a program holds `Process` objects for children of the reaper and also calls `reap`/`terminate_all`/`supervise`. |
 | FS-13 | info | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | in multi-threaded builds an unclosed handle leaks until process exit. |
 | JAIL-16 | info | accepted | [jail](src/freebsd/jail/THREAT.md) | jid reuse needs a wraparound; descriptor handles (`Jail.open`) remain the recommended long-lived form. |
-| NET-8 | info | partly-fixed | [net](src/freebsd/net/THREAT.md) | requests still block the runtime thread (blocking socket); only the monitor uses the event loop. Truncation detection is unverified against the kernel. |
-| NET-9 | info | partly-fixed | [net](src/freebsd/net/THREAT.md) | `Net.create(kind)` with an untrusted kind can still load any `if_*` module (root only); accepted, callers must allow-list. `Netgraph.node?(path)` still takes real paths by design. |
 | PF-10 | info | partly-fixed | [sysctl](src/freebsd/sysctl/THREAT.md) | any writable OID can still be set by a root caller. The NUL terminator is new on the wire for string OIDs: root specs for string OIDs were not run here and should be run in the VM. |
-| PKG-16 | info | accepted | [unbound](src/freebsd/unbound/THREAT.md) | an untrusted option name gives config-level code/file loading; callers must not forward untrusted names. |
 | PKG-18 | info | accepted | [cloud_init](src/freebsd/cloud_init/THREAT.md) | an untrusted value in these fields is root code execution in the guest; by design. |
 | SBX-16 | info | partly-fixed | this file | `:mmap_x` alone now also grants mmap and seek (as the C macro does). A compromised body can still log under any ident/facility through `Service::Syslog` (no limit API in libcap_syslog) and helper exception messages still reach the client verbatim (documente... |
 | SYS-14 | info | accepted | [inotify](src/freebsd/inotify/THREAT.md) | the check-then-use race on `event.path` remains for callers that act on it. |
 
 ## Summary
 
-1 high, 28 medium, 61 low, 25 info (115 findings). Status: 87 fixed, 20 partly-fixed, 6 accepted, 2 not-applicable.
+1 high, 28 medium, 61 low, 25 info (115 findings). Status: 99 fixed, 10 partly-fixed, 4 accepted, 2 not-applicable.
 
 Each module keeps its own findings and controls next to its README; this file keeps the threat model, the shared rules above, and what spans modules.
 
@@ -182,7 +170,7 @@ Each module keeps its own findings and controls next to its README; this file ke
 | JAIL-3 | medium | fixed | [oci](src/freebsd/oci/THREAT.md) | OCI create rollback (and id reuse) destroys a foreign jail, its mounts and its rctl rules |
 | JAIL-4 | medium | fixed | [cpuset](src/freebsd/cpuset/THREAT.md) | Cpuset list parsing allocates the whole range before validating it (untrusted `cpu.cpus`) |
 | JAIL-5 | medium | partly-fixed | [jail](src/freebsd/jail/THREAT.md) | Jailed child (and bhyve) inherit every non-CLOEXEC fd of the parent; libvmmapi's fds are such |
-| JAIL-6 | medium | partly-fixed | [jail](src/freebsd/jail/THREAT.md) | Jailed process stays in the caller's session with the caller's controlling terminal (TIOCSTI), host groups and environment |
+| JAIL-6 | medium | fixed | [jail](src/freebsd/jail/THREAT.md) | Jailed process stays in the caller's session with the caller's controlling terminal (TIOCSTI), host groups and environment |
 | JAIL-7 | medium | fixed | [bhyve](src/freebsd/bhyve/THREAT.md) | bhyve VNC password (and other secrets) are placed on the bhyve command line |
 | NET-1 | medium | fixed | [net](src/freebsd/net/THREAT.md) | Long-lived privileged sockets are created without CLOEXEC and leak into exec'd children |
 | PKG-2 | medium | fixed | [cloud_init](src/freebsd/cloud_init/THREAT.md) | `Seed#write_file` writes secrets through a predictable, follow-symlink temp file with default (world-readable) mode |
@@ -191,7 +179,7 @@ Each module keeps its own findings and controls next to its README; this file ke
 | PKG-6 | medium | fixed | [archive](src/freebsd/archive/THREAT.md) | `archive_read_support_filter_all` enables external-program decompressors (PATH lookup) for untrusted input |
 | PKG-9 | medium | fixed | [pkg](src/freebsd/pkg/THREAT.md) | `Pkg::Event::Kind` (`PkgEventT`) does not match pkg.h of the installed libpkg |
 | PKG-10 | medium | fixed | [pkg](src/freebsd/pkg/THREAT.md) | `Pkg::Event` payload accessors do not check the kind and several offsets are wrong |
-| SBX-1 | medium | partly-fixed | [casper](src/freebsd/casper/THREAT.md) | Audit helper writes caller-supplied identity and event type verbatim |
+| SBX-1 | medium | fixed | [casper](src/freebsd/casper/THREAT.md) | Audit helper writes caller-supplied identity and event type verbatim |
 | SBX-2 | medium | fixed | [casper](src/freebsd/casper/THREAT.md) | Audit helper leaks the `au_open` record descriptor on any handler exception |
 | SBX-3 | medium | fixed | [casper](src/freebsd/casper/THREAT.md) | Helper server allocates attacker-chosen sizes (up to 4 GiB per field) |
 | SBX-4 | medium | fixed | [casper](src/freebsd/casper/THREAT.md) | Registered helpers inherit the client sockets and process descriptors of later-forked sibling helpers |
@@ -201,7 +189,7 @@ Each module keeps its own findings and controls next to its README; this file ke
 | SYS-1 | medium | fixed | [audit](src/freebsd/audit/THREAT.md) | BSM exec-args/env token pre-allocates an array of attacker-chosen size |
 | CORE-3 | low | fixed | [users](src/freebsd/users/THREAT.md) | skel copy follows symlinks and copies file content; ownership applied after a non-atomic copy |
 | CORE-5 | low | fixed | [rc](src/freebsd/rc/THREAT.md) | `RC::Conf.set` etc. accept arbitrary file paths and `..` (path traversal through `file:`/`root:`) |
-| CORE-6 | low | partly-fixed | [rc](src/freebsd/rc/THREAT.md) | `RC::Service` reads and trusts script text from the (possibly untrusted) root to decide enablement; executes root-controlled scripts on the host when `root:` is used without jail |
+| CORE-6 | low | fixed | [rc](src/freebsd/rc/THREAT.md) | `RC::Service` reads and trusts script text from the (possibly untrusted) root to decide enablement; executes root-controlled scripts on the host when `root:` is used without jail |
 | CORE-8 | low | fixed | [cloud_init](src/freebsd/cloud_init/THREAT.md) | cloud-init seed/rearm: predictable temp name, symlink-following writes/deletes, secrets in seed |
 | CORE-9 | low | fixed | [users](src/freebsd/users/THREAT.md) | Users: password hashes/plain passwords handled as ordinary Strings, and accepted unvalidated |
 | CORE-10 | low | partly-fixed | [users](src/freebsd/users/THREAT.md) | Users: libutil fd and error handling details |
@@ -212,7 +200,7 @@ Each module keeps its own findings and controls next to its README; this file ke
 | FS-2 | low | fixed | [fstab](src/freebsd/fstab/THREAT.md) | Fstab entries: vfstype, options and `#` are written unescaped (line/field injection) |
 | FS-5 | low | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | Pool.create skips the in-use / mounted-device checks that zpool(8) performs |
 | FS-6 | low | partly-fixed | [devfs](src/freebsd/devfs/THREAT.md) | Devfs rulesets are replaced non-atomically and rollback failure is swallowed (fail-open window) |
-| FS-7 | low | partly-fixed | this file | Path-based operations follow symlinks by default and use check-then-use (ACL, ExtAttr, FileFlags, Mount, Devfs) |
+| FS-7 | low | fixed | this file | Path-based operations follow symlinks by default and use check-then-use (ACL, ExtAttr, FileFlags, Mount, Devfs) |
 | FS-8 | low | fixed | this file | Embedded NUL bytes silently truncate strings passed to C |
 | FS-9 | low | fixed | [be](src/freebsd/be/THREAT.md) | BE: only `create` validates names; `snapshot_path` and `import` accept arbitrary datasets/streams |
 | JAIL-8 | low | fixed | [bhyve](src/freebsd/bhyve/THREAT.md) | bhyve error output is buffered without a limit |
@@ -231,17 +219,17 @@ Each module keeps its own findings and controls next to its README; this file ke
 | NET-6 | low | fixed | [net](src/freebsd/net/THREAT.md) | Public `IPAddress.new` does not validate byte length against the family |
 | PF-1 | low | fixed | [net](src/freebsd/net/THREAT.md) | Embedded NUL accepted in rule strings and in IP text (validation/kernel mismatch) |
 | PF-2 | low | fixed | [pf](src/freebsd/pf/THREAT.md) | Anchor names: only the leading '/' is rejected, '..' and '//' pass |
-| PF-5 | low | accepted | [pf](src/freebsd/pf/THREAT.md) | The /dev/pf descriptor outlives privilege drops and is inherited by fork() children |
+| PF-5 | low | fixed | [pf](src/freebsd/pf/THREAT.md) | The /dev/pf descriptor outlives privilege drops and is inherited by fork() children |
 | PF-6 | low | fixed | [pf](src/freebsd/pf/THREAT.md) | Unbounded growth loops driven by kernel-reported sizes |
 | PKG-5 | low | fixed | [release](src/freebsd/release/THREAT.md) | Unbounded downloads and bodies, and no overall deadline |
 | PKG-7 | low | fixed | [archive](src/freebsd/archive/THREAT.md) | `Archive::Entry.from_handle` can raise `ArgumentError` on crafted headers |
 | PKG-11 | low | fixed | [pkg](src/freebsd/pkg/THREAT.md) | Exceptions from the user's event callback unwind through libpkg frames |
-| PKG-12 | low | partly-fixed | [pkg](src/freebsd/pkg/THREAT.md) | `Pkg.bootstrap!` and `Pkg.init` inherit the caller's environment; libpkg lets the environment override configuration |
+| PKG-12 | low | fixed | [pkg](src/freebsd/pkg/THREAT.md) | `Pkg.bootstrap!` and `Pkg.init` inherit the caller's environment; libpkg lets the environment override configuration |
 | PKG-14 | low | fixed | [unbound](src/freebsd/unbound/THREAT.md) | Raw `Unbound::Record.new` allows a backslash that breaks out of the single-quoted `local-data:` string |
 | PKG-15 | low | fixed | [unbound](src/freebsd/unbound/THREAT.md) | `Unbound::Control` over TCP is plaintext unless a context is given, and the TLS client does no hostname check |
-| PKG-17 | low | partly-fixed | [cloud_init](src/freebsd/cloud_init/THREAT.md) | Plaintext passwords and private host keys are placed in the seed ISO; not zeroized; no warning for `plain_text_passwd` |
-| SBX-8 | low | partly-fixed | this file | No inherited-fd sweep before `cap_enter`; `open` directive hands out full-rights fds by default |
-| SBX-9 | low | partly-fixed | [casper](src/freebsd/casper/THREAT.md) | `fileargs` opens declared files with unlimited rights and follows symlinks |
+| PKG-17 | low | fixed | [cloud_init](src/freebsd/cloud_init/THREAT.md) | Plaintext passwords and private host keys are placed in the seed ISO; not zeroized; no warning for `plain_text_passwd` |
+| SBX-8 | low | fixed | this file | No inherited-fd sweep before `cap_enter`; `open` directive hands out full-rights fds by default |
+| SBX-9 | low | fixed | [casper](src/freebsd/casper/THREAT.md) | `fileargs` opens declared files with unlimited rights and follows symlinks |
 | SBX-10 | low | fixed | [capsicum](src/freebsd/capsicum/THREAT.md) | Path strings reach `*at` syscalls without NUL check; no `O_NOFOLLOW`/`O_EXCL` for sandbox writes |
 | SBX-11 | low | partly-fixed | [privsep](src/freebsd/privsep/THREAT.md) | `Privsep::Secret` hygiene has gaps that contradict its stated guarantees |
 | SBX-12 | low | fixed | [privdrop](src/freebsd/privdrop/THREAT.md) | `Privdrop.drop` is not self-checking; `Env.scrub` is an incomplete denylist applied after setuid |
@@ -268,8 +256,8 @@ Each module keeps its own findings and controls next to its README; this file ke
 | FS-13 | info | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | libzfs/libbe handles are released by GC finalizers without the lock |
 | JAIL-16 | info | accepted | [jail](src/freebsd/jail/THREAT.md) | Jail handles by jid are reused across removal (spawn/remove/update by number) |
 | NET-7 | info | fixed | [net](src/freebsd/net/THREAT.md) | WireGuard config loaders read a key file without checking mode, ownership or symlinks |
-| NET-8 | info | partly-fixed | [net](src/freebsd/net/THREAT.md) | Netlink requests block the runtime thread and ignore truncated datagrams |
-| NET-9 | info | partly-fixed | [net](src/freebsd/net/THREAT.md) | Caller-controlled strings reach kernel module loading and netgraph paths without validation |
+| NET-8 | info | fixed | [net](src/freebsd/net/THREAT.md) | Netlink requests block the runtime thread and ignore truncated datagrams |
+| NET-9 | info | fixed | [net](src/freebsd/net/THREAT.md) | Caller-controlled strings reach kernel module loading and netgraph paths without validation |
 | NET-10 | info | fixed | [net](src/freebsd/net/THREAT.md) | Vnet.open forks the Crystal process directly |
 | NET-11 | info | fixed | [net](src/freebsd/net/THREAT.md) | pfsync state synchronisation has no authentication (documentation) |
 | PF-3 | info | fixed | [pf](src/freebsd/pf/THREAT.md) | Transaction rollback errors are swallowed |
@@ -280,7 +268,7 @@ Each module keeps its own findings and controls next to its README; this file ke
 | PF-10 | info | partly-fixed | [sysctl](src/freebsd/sysctl/THREAT.md) | sysctl.set takes any name and an unterminated string |
 | PKG-8 | info | fixed | [archive](src/freebsd/archive/THREAT.md) | Entry fields are raw and unsanitised, and carry setuid bits (informational, for consumers) |
 | PKG-13 | info | fixed | [pkg](src/freebsd/pkg/THREAT.md) | Documentation of `ForceMissing` flags is wrong in a security-relevant way |
-| PKG-16 | info | accepted | [unbound](src/freebsd/unbound/THREAT.md) | `Unbound::Config#option` accepts any server option, including file/code loading ones |
+| PKG-16 | info | fixed | [unbound](src/freebsd/unbound/THREAT.md) | `Unbound::Config#option` accepts any server option, including file/code loading ones |
 | PKG-18 | info | accepted | [cloud_init](src/freebsd/cloud_init/THREAT.md) | Unvalidated values forwarded to nuageinit (sudo/doas rule bodies, user and file names) |
 | SBX-16 | info | partly-fixed | this file | Smaller items |
 | SYS-14 | info | accepted | [inotify](src/freebsd/inotify/THREAT.md) | Inotify events report a path string, not the object that was watched |
@@ -350,7 +338,7 @@ Findings that span three or more modules, live in the shared primitives (`SafeFS
 
 ### FS-7 Path-based operations follow symlinks by default and use check-then-use (ACL, ExtAttr, FileFlags, Mount, Devfs)
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/acl/api.cr:42,67,88,95 (`follow: true`, `delete` = `get` + `set`); src/freebsd/ext_attr/api.cr:35,83,95,112 (`follow: true`); src/freebsd/file_flags/api.cr:42,69,112-121 (`change` = stat, compute, chflags by path); src/freebsd/mount/api.cr:123,132-135,146 (`unmount(spec.path)` after `mount`, `find` after nmount); src/freebsd/devfs/ruleset.cr:131-146,279-283 (`open(path)`)
 - Class: filesystem (symlink following, TOCTOU)
 - Attacker / precondition: an unprivileged user who controls a directory component or the final path element and a privileged caller that operates by path in it (cleanup tool, jail provisioning, backup restore).
@@ -358,9 +346,9 @@ Findings that span three or more modules, live in the shared primitives (`SafeFS
 - Evidence: all calls use `path.to_s` with the non-`_link`/non-`_fd` syscalls by default; no `O_NOFOLLOW` open + `f*` call pattern in any of these modules. The API does accept `IO::FileDescriptor` and `follow: false`, so the safe form exists but is not the default and not recommended in the READMEs.
 - Fix: document the fd form (`File.open(path, ...)` with `O_NOFOLLOW` then `ACL.get(fd)`, `ExtAttr.*(fd)`, `FileFlags.get/set(io)`) as the way to operate on untrusted trees; change `FileFlags.change` to open once and use `fstat`/`fchflags`; for `Mount.with` unmount by the `fsid` returned by `mount` (compare `Mount.find(path).fsid`) before unmounting.
 - Control: `ACL.delete(path, follow: true)` and `FileFlags.change(path, ...)` (so `add`, `remove`, `modify` by flag list) open the path once (`FileFlags` with O_NONBLOCK so a FIFO does not block; falls back to the path only on EACCES) and read/modify/write through the descriptor, closing the check-then-use gap. `Mount.with` records the mounted `fsid` and refuses to unmount a path that now holds a different file system (`Mount::Error`). `Devfs.with_mount` uses `O_NOFOLLOW`. (src/freebsd/acl/api.cr, file_flags/api.cr, mount/api.cr)
-- Test: spec/file_flags/hardening_spec.cr "changes flags through one descriptor and still works for a normal file", "does not block on a FIFO"; ACL/Mount fsid logic has no unprivileged spec (needs a mount: root only).
-- Residual risk / behaviour change: path-based `get`/`set`/`ExtAttr`/`ACL.get/set` with `follow: true` still resolve the path per call: for untrusted trees use the fd form (`File.open` then pass the IO) as documented; `follow: false` variants stay path-based (a symlink cannot be opened). `FileFlags.change` on a path that cannot be opened (EACCES) falls back to the path form.
-
+  Update (15.2.0): `ACL.get/get?/set/delete/extended?`, `ExtAttr.get/get?/get_string(?)/has?/set/delete(?)/list/all`, `FileFlags.get/set/change` (and so `add/remove/modify`) default to `follow: false`: a symlink in the last component is not followed (`acl_*_link_np`, `acl_extended_file_nofollow_np`, `extattr_*_link`, `lstat`/`lchflags`). `FileFlags.change` now opens the path once with `O_NOFOLLOW` (unless `follow: true`) and works through the descriptor, so the read-modify-write is race-free for regular files/dirs too; only a symlink itself falls back to the path (lchflags). `follow: true` opts in. READMEs and module docs updated. `mount`/`devfs` have no follow flag in their path forms, so nothing to change there (not applicable).
+- Test: spec/file_flags/hardening_spec.cr "changes flags through one descriptor and still works for a normal file", "does not block on a FIFO"; ACL/Mount fsid logic has no unprivileged spec (needs a mount: root only).; update (15.2.0): spec/acl/hardening_spec.cr "does not follow a symlink in the last component by default (FS-7)"; spec/ext_attr/ext_attr_spec.cr "does not follow symlinks by default, only with follow: true (FS-7)"; spec/file_flags/file_flags_spec.cr "does not follow a symlink by default, only with follow: true (FS-7)" (pending on file systems without flags/symlink attributes)
+- Residual risk / behaviour change (15.2.0): BREAKING: a path that is a symlink now addresses the link, not its target (ACL on a link raises `NotSupportedError`/`Error`, `user` extattrs on a link are refused on UFS, `FileFlags.add(link, ...)` changes the link); callers that meant the target pass `follow: true`. Intermediate path components are still resolved by the kernel. `ACL.nfs4?/posix1e?/supported_types` (pathconf) still follow links but only query the file system type. `follow: true` for ACL/ExtAttr on a path uses the path, not an fd (as before).
 ### FS-8 Embedded NUL bytes silently truncate strings passed to C
 - Severity: low
 - Status: fixed
@@ -376,7 +364,7 @@ Findings that span three or more modules, live in the shared primitives (`SafeFS
 
 ### SBX-8 No inherited-fd sweep before `cap_enter`; `open` directive hands out full-rights fds by default
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/capsicum/capability.cr:14-21 (`sandbox!`), src/freebsd/sandbox/define.cr:524-533 (the `open` directive applies rights only if `rights:` is given), define.cr:577-592 (no `closefrom`, no fd enumeration before `Capsicum.sandbox!`); src/freebsd/privsep/supervisor.cr:89 (children keep stdin/stdout/stderr and anything else open before the fork)
 - Class: privilege and sandboxing (fd leak)
 - Attacker / precondition: the process is started with extra open descriptors (daemon wrapper, inherited logfile/socket) or the program opens something before `Sandbox.define`; code execution in the sandboxed body.
@@ -384,8 +372,10 @@ Findings that span three or more modules, live in the shared primitives (`SafeFS
 - Evidence: `rg "closefrom|close_range"` over the areas returns nothing; the `open` directive code path at define.cr:524-533 has no default.
 - Fix: before `sandbox!` enumerate descriptors (`fcntl(F_CLOSEM)`/`closefrom(3)` above the declared set, or `procstat`-style `kinfo_file` walk) and either close or rights-limit them. Give `open` a default minimal right set for `IO::FileDescriptor` handles.
 - Control: the `open` directive (sandbox/define.cr, `Sandbox.__apply_default_file_rights`) now limits an `IO::FileDescriptor` handle with no `rights:` to what its open mode needs (seek, fstat, fcntl, event, flock, mmap, plus read and/or write+fsync by `F_GETFL`); never fchmod/fchown/ftruncate/futimes/mmap_x. `rights: false` keeps an unrestricted fd.
-- Test: spec/sandbox/sbx_hardening_spec.cr "limits an opened file to what its open mode needs, unless rights: false" (ro / r+ / raw handles in a built fixture).
-- Residual risk / behaviour change: no inherited-descriptor sweep before `cap_enter` was added. A safe one needs a snapshot of the descriptors that existed at process start (the runtime's own kqueue/pipes are created later and fd numbers get reused), which cannot be done reliably inside `define`; launchers should close stray descriptors (`daemon(8)`, `closefrom`). Code that did `chmod`/`truncate`/`chown` on an `open` File handle inside the sandbox now fails unless it passes `rights:` (list including `:fchmod`, `:ftruncate`, ...) or `rights: false`. `:ioctl` is not in the default (the rights enum has no ioctl member), so `tty?` on such a handle is false.
+  Update (15.2.0): `FreeBSD::Capsicum.open_descriptors` (capsicum/descriptors.cr) lists fd 0..`F_MAXFD` with type, kernel path (`fcntl(F_KINFO)`), the FD_CLOEXEC flag and dev/ino. `Capsicum.close_inherited(keep:, only:)` closes descriptors above stderr that lack FD_CLOEXEC and are not in `keep` (Crystal opens all its own fds close-on-exec, so those are never touched); with `only:` each candidate must also match a listed descriptor on fd, type, dev and inode, so a reused fd number is not closed. `Capsicum.sandbox!(close_inherited: true, keep: [...])` runs it right before `cap_enter`. `Sandbox.define` gets a `close_inherited` / `close_inherited keep: [fd, ...]` directive: the macro emits an outermost pre-runtime `main_user_code` frame that calls `Capsicum.snapshot_inherited!` (non-CLOEXEC fds >= 3 at process start, before the runtime, helpers or privsep sockets exist) and the directive closes exactly that snapshot (minus `keep`) just before `Capsicum.sandbox!`; library-created non-CLOEXEC fds (Casper channels, helper sockets, pdfork descriptors, privsep sockets) are therefore never swept. READMEs of capsicum and sandbox updated.
+- Test: spec/sandbox/sbx_hardening_spec.cr "limits an opened file to what its open mode needs, unless rights: false" (ro / r+ / raw handles in a built fixture).; update (15.2.0): spec/capsicum/descriptors_spec.cr ("lists descriptors with type, path and the close-on-exec flag", "closes only inheritable, unkept descriptors of the given set", "never closes stdio and does not match a reused fd number"); spec/sandbox/sbx_hardening_spec.cr "keeps inherited descriptors open by default" and "closes inherited descriptors with close_inherited, except keep" (fixtures sbx_keep_inherited.cr / sbx_close_inherited.cr, run via `sh -c 'exec bin 3<f 4<f 5<f'`).
+- Residual risk / behaviour change (15.2.0): `Sandbox.define` now sweeps by default; `close_inherited false` turns it off and `close_inherited keep: [fd, ...]` spares descriptors. A program that calls `Capsicum.sandbox!` directly still has to ask (`close_inherited: true` with `keep:`), because without the process-start snapshot a bare sweep would close the library's own non-close-on-exec descriptors (Casper channels, helper sockets).
+  Update (15.2.0, default): `Sandbox.define` runs the sweep unless `close_inherited false` is given (src/freebsd/sandbox/define.cr); spec/sandbox/sbx_hardening_spec.cr "closes inherited descriptors by default" and "keeps inherited descriptors open with close_inherited false".
 
 ### SYS-8 Raw LibC path calls do not reject embedded NUL in the String
 - Severity: low

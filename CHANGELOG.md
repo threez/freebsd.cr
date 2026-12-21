@@ -4,12 +4,77 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [15.2.0] - 2026-12-21
+
+The library now follows FreeBSD 15.2 (CI runs on 15.2; the version number tracks the FreeBSD
+release). This release finishes the security work started in 15.1.43 and makes the safe behaviour
+the default wherever it had been kept opt-in for compatibility. **Several changes are not
+backwards compatible**: each is listed under Breaking with its opt-out. `THREAT.md` has the threat
+model; each module has a `THREAT.md` next to its README with its findings and controls (99 of the
+115 reviewed findings are fixed, 10 partly fixed, 4 accepted with a documented reason, 2 not
+applicable).
+
+### Breaking
+
+- **Jail commands.** `Jail::Handle#spawn`/`run`/`fork` start the command with a cleared environment
+  (PATH, HOME=/, TERM plus `env:`); `clear_env: false` restores the inherited environment. `fork`
+  gained `env:` and `clear_env:`.
+- **Path forms follow no symlink by default.** `ACL.get/get?/set/delete/extended?`, `ExtAttr.*`,
+  `FileFlags.get/set/add/remove/modify/change` and `Kqueue#watch_vnode(path)` default to
+  `follow: false` (they act on the link itself, or raise); pass `follow: true` for the target. For
+  an untrusted tree open once with `SafeFS.open_beneath` and use the descriptor forms.
+- **Casper `FileArgs`** opens declared paths with `O_NOFOLLOW`; a declared symlink needs
+  `follow_symlinks: true` (it applies to the whole declaration: put `/etc/localtime` style links in a
+  separate service).
+- **`Sandbox.define` closes the inherited descriptors before `cap_enter` by default**
+  (`close_inherited false` opts out, `close_inherited keep: [...]` spares some). The audit helper
+  prefixes client text with `sandbox-client: ` and starts every record with a helper-written token
+  carrying the kernel-derived pid.
+- **pf has no long-lived `/dev/pf` descriptor**: each operation opens and closes it,
+  `PF.with_device { }` batches, transactions hold one for their duration, `PF.close` is a no-op. A
+  process that drops privileges and then calls pf now fails with EACCES: do the pf work first.
+- **`Pkg.init`, `Pkg.init!` and `Pkg.ensure` clear libpkg-influencing environment variables**
+  (`PKG_*`, `SSL_*`, `REPOS_DIR`, `PACKAGESITE`, `ASSUME_ALWAYS_YES`, `ABI`, `ALTABI`, `OSVERSION`,
+  `IGNORE_OSVERSION`, `REPO_AUTOUPDATE`); proxy variables stay; `env_passthrough: [...]` or
+  `sanitize_env: false`.
+- **Cloud-init refuses plain-text passwords and private host keys**: `plain_text_passwd`, a non-hash
+  `passwd:` or `chpasswd` password raise `PlaintextPasswordError`, an `ssh_keys` entry named `*_private`
+  raises `PrivateKeyError`; opt in with `allow_plaintext_passwords = true` / `allow_private_keys = true`
+  (or hash with `Crypt.sha512`).
+- **`Unbound::Config#option` refuses names that load files or code, change identity or paths, or weaken
+  DNSSEC** (`include`, `module-config`, `python-script`, `chroot`, `directory`, `control-*`, `*-file`,
+  `*-key`, ...); `unsafe: true` allows one. The list comes from the unbound.conf(5) option names as
+  known to the author; the man page was not installed on the host it was written on, so review it.
+- **`Net.create(kind)` / `Net.clone` accept only the interface kinds in `Net::KNOWN_KINDS`**;
+  `unknown_kind: true` for others.
+- **`RC::Service` refuses to run a script of a non-host `root:` in a chroot** (`RC::UntrustedRootError`)
+  unless `trusted_root: true`; `jail:` and root `/` are unchanged.
+- **Privsep frames are zeroed after use** (request, reply and event payloads, and the handler's
+  `payload` after it returns): a handler must not keep the `Bytes` it is given.
+- **`Net::Vnet.open` / `Net.in_vnet`** need `-D without_mt`; netlink requests wait through the event
+  loop (up to 10 ms late) instead of blocking the thread.
+- **`Pool.create`** raises `BusyError` for a device that is a mount source or active swap (or whose
+  partition parent or child is), in addition to a ZFS label; `force: true` overrides.
+- `add_user(create_home: true)` removes the home, account and group it created when a later step fails.
+- **From 15.1.43, restated:** secure defaults with opt-outs for files (`SymlinkError`), `Users`,
+  `PF.flush(anchor)`, `ZFS.receive`/`Pool.import`, OCI `Policy`, Casper services, `Kld.load`, `Reaper`
+  and more: see the 15.1.43 entry.
+
+### Added
+
+- `SafeFS.open_beneath`: open once below a root without following the last component, for the
+  descriptor forms of `ACL`, `ExtAttr`, `FileFlags`.
+- `Capsicum.open_descriptors`, `Capsicum.close_inherited` and the `close_inherited:`/`keep:` options of
+  `Capsicum.sandbox!`; `Seed#with_image`, `Seed.wipe`; `Privsep.wipe`; `PF.with_device`;
+  `RC::UntrustedRootError`, `CloudInit::PlaintextPasswordError`, `CloudInit::PrivateKeyError`,
+  `Unbound::UnsafeOptionError`.
 
 ### Changed
 
-- `THREAT.md` is split: the root file keeps the threat model, the shared rules, the index of all findings and the issues that
-  span modules; each module has a `THREAT.md` next to its README with its findings, controls and residual risks.
+- `THREAT.md` is split: the root file keeps the threat model, the shared rules, the index of all
+  findings and the issues that span modules; each module has a `THREAT.md` next to its README.
+- Key buffers (`WireGuard::Key`, `Ovpn::KeyDirection`) and secret frames are wiped where they are
+  `Bytes`; Crystal Strings cannot be wiped and the documentation says so.
 
 ## [15.1.43] - 2026-12-21
 

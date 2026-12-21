@@ -4,13 +4,13 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-3 findings: 2 fixed, 1 accepted.
+3 findings: 3 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | PKG-14 | low | fixed | Raw `Unbound::Record.new` allows a backslash that breaks out of the single-quoted `local-data:` string |
 | PKG-15 | low | fixed | `Unbound::Control` over TCP is plaintext unless a context is given, and the TLS client does no hostname check |
-| PKG-16 | info | accepted | `Unbound::Config#option` accepts any server option, including file/code loading ones |
+| PKG-16 | info | fixed | `Unbound::Config#option` accepts any server option, including file/code loading ones |
 
 ## Also affected
 
@@ -57,11 +57,12 @@ Findings recorded under another module that touch this one:
 
 ### PKG-16 `Unbound::Config#option` accepts any server option, including file/code loading ones
 - Severity: info
-- Status: accepted
+- Status: fixed
 - Where: unbound/config.cr:97-103.
 - Class: injection into generated config (by design, caller trusted).
 - Impact: names are validated as `[a-z0-9-]+`, so `include`, `include-toplevel`, `chroot`, `username`, `directory`, `python-script`, `module-config`, `control-enable` are accepted and render a valid line. A caller that forwards untrusted option names gets config-level code execution (python module) or file inclusion.
 - Fix: document it, or add a deny-list for `include*`, `python-*`, `chroot`, `directory`, `username`, `pidfile`, `*-file` options, or an allow-list.
 - Control: unbound/config.cr `Config#option` doc now states that only the name shape is checked and that file/code loading options (`include`, `chroot`, `python-script`, `module-config`, `*-file`) render; README repeats it. No deny-list (callers are trusted, an allow-list would block legitimate options).
-- Test: n/a
-- Residual risk / behaviour change: an untrusted option name gives config-level code/file loading; callers must not forward untrusted names.
+  Update (15.2.0): `Unbound::Config#option(name, value, *, unsafe = false)` (unbound/config.cr) raises `Unbound::UnsafeOptionError` (< InvalidError) for names in `UNSAFE_OPTIONS` (include, include-toplevel, module-config, python-script, dynlib-file, chroot, directory, username, pidfile, logfile, root-hints, trust-anchor, trusted-keys-file, domain-insecure, val-permissive-mode, tls-cert-bundle, tls-session-ticket-keys, shm-key: they load files/code, change identity/paths or weaken DNSSEC), for prefixes control-, tls-service-, ssl-service-, python-, dynlib-, dnstap-, cachedb-, redis-, and for suffixes -file, -files, -path, -pem, -key. The list is from my knowledge of unbound.conf(5): the man page is not installed on this host. `unsafe: true` allows them; typed builders unchanged. README updated.
+- Test: n/a; update (15.2.0): spec/unbound/config_spec.cr "refuses options that load files or code unless unsafe: true", "still accepts ordinary options"
+- Residual risk / behaviour change (15.2.0): BREAKING: callers passing any listed option via `option` must add `unsafe: true`. The list is a deny-list, so an unlisted future unbound option could still load files; with `unsafe: true` nothing is checked.

@@ -4,12 +4,12 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-6 findings: 5 fixed, 1 accepted.
+6 findings: 6 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | PF-2 | low | fixed | Anchor names: only the leading '/' is rejected, '..' and '//' pass |
-| PF-5 | low | accepted | The /dev/pf descriptor outlives privilege drops and is inherited by fork() children |
+| PF-5 | low | fixed | The /dev/pf descriptor outlives privilege drops and is inherited by fork() children |
 | PF-6 | low | fixed | Unbounded growth loops driven by kernel-reported sizes |
 | PF-3 | info | fixed | Transaction rollback errors are swallowed |
 | PF-4 | info | fixed | Default `anchor: ""` means the whole firewall |
@@ -59,7 +59,7 @@ Findings recorded under another module that touch this one:
 
 ### PF-5 The /dev/pf descriptor outlives privilege drops and is inherited by fork() children
 - Severity: low
-- Status: accepted
+- Status: fixed
 - Where: src/freebsd/pf/device.cr:5,34-44 (cached `@@fd`; closed only by an explicit `PF.close`)
 - Class: privilege and sandboxing (fd leak)
 - Attacker / precondition: a program that opens pf as root, then drops privileges or forks a worker (`fork`/`pdfork` without exec, which the project uses, see CLAUDE.md) and runs less trusted code in it.
@@ -67,9 +67,9 @@ Findings recorded under another module that touch this one:
 - Evidence: the fd is stored in a class variable and never closed automatically. `PF.close`'s docs mention dropping privileges, but nothing enforces it.
 - Fix: document that `PF.close` must run before `fork` or a privilege drop, and optionally add `PF.fork_safe!`. This is mainly a documentation control.
 - Control: doc only. `PF.close` doc comment (pf/device.cr) and pf/README.md now state that the descriptor is inherited by fork, must be closed before a fork/privilege drop, and that pf work must precede Capsicum.enter.
-- Test: none
-- Residual risk / behaviour change: a process that forks without calling PF.close leaks the fd to the child. No `fork_safe!` added.
-
+  Update (15.2.0): there is no long-lived /dev/pf descriptor. `PF.ioctl` runs inside `PF.with_device`, which opens /dev/pf (O_RDWR|O_CLOEXEC), yields the fd and closes it in `ensure` (src/freebsd/pf/device.cr). `with_device` is reentrant (nested calls reuse the same fd, under a reentrant mutex), so `PF.with_device { }` batches calls on one descriptor, and `Transaction#run` (ruleset.cr) wraps the whole DIOCXBEGIN..COMMIT/ROLLBACK sequence (including ticketed rule/table adds) in it, so one descriptor is held for the transaction. `PF.close` is kept as a no-op.
+- Test: none; update (15.2.0): spec/pf/device_fd_spec.cr "keeps no descriptor open between operations", "holds one descriptor for a with_device block and closes it afterwards", "holds one descriptor across a whole transaction and leaves none behind" (root + pf.ko, NOT run here: not root), "does not leak a descriptor when the device cannot be opened" (ran, unprivileged), "keeps PF.close as a harmless no-op".
+- Residual risk / behaviour change (15.2.0): inside a `with_device` block the fd exists for the block's duration (code run in the block that forks inherits it, so do not fork inside). Cost: open+close of a device node measured at about 0.4 microseconds (/dev/null proxy; /dev/pf is root-only so not measurable here), per ioctl; multi-ioctl operations (listing, nvlist retries) open once per ioctl; use with_device to batch. Other fibers needing pf wait while a with_device block runs (global lock). Behaviour change: `PF.close` no longer does anything and is no longer needed before fork/privilege drop; callers that relied on the cached descriptor still working after a privilege drop now fail (open EACCES), so do pf work before dropping privileges or in a privileged helper. pf calls still cannot be made after Capsicum.enter.
 ### PF-6 Unbounded growth loops driven by kernel-reported sizes
 - Severity: low
 - Status: fixed
@@ -118,5 +118,6 @@ Findings recorded under another module that touch this one:
 - Impact: these functions return pointers into static buffers. Concurrent calls from several fibers/threads can overwrite the result before it is copied. The `String.new(entry.value.p_name)` copy happens right after the call, so the window is small.
 - Fix: use the `_r` variants, or hold a mutex around lookups.
 - Control: `PF.netdb_lock` (a Mutex, pf/device.cr) serializes `getprotobynumber`, `getprotobyname` (format.cr) and `getservbyname`, `getservbyport` (address.cr); the result is copied inside the lock.
-- Test: none (needs concurrent threads; the project builds with -D without_mt)
-- Residual risk / behaviour change: other code in the process calling netdb functions directly can still race with ours.
+  Update (15.2.0): already fixed (PF.netdb_lock); the residual (other code calling netdb directly) is outside this library; not changed.
+- Test: none (needs concurrent threads; the project builds with -D without_mt); update (15.2.0): none
+- Residual risk / behaviour change (15.2.0): other code in the process calling netdb functions directly can still race with ours.

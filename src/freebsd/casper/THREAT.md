@@ -4,16 +4,16 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-7 findings: 5 fixed, 2 partly-fixed.
+7 findings: 7 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
-| SBX-1 | medium | partly-fixed | Audit helper writes caller-supplied identity and event type verbatim |
+| SBX-1 | medium | fixed | Audit helper writes caller-supplied identity and event type verbatim |
 | SBX-2 | medium | fixed | Audit helper leaks the `au_open` record descriptor on any handler exception |
 | SBX-3 | medium | fixed | Helper server allocates attacker-chosen sizes (up to 4 GiB per field) |
 | SBX-4 | medium | fixed | Registered helpers inherit the client sockets and process descriptors of later-forked sibling helpers |
 | SBX-7 | medium | fixed | Casper services are installed unrestricted unless the caller narrows them (fail-open defaults) |
-| SBX-9 | low | partly-fixed | `fileargs` opens declared files with unlimited rights and follows symlinks |
+| SBX-9 | low | fixed | `fileargs` opens declared files with unlimited rights and follows symlinks |
 | SBX-14 | low | fixed | Several descriptors are created without close-on-exec |
 
 ## Also affected
@@ -32,7 +32,7 @@ Findings recorded under another module that touch this one:
 
 ### SBX-1 Audit helper writes caller-supplied identity and event type verbatim
 - Severity: medium
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/casper/audit_helper.cr:135-140 (`Token.subject`), 242-264 (client builds uid/egid/ruid/rgid/pid/session/terminal), 163-185 (event is a client UInt16), 397-444 (helper maps tokens to `au_to_subject32` with `auid = AU_NOAUDITID`), 449-450 (`au_close(d, keep, req.event)`)
 - Class: authorization / privilege and sandboxing
 - Attacker / precondition: a compromised sandboxed process, or any other holder of the `Helper::Client` socket. The audit helper is the one component meant to protect the audit trail from the sandboxed process.
@@ -40,9 +40,9 @@ Findings recorded under another module that touch this one:
 - Evidence: the helper handler reads `tok.uid/egid/ruid/rgid/pid/session` with `not_nil!` from the request and passes them straight to libbsm. It never consults the socket peer. `req.event` is not checked against an allow-list.
 - Fix: in the helper take uid/gid/pid from the peer (`getpeereid`/`LOCAL_PEERCRED` on the helper socket) and ignore the client's subject fields. Optionally restrict `event` to an allow-list given at registration (`register_audit_helper(events: [...])`). Prefix client `text` with a helper-written marker so forged and genuine records can be told apart.
 - Control: `AuditHelper.write_record` (casper/audit_helper.cr) ignores the uid/egid/ruid/rgid/pid/session a client puts in a `subject` token and takes them from the kernel's record of the client process (`Procstat.process?` of the helper's parent pid, captured when the helper starts). Event numbers are checked against an allow-list before libbsm is touched: by default only the third-party user range 32768..65535 (so kernel/system events such as login cannot be forged), or exactly the list given as `register_audit_helper(events: [...])`. Tokens are shape-checked (`validate`: kind, required fields, address/terminal parse, status/retval range, text <= 4096 bytes, <= 64 tokens).
-- Test: spec/casper/sbx_hardening_spec.cr "allows only the user-space event range by default", "restricts to the allow-list when one is given", "validates tokens before libbsm is touched", and the fixture-driven "keeps sibling helpers apart, refuses forbidden events and oversize requests" (event-kernel / event-unlisted refused, event-listed accepted end to end through the real helper).
-- Residual risk / behaviour change: the `text`, `address` and `terminal` contents are still the sandboxed client's claims (no helper-written marker prefix was added); a compromised client can still write any text under an allowed event number, as its own pid/uid. Default events outside 32768..65535 are now refused (all AUE values in this library are >= 32768). The subject is the client process's current identity, not that at socketpair time. `session` is the kernel sid.
-
+  Update (15.2.0): `AuditHelper.write_record` (casper/audit_helper.cr) now writes, before any client token, a helper-written text token `audit-helper: client-pid=<kernel pid> (kernel); text, address and terminal tokens are client claims`, and prefixes every client `text` token with the fixed marker `sandbox-client: ` (`AuditHelper.client_text`). A client that sends text starting with `audit-helper: ` still gets the client prefix, so a text token lacking the client prefix was written by the helper. The event-number allow-list and subject-from-kernel logic are unchanged. casper README updated.
+- Test: spec/casper/sbx_hardening_spec.cr "allows only the user-space event range by default", "restricts to the allow-list when one is given", "validates tokens before libbsm is touched", and the fixture-driven "keeps sibling helpers apart, refuses forbidden events and oversize requests" (event-kernel / event-unlisted refused, event-listed accepted end to end through the real helper).; update (15.2.0): spec/casper/sbx_hardening_spec.cr "marks client text and opens every record with a helper-written pid token (SBX-1)" (pure marker functions; the libbsm write itself is not asserted since reading back the trail needs auditd).
+- Residual risk / behaviour change (15.2.0): records now carry one extra leading text token and client text is prefixed with `sandbox-client: `, so consumers that match on the exact text must account for that. `address` and `terminal` tokens (parsed IP addresses) have no marker of their own; they are covered by the helper token's statement, and the contents remain the client's claims. A compromised client can still write arbitrary text under an allowed event number as its own pid/uid. identity, event allow-list were already done; text/address/terminal claims are now marked
 ### SBX-2 Audit helper leaks the `au_open` record descriptor on any handler exception
 - Severity: medium
 - Status: fixed
@@ -97,7 +97,7 @@ Findings recorded under another module that touch this one:
 
 ### SBX-9 `fileargs` opens declared files with unlimited rights and follows symlinks
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/casper/fileargs.cr:86-87 and 103-104 (`rightsp` is a null pointer, the comment at 14 says "pass nil for all rights"), 80-83 (`flags` default 0, no `O_NOFOLLOW`/`O_NONBLOCK`)
 - Class: privilege and sandboxing / filesystem (symlink)
 - Attacker / precondition: a compromised sandboxed body; for the symlink part, a local user who can replace a declared path in a directory they control.
@@ -105,9 +105,9 @@ Findings recorded under another module that touch this one:
 - Evidence: `build_argv`/`create` expose no rights parameter.
 - Fix: add a `rights:` parameter and pass a `cap_rights_t` limited to read/seek/fstat by default; document `O_NOFOLLOW` in `flags` for paths under writable directories.
 - Control: `FileArgs.create`/`install_fileargs!`/`register_fileargs` (casper/fileargs.cr) pass a `cap_rights_t` to libcap_fileargs. Default: read, seek, fstat, fcntl, event, mmap (+write when `flags` open for writing). `rights:` chooses a set; `unlimited_rights: true` restores all rights. Doc says to add `LibC::O_NOFOLLOW` to `flags` for paths in writable directories.
-- Test: "limits the descriptors it hands out to read-only rights by default" (includes fchmod(2) failing), "can be asked for explicit rights or for none (old behaviour)".
-- Residual risk / behaviour change: symlinks in declared paths are still followed by default (defaulting to O_NOFOLLOW would break `/etc/localtime`-style declared symlinks); opt-in only. Callers that wrote through a fileargs fd must keep `flags` writable (write is then granted) but lose fchmod/ftruncate/flock-style extras unless they pass `rights:`.
-
+  Update (15.2.0): `Service::FileArgs.create` (both overloads), `Casper.install_fileargs!` and the `register_fileargs` macro (and the sandbox DSL `fileargs`) add `O_NOFOLLOW` to the open flags by default; `follow_symlinks: true` opts out. The option applies to the whole declaration (libcap_fileargs has one flag set for all paths), so legitimate links (`/etc/localtime`, a linked `/etc/resolv.conf`) go into a separate service with `follow_symlinks: true`. Documented in fileargs.cr, casper README and examples/casper/fileargs.cr.
+- Test: "limits the descriptors it hands out to read-only rights by default" (includes fchmod(2) failing), "can be asked for explicit rights or for none (old behaviour)".; update (15.2.0): spec/casper/sbx_hardening_spec.cr "does not follow a symlink in a declared path unless follow_symlinks: true (SBX-9)"
+- Residual risk / behaviour change (15.2.0): BREAKING: a declared path that is a symlink can no longer be opened until `follow_symlinks: true` is given. Opt-in is per call, not per path. `lstat`/`realpath` through the helper are unchanged (they never opened the target).
 ### SBX-14 Several descriptors are created without close-on-exec
 - Severity: low
 - Status: fixed

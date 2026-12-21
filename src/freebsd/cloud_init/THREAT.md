@@ -4,14 +4,14 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-5 findings: 3 fixed, 1 partly-fixed, 1 accepted.
+5 findings: 4 fixed, 1 accepted.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | PKG-1 | high | fixed | `CloudInit.rearm` follows symlinks inside a mounted (guest-controlled) root |
 | PKG-2 | medium | fixed | `Seed#write_file` writes secrets through a predictable, follow-symlink temp file with default (world-readable) mode |
 | CORE-8 | low | fixed | cloud-init seed/rearm: predictable temp name, symlink-following writes/deletes, secrets in seed |
-| PKG-17 | low | partly-fixed | Plaintext passwords and private host keys are placed in the seed ISO; not zeroized; no warning for `plain_text_passwd` |
+| PKG-17 | low | fixed | Plaintext passwords and private host keys are placed in the seed ISO; not zeroized; no warning for `plain_text_passwd` |
 | PKG-18 | info | accepted | Unvalidated values forwarded to nuageinit (sudo/doas rule bodies, user and file names) |
 
 ## Also affected
@@ -79,7 +79,7 @@ Findings recorded under another module that touch this one:
 
 ### PKG-17 Plaintext passwords and private host keys are placed in the seed ISO; not zeroized; no warning for `plain_text_passwd`
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: cloud_init/user_data.cr:34 (`plain_text_passwd`), :84-86 (`ChpasswdUser` with `type: text`), :233 (`ssh_keys` private keys), :50-53 (`password=` takes a plaintext String); cloud_init/crypt.cr:40-49 (password and the `CryptData` buffer stay in memory); cloud_init/seed.cr:54-58.
 - Class: network/crypto (credential handling).
 - Attacker / precondition: any reader of the seed file or of the CD-ROM the guest sees. The seed stays on the attached medium (readable by every process in the guest that can open `/dev/iso9660/cidata` or `/dev/cd0`).
@@ -87,9 +87,10 @@ Findings recorded under another module that touch this one:
 - Evidence: the code above. README line 64-75 documents the hash approach but also the plaintext path.
 - Fix: warn on `plain_text_passwd`, `type: text` and `ssh_keys`; prefer `Crypt.sha512`; document removing/detaching the seed after first boot. Optionally zero the `CryptData` after use.
 - Control: cloud_init/user_data.cr `UserData#warnings` (and so the log in `to_yaml`) now warns about `plain_text_passwd`, chpasswd `type: text` passwords, and `ssh_keys` (private host keys in the seed); README section "Secrets in the seed" explains detaching the seed and preferring `Crypt.sha512`; the file mode is covered by PKG-2 (0600).
-- Test: spec/cloud_init/hardening_spec.cr "warns about plain_text_passwd, type text and ssh_keys"; spec/cloud_init/cloud_init_spec.cr (hashed/typed chpasswd now yields exactly the clear-text warning).
-- Residual risk / behaviour change: `UserData#warnings` has additional entries (a spec that expected an empty list for a `type: text` chpasswd user was adjusted). Passwords/keys still sit in the ISO in clear text when the caller chooses so, and Strings/the crypt buffer are not zeroized (not done: Crystal Strings are immutable and shared).
-
+  Update (15.2.0): `Seed#to_slice` builds the image in a pre-sized `IO::Memory` (1 MiB, so a normal seed is not regrown and leaves no stale copy); `Seed#write_file` now zeroes the image buffer after writing (cloud_init/seed.cr). New `Seed#with_image { |bytes| }` yields the image and wipes it after the block (also when it raises); `Seed.wipe(bytes)` zeroes a slice (`explicit_bzero`) for callers of `to_slice`. `Crypt.crypt` zeroes the crypt(3) `CryptData` work buffer in an `ensure` (cloud_init/crypt.cr, lib_crypt.cr). The clear-text warnings and README section "Secrets in the seed" are kept and extended.
+  Update (15.2.0): `UserData#to_yaml` (so `Seed#files`/`write_file`) calls `check_secrets!` (cloud_init/user_data.cr) and raises `CloudInit::PlaintextPasswordError` for `plain_text_passwd`, a `passwd:` that is not a crypt hash (lock markers `*`, `!`, `!!`, `*LOCKED*` allowed) and `chpasswd` passwords that are not a hash (`RANDOM` allowed). It raises `CloudInit::PrivateKeyError` for `ssh_keys` entries named `*_private`. Opt in with `allow_plaintext_passwords = true` / `allow_private_keys = true`; `Crypt.sha512`/`ChpasswdUser.hashed` remain the documented route; warnings still logged. README updated.
+- Test: spec/cloud_init/hardening_spec.cr "warns about plain_text_passwd, type text and ssh_keys"; spec/cloud_init/cloud_init_spec.cr (hashed/typed chpasswd now yields exactly the clear-text warning).; update (15.2.0): spec/cloud_init/hardening_spec.cr "Seed wiping" group (with_image zeroes incl. on raise, Seed.wipe, no regrow, Crypt.sha512 still correct).; update (15.2.0): spec/cloud_init/hardening_spec.cr "refuses plain_text_passwd, a non-hash passwd and chpasswd text passwords", "accepts hashes, locked markers and RANDOM without opt-in", "refuses private host keys without allow_private_keys, accepts public ones"; existing specs in cloud_init_spec.cr/hardening_spec.cr set the opt-ins.
+- Residual risk / behaviour change (15.2.0): BREAKING: serialising user-data with plain passwords (`ChpasswdUser.new("root","pw")`, `plain_text_passwd`, `User#passwd="plain"`) or private host keys now raises; set `allow_plaintext_passwords`/`allow_private_keys` on the UserData or hash the password. With the opt-in the clear text still sits in the ISO and is not zeroized. Raw String user-data is not inspected.
 ### PKG-18 Unvalidated values forwarded to nuageinit (sudo/doas rule bodies, user and file names)
 - Severity: info
 - Status: accepted

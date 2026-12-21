@@ -370,8 +370,8 @@ crystal spec
 ```
 
 On non-FreeBSD hosts most specs are marked `pending`. To exercise the real
-bindings, run the suite on a FreeBSD 14/15 host or VM (FreeBSD 15 is used in
-development; FreeBSD 14 is also supported).
+bindings, run the suite on a FreeBSD 15.2 host or VM (CI runs on 15.2; the
+version number of the shard tracks the FreeBSD release).
 
 ### Make tasks
 
