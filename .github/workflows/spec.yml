@@ -87,7 +87,7 @@ jobs:
             service auditd onestart
             for i in 1 2 3 4 5 6 7 8 9 10; do [ -L /var/audit/current ] && break; sleep 1; done
             [ -L /var/audit/current ] || { echo "auditd did not start a trail"; exit 1; }
-            SPEC_TRACE=1 timeout -s KILL 2400 crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/dummynet spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/sysctl spec/kld spec/devd spec/mac spec/procstat spec/atomic_file spec/safe_fs spec/rc spec/host spec/unbound spec/archive spec/release spec/cloud_init spec/be spec/fstab spec/acl spec/ext_attr spec/file_flags spec/kqueue spec/inotify spec/procctl spec/kenv spec/users spec/oci spec/sandbox spec/spec_helper_spec.cr
+            SPEC_TRACE=1 timeout -s KILL 2400 crystal spec -D without_mt spec/audit spec/casper spec/capsicum spec/nvlist spec/jail spec/zfs spec/pf spec/dummynet spec/net spec/netgraph spec/privdrop spec/privsep spec/rctl spec/mount spec/devfs spec/cpuset spec/sysctl spec/kld spec/devd spec/mac spec/procstat spec/atomic_file spec/safe_fs spec/services spec/rc spec/host spec/unbound spec/archive spec/release spec/cloud_init spec/be spec/fstab spec/acl spec/ext_attr spec/file_flags spec/kqueue spec/inotify spec/procctl spec/kenv spec/users spec/oci spec/sandbox spec/spec_helper_spec.cr
             # bhyve boots real guests (nested virtualization): run it on its own,
             # verbosely and with a time limit, so a stuck guest shows by name.
             # Not every runner exposes hardware virtualization to this VM; say
