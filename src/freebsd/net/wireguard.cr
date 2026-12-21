@@ -78,7 +78,11 @@ module FreeBSD::Net
         text = text.strip
         bytes = text.size == 44 && text.ends_with?('=') ? (Base64.decode(text) rescue nil) : nil
         raise InvalidError.new("wireguard", "invalid WireGuard key (expected 32 bytes in base64)") unless bytes && bytes.size == KEY_SIZE
-        new(bytes, secret)
+        begin
+          new(bytes, secret)
+        ensure
+          WireGuard.wipe(bytes) # the decoded copy; the Key has its own
+        end
       end
 
       # A new private key (`wg genkey`).
@@ -119,8 +123,18 @@ module FreeBSD::Net
         @bytes.all?(&.zero?)
       end
 
+      # A copy of the key bytes. It is yours: `WireGuard.wipe` it when done
+      # if the key is secret.
       def to_slice : Bytes
         @bytes.to_slice.dup
+      end
+
+      # Overwrites this key's bytes with zeros (`explicit_bzero`). A `Key` is
+      # a value: copies of it (`Settings`, `PeerSettings`, a `Config` you
+      # got, variables you assigned it to) keep their own bytes and need
+      # their own `wipe`. `to_base64` / `to_s` strings cannot be wiped.
+      def wipe : Nil
+        WireGuard.wipe(pointerof(@bytes).as(UInt8*), KEY_SIZE)
       end
 
       def to_base64 : String
@@ -195,7 +209,7 @@ module FreeBSD::Net
 
       # :nodoc:
       def self.from_nvlist(pull : NVList::PullParser) : Config
-        private_key = pull.read_binary?("private-key").try { |bytes| Key.new(bytes, secret: true) }
+        private_key = WireGuard.secret_key?(pull, "private-key")
         new(
           private_key: private_key,
           public_key: pull.read_binary?("public-key").try { |bytes| Key.new(bytes) },
@@ -203,6 +217,19 @@ module FreeBSD::Net
           fwmark: pull.read_number?("user-cookie").try(&.to_u32),
           peers: (pull.read_nvlist_array?("peers") || [] of NVList::PullParser).map { |entry| WireGuard.peer_from(entry) },
         )
+      end
+    end
+
+    # :nodoc:
+    # A secret key out of a reply; the `read_binary` copy is zeroed once the
+    # `Key` has its own.
+    def self.secret_key?(pull : NVList::PullParser, name : String) : Key?
+      bytes = pull.read_binary?(name)
+      return unless bytes
+      begin
+        Key.new(bytes, secret: true)
+      ensure
+        wipe(bytes)
       end
     end
 
@@ -215,7 +242,7 @@ module FreeBSD::Net
       end
       Peer.new(
         public_key: Key.new(pull.read_binary("public-key")),
-        preshared_key: pull.read_binary?("preshared-key").try { |bytes| Key.new(bytes, secret: true) },
+        preshared_key: WireGuard.secret_key?(pull, "preshared-key"),
         endpoint: pull.read_binary?("endpoint").try { |bytes| endpoint_from(bytes) },
         allowed_ips: (pull.read_nvlist_array?("allowed-ips") || [] of NVList::PullParser).compact_map { |entry| allowed_ip_from(entry) },
         persistent_keepalive: (pull.read_number?("persistent-keepalive-interval") || 0_u64).to_u16,
@@ -358,6 +385,20 @@ module FreeBSD::Net
         @private_key.nil? && @listen_port.nil? && @fwmark.nil? && !@replace_peers && @peers.empty?
       end
 
+      # Overwrites the private key and every preshared key held by these
+      # settings with zeros (call it once the settings are applied). Strings
+      # you passed in (`private_key("…")`) or read with `parse` / `load`
+      # are Crystal Strings, which cannot be wiped reliably: the config text
+      # and key strings stay in memory until the GC reuses them.
+      def wipe : Nil
+        if @private_key
+          @private_key = Key.new(StaticArray(UInt8, 32).new(0_u8), true)
+        end
+        @peers.map! do |peer|
+          peer.preshared_key ? peer.copy_with(preshared_key: Key.new(StaticArray(UInt8, 32).new(0_u8), true)) : peer
+        end
+      end
+
       # Reads a wg(8) configuration file (`wg setconf` / `wg showconf`
       # format). wg-quick(8)'s `Address` and `MTU` are kept (see
       # `#addresses`, `#mtu`); its other keys (`DNS`, `Table`, `PostUp`, …)
@@ -384,8 +425,16 @@ module FreeBSD::Net
         rescue ex : SafeFS::Error
           raise InvalidError.new("wireguard", "cannot read #{path}: #{ex.message}")
         end
-        check_key_file!(path.to_s, text) if check_permissions
-        parse(text, replace)
+        begin
+          check_key_file!(path.to_s, text) if check_permissions
+          parse(text, replace)
+        ensure
+          # Best effort: the file's own text (we own this String) is zeroed.
+          # The line and value Strings the parser cut from it, and the
+          # strings of the `Key`s it parsed, cannot be reached and stay on
+          # the heap until the GC reuses them.
+          WireGuard.wipe(text.to_unsafe, text.bytesize)
+        end
       end
 
       private def self.check_key_file!(path : String, text : String) : Nil
@@ -403,7 +452,7 @@ module FreeBSD::Net
 
       # :nodoc:
       def to_nvlist(builder : NVList::Builder) : Nil
-        @private_key.try { |key| builder.binary("private-key", key.to_slice) }
+        @private_key.try { |key| WireGuard.add_key(builder, "private-key", key) }
         @listen_port.try { |port| builder.number("listen-port", port.to_u64) }
         @fwmark.try { |mark| builder.number("user-cookie", mark.to_u64) }
         builder.bool("replace-peers", true) if @replace_peers
@@ -415,7 +464,7 @@ module FreeBSD::Net
             next
           end
           peer.endpoint.try { |endpoint| child.binary("endpoint", WireGuard.sockaddr(endpoint)) }
-          peer.preshared_key.try { |key| child.binary("preshared-key", key.to_slice) }
+          peer.preshared_key.try { |key| WireGuard.add_key(child, "preshared-key", key) }
           peer.keepalive.try { |seconds| child.number("persistent-keepalive-interval", seconds.to_u64) }
           if ips = peer.allowed_ips
             child.bool("replace-allowedips", true) if peer.replace_allowed_ips
@@ -499,7 +548,7 @@ module FreeBSD::Net
         end
 
         private def number(value : String) : Int64
-          (value.starts_with?("0x") ? value[2..].to_i64?(16) : value.to_i64?) || fail("invalid number #{value.inspect}")
+          (value.starts_with?("0x") ? value[2..].to_i64?(16) : value.to_i64?) || fail("invalid number")
         end
 
         private def wrap(&) : Nil
@@ -514,6 +563,33 @@ module FreeBSD::Net
       end
 
       protected setter mtu
+    end
+
+    # :nodoc:
+    # Zeroes `bytes` in a way the compiler does not remove.
+    def self.wipe(bytes : Bytes) : Nil
+      wipe(bytes.to_unsafe, bytes.size)
+    end
+
+    # :nodoc:
+    def self.wipe(pointer : UInt8*, size : Int) : Nil
+      {% if flag?(:freebsd) %}
+        LibNet.explicit_bzero(pointer.as(Void*), LibC::SizeT.new(size))
+      {% else %}
+        pointer.clear(size)
+      {% end %}
+    end
+
+    # :nodoc:
+    # Adds a key as a binary: the temporary copy is zeroed right after libnv
+    # has taken its own (which `NV.wipe` zeroes later).
+    def self.add_key(builder : NVList::Builder, name : String, key : Key) : Nil
+      slice = key.to_slice
+      begin
+        builder.binary(name, slice)
+      ensure
+        wipe(slice)
+      end
     end
 
     # :nodoc:

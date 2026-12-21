@@ -288,11 +288,16 @@ module FreeBSD::Net
   # `ifconfig bridge create name vmswitch mtu 9000 addm tap0 up`. If a
   # setting fails, the new interface is destroyed again. A `:vlan` needs
   # `vlan:` (the tag) and `parent:`. For `:epair` use `Net.epair`.
-  def self.create(kind : Symbol | String, vlan : Int? = nil, parent : String | Interface? = nil) : Interface
-    create(kind, vlan, parent) { }
+  #
+  # `kind` also selects the kernel module `if_<kind>` that is loaded, so
+  # only the kinds of `KNOWN_KINDS` are accepted; any other raises
+  # `InvalidError` unless you pass `unknown_kind: true` (never do that
+  # with a string that comes from outside).
+  def self.create(kind : Symbol | String, vlan : Int? = nil, parent : String | Interface? = nil, unknown_kind : Bool = false) : Interface
+    create(kind, vlan, parent, unknown_kind: unknown_kind) { }
   end
 
-  def self.create(kind : Symbol | String, vlan : Int? = nil, parent : String | Interface? = nil, &) : Interface
+  def self.create(kind : Symbol | String, vlan : Int? = nil, parent : String | Interface? = nil, unknown_kind : Bool = false, &) : Interface
     spec = Spec.new
     with spec yield spec
     kind = kind.to_s
@@ -310,7 +315,7 @@ module FreeBSD::Net
       Kld.ensure_loaded("pfsync") rescue nil
       return spec.apply(interface("pfsync0"))
     end
-    iface = interface(clone(kind, tag))
+    iface = interface(clone(kind, tag, unknown_kind))
     begin
       spec.apply(iface)
     rescue ex
