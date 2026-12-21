@@ -168,25 +168,12 @@ module FreeBSD::Jail
         LibC._exit(127)
       end
 
-      @@diag_done = false
-
       private def self.error_for(jid : Int32, op : Int32, errno : Errno) : Error
         case op
         when OP_ATTACH
           if errno.einval? || errno.enoent?
             NotFoundError.new("jail_attach", "jail_attach: jail #{jid} not found", errno)
           else
-            # TEMP-DIAG: dump the state once when attaching is refused
-            unless @@diag_done
-              @@diag_done = true
-              STDERR.puts "JAILDIAG attach jid=#{jid} errno=#{errno}"
-              {"/usr/sbin/jls" => ["-d", "-v"], "/usr/bin/rctl" => [] of String, "/usr/bin/cpuset" => ["-g"], "/usr/bin/limits" => [] of String, "/usr/bin/procstat" => ["-f", ::Process.pid.to_s], "/bin/ps" => ["-axo", "pid,ppid,jid,uid,stat,flags,flags2,command"],
-               "/sbin/sysctl" => ["security.jail", "kern.securelevel", "security.mac"],
-               "/sbin/kldstat" => [] of String, "/usr/sbin/ugidfw" => ["list"], "/usr/bin/id" => [] of String}.each do |cmd, args|
-                STDERR.puts "JAILDIAG $ #{cmd} #{args.join(' ')}"
-                ::Process.run(cmd, args, output: ::Process::Redirect::Inherit, error: ::Process::Redirect::Inherit) rescue nil
-              end
-            end
             Error.from_errno("jail_attach", errno)
           end
         when OP_CHDIR  then Error.from_errno("chdir", errno)

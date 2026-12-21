@@ -314,7 +314,8 @@ describe "FreeBSD::Services::Unbound" do
           client.status.running?.should be_true
           client.local_zone("lab.example", "static")
           client.local_data(rec("web.lab.example", "A", "10.0.0.5"))
-          client.list_local_data.size.should eq(1)
+          listed = client.list_local_data
+          fail("list_local_data returned #{listed.inspect}, memory has #{memory.data.inspect}") unless listed.size == 1
           client.persist("lab.example").should be_true
           client.persist("lab.example").should be_false
           client.local_data_remove("web.lab.example")

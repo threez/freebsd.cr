@@ -17,24 +17,11 @@ end
 
 # SPEC_TRACE=1 names each example on stderr before it runs (with the time),
 # so a spec that hangs in CI shows by name even when the run is killed.
-DIAG_LAST_DIRS = [] of Int32
-
 if ENV["SPEC_TRACE"]?
   Spec.around_each do |example|
     STDERR.puts "#{Time.utc.to_s("%H:%M:%S")} > #{example.example.file.sub(Dir.current + "/", "")}:#{example.example.line} #{example.example.description}"
     STDERR.flush
     example.run
-    # TEMP-DIAG: directory descriptors held by the runner after the example
-    if ENV["SPEC_DIAG"]?
-      dirs = [] of Int32
-      (3..300).each do |fd|
-        if LibC.fstat(fd, out st) == 0 && (st.st_mode & 0o170000) == 0o040000
-          dirs << fd
-        end
-      end
-      STDERR.puts "DIRFDS #{dirs}" if dirs != DIAG_LAST_DIRS
-      DIAG_LAST_DIRS.replace(dirs)
-    end
   end
 end
 
