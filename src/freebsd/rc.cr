@@ -30,6 +30,7 @@ module FreeBSD::RC
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
+require "./safe_fs"
 require "./atomic_file"
 require "./rc/errors"
 require "./rc/conf"

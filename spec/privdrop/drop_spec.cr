@@ -56,8 +56,42 @@ describe FreeBSD::Privdrop do
       ENV["PATH"] = old_path if old_path
     end
 
+    it "scrub removes the whole LD_ family and other loader/allocator variables" do
+      old_path = ENV["PATH"]?
+      names = %w[LD_PRELOAD_FDS LD_LIBRARY_PATH_FDS LD_32_PRELOAD LD_BIND_NOW LD_TRACE_LOADED_OBJECTS MALLOC_CONF LOCALDOMAIN RES_OPTIONS NLSPATH]
+      names.each { |name| ENV[name] = "x" }
+      removed = FreeBSD::Privdrop::Env.scrub
+      names.each do |name|
+        removed.should contain(name)
+        ENV[name]?.should be_nil
+      end
+    ensure
+      names.try(&.each { |name| ENV.delete(name) })
+      ENV["PATH"] = old_path if old_path
+    end
+
+    it "keep_only removes everything but the kept names" do
+      saved = ENV.to_h
+      ENV["PRIVDROP_KEEP_ME"] = "1"
+      ENV["PRIVDROP_DROP_ME"] = "2"
+      ENV["LD_PRELOAD"] = "/evil.so"
+      removed = FreeBSD::Privdrop::Env.keep_only(["PRIVDROP_KEEP_ME"])
+      removed.should contain("PRIVDROP_DROP_ME")
+      removed.should contain("LD_PRELOAD")
+      ENV["PRIVDROP_KEEP_ME"]?.should eq("1")
+      ENV["PRIVDROP_DROP_ME"]?.should be_nil
+      ENV["PATH"].should eq(FreeBSD::Privdrop::Env::SAFE_PATH)
+    ensure
+      # the whole environment was cleared: put it back for the other specs
+      if saved
+        ENV.keys.each { |name| ENV.delete(name) }
+        saved.each { |name, value| ENV[name] = value }
+      end
+    end
+
     it "scrub does not raise when dangerous vars are absent" do
       FreeBSD::Privdrop::Env::DANGEROUS_VARS.each { |k| ENV.delete(k) }
+      ENV.keys.each { |k| ENV.delete(k) if FreeBSD::Privdrop::Env::DANGEROUS_PREFIXES.any? { |prefix| k.starts_with?(prefix) } }
       removed = FreeBSD::Privdrop::Env.scrub
       # PATH was reset; everything else was already absent
       removed.should be_empty

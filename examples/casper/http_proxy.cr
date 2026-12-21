@@ -46,7 +46,7 @@
 #   curl 'http://127.0.0.1:8080/healthz'                                # ok
 #   curl 'http://127.0.0.1:8080/proxy?url=http://ifconfig.me/all.json'  # real body
 #   curl 'http://127.0.0.1:8080/proxy?url=http://crystal-lang.org/'     # 403 (blocked)
-#   tail -f /tmp/http_proxy.access.log                                  # request log
+#   sudo tail -f /var/run/http_proxy/access.log                         # request log
 #   sudo praudit -l /dev/auditpipe                                      # audit records
 #   kill -TERM %1                                                       # clean exit
 
@@ -69,15 +69,34 @@ ALLOWED = {
   "example.com" => 80,
 }
 
+# Private state directory (root-owned, mode 0700) for the files this program
+# opens as root. Never keep them in /tmp: another user could plant a symlink
+# there and make root append to or truncate any file.
+STATE_DIR = "/var/run/http_proxy"
+
+# Refuses a path an unprivileged user could have prepared: this program opens it
+# as root, so it must be a root-owned directory nobody else can write to (and
+# not a symlink). Examples that keep state in /tmp are a template for exactly
+# the bug this prevents (a planted symlink makes root append to or serve any file).
+def ensure_private_dir(path : String) : Nil
+  Dir.mkdir(path, 0o700) unless File.info?(path, follow_symlinks: false)
+  info = File.info(path, follow_symlinks: false)
+  unless info.directory? && info.owner_id == "0" && (info.permissions.value & 0o022) == 0
+    abort "#{path} must be a root-owned directory that others cannot write to"
+  end
+end
+
+ensure_private_dir(STATE_DIR)
+
 # Where the access log is appended. Opened as root before the privilege drop.
-ACCESS_LOG = "/tmp/http_proxy.access.log"
+ACCESS_LOG = File.join(STATE_DIR, "access.log")
 
 # Per-URL visit counts, persisted by the privileged "visits" helper below.
 # The file is owned and written by the *root* helper process; the sandboxed
 # (nobody, chrooted, capability-mode) main process cannot open it directly —
 # it can only ask the helper to record a visit or report the tallies. This is
 # the privsep proof: the privileged work lives in a tiny isolated child.
-VISITS_FILE = "/tmp/http_proxy.visits.txt"
+VISITS_FILE = File.join(STATE_DIR, "visits.txt")
 
 # Serve loop for the visits helper. Keeps the tallies in memory, persists them
 # to VISITS_FILE on every change, and answers two operations:
@@ -165,9 +184,15 @@ visits = FreeBSD::Casper::Helper.client("visits") # channel to the root helper
 HOP_BY_HOP = %w[host connection content-length transfer-encoding keep-alive
   proxy-connection te trailer upgrade]
 
+# Control characters (a decoded %0A in the url parameter) would forge log lines
+# and visit-file rows: write them as %XX.
+def printable(text : String) : String
+  text.gsub(/[\x00-\x1f\x7f]/) { |char| "%%%02X" % char[0].ord }
+end
+
 # Append one line per request to the carried log fd.
 log_request = ->(remote : String, method : String, target : String, status : Int32) do
-  log.puts "#{Time.local.to_rfc3339} #{remote} #{method} #{target} -> #{status}"
+  log.puts "#{Time.local.to_rfc3339} #{remote} #{method} #{printable(target)} -> #{status}"
   log.flush
 end
 
@@ -257,7 +282,7 @@ server = HTTP::Server.new do |context|
       log_request.call(remote, request.method, target, response.status_code)
       audit_request.call(remote, target, true)
       # Record the visit in the privileged helper (it owns the root-only file).
-      visits.request("visit", target.to_slice)
+      visits.request("visit", printable(target).to_slice)
     rescue ex
       response.respond_with_status(:bad_gateway, "upstream error: #{ex.message}")
       log_request.call(remote, request.method, target, response.status_code)
