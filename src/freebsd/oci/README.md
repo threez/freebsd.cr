@@ -36,6 +36,29 @@ by the conversion. Errors: `ParseError` (bad JSON or type),
 `UnsupportedVersionError` (not 1.x), `InvalidConfigError` (empty
 `process.args`, relative paths, escaping mount destinations, bad modes).
 
+`Config.from_file` reads a regular file of at most 4 MiB (`Config::MAX_SIZE`);
+a symlink, FIFO or device is refused.
+
+## Policy
+
+A config.json is written by whoever built the bundle, so it is untrusted
+input. `OCI.convert(config, id, bundle, policy)` and `Runtime.new(root, policy)`
+take a `Policy`; the default one is restrictive and raises `PolicyError` (an
+`InvalidConfigError`) for anything that reaches into the host:
+
+- `root.path` and bind mount sources must be below the bundle (symlinks are
+  resolved first); `/` is refused. Grant more with `root_prefixes:` and
+  `bind_sources:`. Bind mounts get `nosuid` whatever the config says.
+- No `allow.*` permission (grant with `allow_permissions: ["raw_sockets"]`),
+  no host interface in the vnet (`interfaces:`), no parent jail, no fixed jid,
+  no shared SysV IPC, `enforce_statfs` of at least 2.
+- devfs: only the rulesets in `devfs_rulesets:` (default `[4]`), never
+  ruleset 0, no own devfs rules (`devfs_rules: true`) and no `freebsd.devices`
+  other than those matching `devices:`.
+
+`Policy.trusted` grants everything: use it only for configs nobody else can
+edit. Checking happens at conversion; the bundle is converted again by `start`.
+
 ## Conversion
 
 `FreeBSD::OCI.convert(config, id, bundle)` returns a `Conversion`:
@@ -77,14 +100,31 @@ of other platforms (`windows`, `solaris`, `vm`).
 
 ## Runtime
 
+The state root must be a real directory owned by the user running the runtime
+(or root) and not writable by group or others (it is created 0700); the lock
+file is opened without following symlinks; `state.json` is read as a regular
+file of at most 1 MiB and must name the container it belongs to. Otherwise
+`Error` is raised. `running` is only reported when the jail's process list
+could be read and holds the recorded pid; if it cannot be read, `Error` is
+raised instead of guessing.
+
 State of container `id` lives in `<root>/<id>/state.json` (default root
 `/var/run/freebsd-oci`; the first fields are the runtime-spec state object,
 `State#to_oci_json` prints exactly that). Operations on one id are
 serialised with `<root>/<id>.lock` (`flock`).
 
-- `create(id, bundle)`: converts, creates mount points (refusing symlinks
-  along the way), defines the devfs ruleset and rctl limits, mounts, creates
-  the persistent jail. Everything is undone on failure. Status `created`.
+- `create(id, bundle)`: converts (under the policy), creates mount points,
+  defines the devfs ruleset and rctl limits, mounts, creates the persistent
+  jail. Status `created`. A container id that is already a jail's name is
+  refused up front (`AlreadyExistsError`), and only a jail this call created
+  is ever removed on failure; its mounts, devfs ruleset and rctl rules are
+  undone. Mount points are created with `openat(2)` from a descriptor of the
+  root (no symlink is followed, one anywhere on the way is refused) and the
+  destination is walked again right before each mount, with the mounts made so
+  far in place. This closes the check-then-create race; the final `nmount(2)`
+  still resolves its path by name, so the guarantee is "no symlink was there a
+  moment before", not an atomic mount. Do not let untrusted users write into
+  the rootfs or into volumes while a container is being created.
 - `start(id, input:, output:, error:)`: runs the process in the jail
   (daemonised, so it survives the caller). As root of the jail with no
   extra groups or umask it uses `Handle#spawn` (exec errors are raised and

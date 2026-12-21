@@ -31,6 +31,7 @@ module FreeBSD::Bhyve
     getter fw_cfg_items = [] of String
 
     @globals = {} of String => String
+    @secret_keys = Set(String).new
     @devices = {} of Int32 => Hash(String, String)
 
     def initialize(@name : String)
@@ -519,8 +520,12 @@ module FreeBSD::Bhyve
                     wait : Bool = false, password : String? = nil, slot : Int? = nil) : Nil
       options = {"tcp" => vnc, "w" => width.to_s, "h" => height.to_s}
       options["wait"] = "true" if wait
-      options["password"] = password if password
-      device(slot, "fbuf", options)
+      if password
+        invalid("the VNC password must not contain newlines or NUL bytes") if password.each_byte.any?(&.in?(0_u8, 10_u8, 13_u8))
+        options["password"] = password
+      end
+      used = device(slot, "fbuf", options)
+      @secret_keys << "pci.0.#{used}.0.password" if password
       device(nil, "xhci", {"slot.1.device" => "tablet"})
     end
 
@@ -599,11 +604,12 @@ module FreeBSD::Bhyve
       device(slot, model, options)
     end
 
-    private def device(slot : Int?, model : String, options : Hash(String, String)) : Nil
+    private def device(slot : Int?, model : String, options : Hash(String, String)) : Int32
       slot ||= free_slot
       invalid("PCI slot #{slot} out of range 1..30") unless 1 <= slot <= 30
       invalid("PCI slot #{slot} is taken") if @devices.has_key?(slot)
       @devices[slot] = {"device" => model}.merge(options)
+      slot.to_i32
     end
 
     private def free_slot : Int32
@@ -647,10 +653,34 @@ module FreeBSD::Bhyve
       to_config.each { |key, value| io << key << '=' << value << '\n' }
     end
 
-    # The bhyve(8) arguments that run this spec.
-    def to_args : Array(String)
+    # True when the spec holds a secret (a VNC `password:`). `Guest` keeps
+    # those off the command line (see `#to_args`).
+    def secrets? : Bool
+      !@secret_keys.empty?
+    end
+
+    # The configuration variables that hold secrets, as a bhyve_config(5)
+    # file (`bhyve -k`), or nil without secrets.
+    def secrets_config : String?
+      return unless secrets?
+      config = to_config
+      String.build do |io|
+        @secret_keys.each { |key| io << key << '=' << config[key] << '\n' if config.has_key?(key) }
+      end
+    end
+
+    # The bhyve(8) arguments that run this spec. Arguments are visible to
+    # every local user (`ps`, `procstat -c`): with *secrets_file* (a file made
+    # by the caller, see `Guest`) the secret variables are left out and
+    # `-k secrets_file` is passed instead. Without it they are in the
+    # arguments.
+    def to_args(secrets_file : String? = nil) : Array(String)
       args = [] of String
-      to_config.each { |key, value| args << "-o" << "#{key}=#{value}" }
+      args << "-k" << secrets_file if secrets_file
+      to_config.each do |key, value|
+        next if secrets_file && @secret_keys.includes?(key)
+        args << "-o" << "#{key}=#{value}"
+      end
       @fw_cfg_items.each { |item| args << "-f" << item }
       args << @name
       args

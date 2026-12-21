@@ -50,7 +50,7 @@ private def with_bundle(args : Array(String), process_extra : String = "", extra
   dir = File.join(Dir.tempdir, "oci-root-spec-#{Process.pid}-#{Random::Secure.hex(3)}")
   Dir.mkdir_p(dir)
   File.chmod(dir, 0o755)
-  runtime = O::Runtime.new(File.join(dir, "state"))
+  runtime = O::Runtime.new(File.join(dir, "state"), O::Policy.new(devfs_rules: true))
   id = "ocispec-#{Random::Secure.hex(3)}"
   rootfs = build_rootfs(dir)
   write_bundle(dir, args, process_extra, extra)
@@ -230,6 +230,27 @@ describe "FreeBSD::OCI::Runtime (root)" do
       File.write(File.join(dir, "config.json"), config)
       expect_raises(O::InvalidConfigError, /symlink/) { runtime.create(id, dir) }
       FreeBSD::Jail.find(id).should be_nil
+    end
+  end
+
+  it "does not touch a foreign jail that already has the container's id as its name (JAIL-3)" do
+    pending!("requires root") unless OCI_ROOT
+    with_bundle(["/bin/sleep", "30"]) do |id, dir, runtime|
+      foreign = FreeBSD::Jail.create({"name" => id, "path" => "/"} of String => FreeBSD::Jail::Value)
+      begin
+        expect_raises(O::AlreadyExistsError) { runtime.create(id, dir) }
+        FreeBSD::Jail.find(id).try(&.jid).should eq(foreign.jid)
+        Dir.exists?(File.join(dir, "state", id)).should be_false
+        # A stale state of an earlier container with that name never removes it either.
+        state = O::State.new("1.0.2", id, O::Status::Created, dir, id)
+        state.jid = foreign.jid + 1000
+        Dir.mkdir_p(File.join(dir, "state", id))
+        File.write(File.join(dir, "state", id, "state.json"), state.to_json)
+        runtime.delete(id)
+        FreeBSD::Jail.find(id).try(&.jid).should eq(foreign.jid)
+      ensure
+        foreign.remove rescue nil
+      end
     end
   end
 end

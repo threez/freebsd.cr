@@ -78,13 +78,37 @@ module FreeBSD::Jail
       OP_CHDIR  = 2
       OP_DUP2   = 3
       OP_EXEC   = 4
+      OP_SETSID = 5
+      OP_GROUPS = 6
+
+      lib LibLauncher
+        fun setsid : LibC::PidT
+        fun setgroups(count : LibC::Int, gids : LibC::GidT*) : LibC::Int
+        fun close_range(low : UInt32, high : UInt32, flags : LibC::Int) : LibC::Int
+        fun getdtablesize : LibC::Int
+      end
+
+      CLOSE_RANGE_CLOEXEC = 4
+
+      # Marks every descriptor from *first* up close-on-exec, so a program
+      # exec'd afterwards (and everything it starts) gets only 0, 1 and 2 plus
+      # what was dup'd onto them. A privileged parent can hold descriptors
+      # without O_CLOEXEC (a libvmmapi handle, a directory, a socket from a C
+      # library) and a process in the jail must not inherit them, jailed or
+      # not. close_range(2) does it in one call; the loop is the fallback.
+      def self.cloexec_inherited(first : Int32 = 3) : Nil
+        return if LibLauncher.close_range(first.to_u32, UInt32::MAX, CLOSE_RANGE_CLOEXEC) == 0
+        limit = {LibLauncher.getdtablesize, 65536}.min
+        first.upto(limit - 1) { |fd| LibC.fcntl(fd, LibC::F_SETFD, LibC::FD_CLOEXEC) }
+      end
 
       # Forks via pdfork; the child enters jail `jid`, applies `setup`
       # (stdio, chdir) and runs `block`. Returns the descriptor once the
       # child either signalled success (EOF) or raises the reported error.
       def self.launch(jid : Int32, desc_fd : Int32?, daemon : Bool, chdir : String?,
                       stdio : Array({Int32, Int32}), close_fds : Array(Int32),
-                      exec : Bool, & : Int32 -> Int32) : Capsicum::ProcessDescriptor
+                      exec : Bool, new_session : Bool = true, groups : Array(UInt32)? = nil,
+                      & : Int32 -> Int32) : Capsicum::ProcessDescriptor
         reader, writer = IO.pipe(read_blocking: false, write_blocking: true)
         begin
           pd = Capsicum.pdfork(daemon: daemon, cloexec: true) do
@@ -94,6 +118,12 @@ module FreeBSD::Jail
 
             attached = desc_fd ? LibJail.jail_attach_jd(desc_fd) : LibJail.jail_attach(jid)
             fail.call(OP_ATTACH) if attached != 0
+            # A new session has no controlling terminal: TIOCSTI and job
+            # control signals of the caller's tty cannot reach the host shell.
+            fail.call(OP_SETSID) if new_session && LibLauncher.setsid < 0
+            if list = groups
+              fail.call(OP_GROUPS) if LibLauncher.setgroups(list.size, list.empty? ? Pointer(LibC::GidT).null : list.to_unsafe) != 0
+            end
             if dir = chdir
               fail.call(OP_CHDIR) if LibC.chdir(dir) != 0
             end
@@ -106,6 +136,7 @@ module FreeBSD::Jail
               end
             end
             close_fds.each { |fd| LibC.close(fd) }
+            cloexec_inherited
 
             unless exec
               # The jail is entered: tell the parent before running user code.
@@ -145,9 +176,11 @@ module FreeBSD::Jail
           else
             Error.from_errno("jail_attach", errno)
           end
-        when OP_CHDIR then Error.from_errno("chdir", errno)
-        when OP_DUP2  then Error.from_errno("dup2", errno)
-        else               ExecError.new("execve", "execve: #{errno.message}", errno)
+        when OP_CHDIR  then Error.from_errno("chdir", errno)
+        when OP_DUP2   then Error.from_errno("dup2", errno)
+        when OP_SETSID then Error.from_errno("setsid", errno)
+        when OP_GROUPS then Error.from_errno("setgroups", errno)
+        else                ExecError.new("execve", "execve: #{errno.message}", errno)
         end
       end
 
@@ -181,6 +214,17 @@ module FreeBSD::Jail
     # (`NotFoundError`, `PermissionError`, `ExecError`, …), not reported
     # as an exit status.
     #
+    # The command runs in a **new session** (`setsid(2)`) by default, so it has
+    # no controlling terminal and cannot push input into the caller's shell
+    # (TIOCSTI) or take part in its job control; pass `new_session: false` to
+    # keep the caller's terminal (an interactive shell). Every file
+    # descriptor of the caller above 2 that is not close-on-exec is closed in
+    # the command. Without *groups* the command keeps the caller's
+    # supplementary groups; pass a list (`[] of UInt32` for none) to replace
+    # them. `clear_env: false` hands the caller's whole environment (for
+    # example `SSH_AUTH_SOCK`) to the command: use `clear_env: true` for
+    # anything that is not trusted.
+    #
     # Requires the single-threaded runtime (`-D without_mt`), like
     # `Capsicum.pdfork`.
     #
@@ -196,7 +240,8 @@ module FreeBSD::Jail
               input : Process::Stdio = ::Process::Redirect::Close,
               output : Process::Stdio = ::Process::Redirect::Close,
               error : Process::Stdio = ::Process::Redirect::Close,
-              daemon : Bool = false) : Process
+              daemon : Bool = false, new_session : Bool = true,
+              groups : Array(UInt32)? = nil) : Process
       {% if flag?(:freebsd) %}
         environment = build_env(env, clear_env)
         candidates = exec_candidates(command, environment)
@@ -215,7 +260,8 @@ module FreeBSD::Jail
         end
 
         begin
-          pd = Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), stdio, close_fds, exec: true) do |report|
+          pd = Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), stdio, close_fds, exec: true,
+            new_session: new_session, groups: groups) do |report|
             Launcher.exec(candidates, argv, envp)
             Launcher.report_failure(report, Launcher::OP_EXEC)
           end
@@ -244,9 +290,10 @@ module FreeBSD::Jail
             chdir : Path | String? = nil,
             input : Process::Stdio = ::Process::Redirect::Close,
             output : Process::Stdio = ::Process::Redirect::Close,
-            error : Process::Stdio = ::Process::Redirect::Close) : ::Process::Status
+            error : Process::Stdio = ::Process::Redirect::Close, new_session : Bool = true,
+            groups : Array(UInt32)? = nil) : ::Process::Status
       process = spawn(command, args, env: env, clear_env: clear_env, chdir: chdir,
-        input: input, output: output, error: error)
+        input: input, output: output, error: error, new_session: new_session, groups: groups)
       begin
         process.wait
       ensure
@@ -266,9 +313,15 @@ module FreeBSD::Jail
     # pd = jail.fork { System.hostname == "web.example.org" ? 0 : 1 }
     # pd.wait.try &.exit_code # => 0
     # ```
-    def fork(chdir : Path | String? = nil, daemon : Bool = false, & : -> _) : Capsicum::ProcessDescriptor
+    #
+    # Like `#spawn`, the child gets a new session unless `new_session: false`,
+    # and the caller's non-close-on-exec descriptors above 2 are marked
+    # close-on-exec in it (a program the block executes does not inherit them).
+    def fork(chdir : Path | String? = nil, daemon : Bool = false, new_session : Bool = true,
+             groups : Array(UInt32)? = nil, & : -> _) : Capsicum::ProcessDescriptor
       {% if flag?(:freebsd) %}
-        Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), [] of {Int32, Int32}, [] of Int32, exec: false) do |_report|
+        Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), [] of {Int32, Int32}, [] of Int32, exec: false,
+          new_session: new_session, groups: groups) do |_report|
           result = yield
           result.is_a?(Int32) ? result : 0
         end

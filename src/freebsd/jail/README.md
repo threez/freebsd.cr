@@ -205,6 +205,16 @@ web.attach!
   the default), and `input`, `output` and `error`. Each stream can be
   `Process::Redirect::Close` (the default), `Inherit` or `Pipe`, or any
   `IO`; an IO that is not a file descriptor is copied in a fiber.
+- The command starts in a new session (`setsid`), without the caller's
+  controlling terminal, so it cannot feed input to the caller's shell
+  (TIOCSTI); `new_session: false` keeps the terminal (an interactive shell).
+  `spawn`, `run` and `fork` mark every descriptor above 2 that is not
+  close-on-exec as close-on-exec in the child, so a library's descriptor
+  (libvmmapi, a directory) is not inherited by the command. `groups:` replaces
+  the caller's supplementary groups (`[] of UInt32` for none); without it they
+  are kept. The environment is the caller's unless `clear_env: true`, so
+  secrets such as `SSH_AUTH_SOCK` reach the command: clear it for anything
+  untrusted. Mount destinations containing `..` are refused.
 - Failures while entering the jail or starting the command are raised in
   the parent, not hidden in an exit status: `NotFoundError` (the jail is
   gone), `PermissionError`, `ExecError` (command missing or not

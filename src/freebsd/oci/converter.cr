@@ -51,8 +51,14 @@ module FreeBSD::OCI
   # | `freebsd.network` | vnet, `vnet_interface`, `default_route` |
   # | `linux.resources` / `freebsd.resources` | rctl limits, cpuset |
   # | `process` | `ProcessPlan` |
-  def self.convert(config : Config, id : String, bundle : String | Path = ".") : Conversion
-    Converter.new(config, id, File.expand_path(bundle.to_s)).convert
+  #
+  # *policy* decides which host privileges the config may ask for (see
+  # `Policy`); the default refuses a root outside the bundle, bind sources
+  # outside it, `allow.*` permissions, devfs ruleset 0 and custom devfs rules,
+  # host interfaces and more, with `PolicyError`. Pass `Policy.trusted` only
+  # for configs nobody else can influence.
+  def self.convert(config : Config, id : String, bundle : String | Path = ".", policy : Policy = Policy.default) : Conversion
+    Converter.new(config, id, File.expand_path(bundle.to_s), policy).convert
   end
 
   # :nodoc:
@@ -72,12 +78,13 @@ module FreeBSD::OCI
     @devfs_rules = [] of Devfs::Rule
     @devfs_mounts = 0
 
-    def initialize(@config : Config, @id : String, @bundle : String)
+    def initialize(@config : Config, @id : String, @bundle : String, @policy : Policy = Policy.default)
     end
 
     def convert : Conversion
       root = @config.root || raise InvalidConfigError.new("root is required")
       root_path = File.expand_path(root.path, @bundle)
+      @policy.check_root!(root_path, @bundle)
       spec = Jail::Spec.new(@id)
       spec.path(root_path)
       @config.hostname.try { |name| spec.hostname(name) }
@@ -102,7 +109,10 @@ module FreeBSD::OCI
 
     private def apply_jail(spec : Jail::Spec) : Nil
       jail = @config.freebsd.try(&.jail) || return
-      @parent = jail.parent
+      jail.parent.try do |name|
+        @policy.check_parent_jail!("freebsd.jail.parent")
+        @parent = name
+      end
       host = jail.host
       spec.host(sys(host, "freebsd.jail.host", {"new", "inherit"})) if host
       mode_or_addresses(spec, jail.ip4, jail.ip4_addr, jail.json_unmapped["ip4.addr"]?, 4)
@@ -113,11 +123,14 @@ module FreeBSD::OCI
         spec.vnet(mode)
       end
       jail.allow.each { |name| allow(spec, name, true, "freebsd.jail.allow") }
-      jail.sysvmsg.try { |value| spec.sysvmsg(sys(value, "freebsd.jail.sysvmsg")) }
-      jail.sysvsem.try { |value| spec.sysvsem(sys(value, "freebsd.jail.sysvsem")) }
-      jail.sysvshm.try { |value| spec.sysvshm(sys(value, "freebsd.jail.sysvshm")) }
+      jail.sysvmsg.try { |value| spec.sysvmsg(sysv(value, "freebsd.jail.sysvmsg")) }
+      jail.sysvsem.try { |value| spec.sysvsem(sysv(value, "freebsd.jail.sysvsem")) }
+      jail.sysvshm.try { |value| spec.sysvshm(sysv(value, "freebsd.jail.sysvshm")) }
       statfs = jail.enforce_statfs || jail.json_unmapped["enforce_statfs"]?.try(&.as_i?)
-      spec.enforce_statfs(statfs) if statfs
+      if statfs
+        @policy.check_enforce_statfs!(statfs.to_i32, "freebsd.jail.enforceStatfs")
+        spec.enforce_statfs(statfs)
+      end
       jail.json_unmapped.each do |key, _|
         next if key.in?("ip4.addr", "ip6.addr", "enforce_statfs")
         @warnings << Warning.new(:unsupported, "freebsd.jail.#{key}", "unknown jail setting, not applied")
@@ -129,6 +142,12 @@ module FreeBSD::OCI
         raise InvalidConfigError.new("#{field} must be one of #{allowed.join(", ")}: #{value.inspect}")
       end
       Jail::Sys.parse(value)
+    end
+
+    private def sysv(value : String, field : String) : Jail::Sys
+      mode = sys(value, field)
+      @policy.check_sysv!(mode, field)
+      mode
     end
 
     private def mode_or_addresses(spec : Jail::Spec, mode : String?, addrs : (Array(String) | String)?,
@@ -154,6 +173,8 @@ module FreeBSD::OCI
       unless ALLOW_NAME.matches?(name)
         raise InvalidConfigError.new("#{field}: not a jail permission name: #{name.inspect}")
       end
+      # Turning a permission off is always fine; turning one on needs a grant.
+      @policy.check_permission!(name, field) if value
       value ? spec.allow(name) : spec.deny(name)
     end
 
@@ -164,6 +185,7 @@ module FreeBSD::OCI
       prefix = "org.freebsd.jail."
       @config.annotations.each do |key, value|
         if key == "org.freebsd.parentJail"
+          @policy.check_parent_jail!("annotations[#{key.inspect}]")
           @parent = value
         elsif key.starts_with?(prefix)
           apply_jail_annotation(spec, key, key.lchop(prefix), value)
@@ -183,11 +205,12 @@ module FreeBSD::OCI
       when "ip6.addr"
         spec.param("ip6.addr", addresses(value) || [] of String)
       when "jid"
+        @policy.check_fixed_jid!(key)
         jid = value.to_i? || raise InvalidConfigError.new("#{key} must be a number: #{value.inspect}")
         spec.jid(jid)
-      when "sysvmsg" then spec.sysvmsg(sys(value, key))
-      when "sysvsem" then spec.sysvsem(sys(value, key))
-      when "sysvshm" then spec.sysvshm(sys(value, key))
+      when "sysvmsg" then spec.sysvmsg(sysv(value, key))
+      when "sysvsem" then spec.sysvsem(sysv(value, key))
+      when "sysvshm" then spec.sysvshm(sysv(value, key))
       else
         @warnings << Warning.new(:unsupported, "annotations[#{key.inspect}]", "unknown jail annotation, not applied")
       end
@@ -207,7 +230,8 @@ module FreeBSD::OCI
     private def apply_network(spec : Jail::Spec) : Nil
       if net = @config.freebsd.try(&.network)
         spec.vnet
-        net.interfaces.each do |iface|
+        net.interfaces.each_with_index do |iface, index|
+          @policy.check_interface!(iface.name, "freebsd.network.interfaces[#{index}].name")
           addrs = iface.addresses
           flag = iface.up?
           spec.vnet_interface(iface.name) do
@@ -235,15 +259,19 @@ module FreeBSD::OCI
         when "bind", "rbind", "nullfs"
           source = entry.source || raise InvalidConfigError.new("#{field}.source is required for a #{type} mount")
           source = File.expand_path(source, @bundle)
+          @policy.check_bind_source!(source, @bundle, "#{field}.source")
           mount = Mount::Spec.nullfs(source, dest)
           apply_options(mount, entry, field)
+          # A bind mount keeps the source's setuid binaries working: a config
+          # that does not say `nosuid` gets it anyway.
+          mount.nosuid if @policy.bind_nosuid?
           spec.mount(mount)
         when "tmpfs"
           mount = Mount::Spec.tmpfs(dest)
           apply_options(mount, entry, field)
           spec.mount(mount)
         when "devfs"
-          ruleset = entry.options.compact_map { |opt| opt.lchop?("ruleset=").try(&.to_i?) }.last?
+          ruleset = devfs_ruleset(entry, field)
           @devfs_mounts += 1
           mount_devfs(spec, dest, ruleset, entry, field)
         when "fdescfs"
@@ -256,6 +284,20 @@ module FreeBSD::OCI
           kind = LINUX_TYPES.includes?(type) ? "a Linux-only filesystem" : "an unknown filesystem type"
           @warnings << Warning.new(:unsupported, "#{field}.type", "#{type.inspect} is #{kind}; mount skipped (#{dest})")
         end
+      end
+    end
+
+    # The `ruleset=N` option of a devfs mount, checked against the policy. A
+    # `ruleset=` value that is not a number is an error, not "no ruleset"
+    # (which would mean the jail default).
+    private def devfs_ruleset(entry : MountEntry, field : String) : Int32?
+      numbers = entry.options.compact_map do |opt|
+        next unless text = opt.lchop?("ruleset=")
+        text.to_i? || raise InvalidConfigError.new("#{field}.options: ruleset must be a number: #{opt.inspect}")
+      end
+      numbers.last?.try do |number|
+        @policy.check_devfs_ruleset!(number, "#{field}.options")
+        number
       end
     end
 
@@ -318,7 +360,10 @@ module FreeBSD::OCI
         raise InvalidConfigError.new("#{field}: unsupported tmpfs size #{value.inspect}")
       end
       shift = match[2]?.try { |unit| 10 * ("kmg".index!(unit.downcase) + 1) } || 0
-      (match[1].to_u64 << shift).to_s
+      number = match[1].to_u64? || raise InvalidConfigError.new("#{field}: tmpfs size too large: #{value.inspect}")
+      # `<<` drops bits silently: 2^34 GiB would become 0, which tmpfs reads as "unlimited".
+      raise InvalidConfigError.new("#{field}: tmpfs size too large: #{value.inspect}") if number > (UInt64::MAX >> shift)
+      (number << shift).to_s
     end
 
     private def clean_path(path : String) : String
@@ -341,14 +386,21 @@ module FreeBSD::OCI
       fb = @config.freebsd || return
       section = fb.devfs
       return if section.nil? && fb.devices.empty?
+      section.try(&.include_ruleset).try do |number|
+        @policy.check_devfs_ruleset!(number, "freebsd.devfs.include") unless number == 0
+      end
       include_number = section.try(&.include_ruleset) || 4
       @devfs_rules << Devfs::Rule.including(include_number) if include_number != 0
-      fb.devices.each do |device|
+      fb.devices.each_with_index do |device, index|
         pattern = device.path.lchop("/dev/").lchop('/')
+        @policy.check_device!(pattern, "freebsd.devices[#{index}].path")
         @devfs_rules << Devfs::Rule.new(pattern, unhide: true, user: device.uid, group: device.gid,
           mode: device.file_mode.try(&.to_u16))
       end
-      section.try &.rules.each { |text| @devfs_rules << Devfs::Rule.parse(text) }
+      section.try &.rules.each_with_index do |text, index|
+        @policy.check_devfs_rules!("freebsd.devfs.rules[#{index}]")
+        @devfs_rules << Devfs::Rule.parse(text)
+      end
     end
 
     private def apply_devfs_rules(spec : Jail::Spec) : Nil
@@ -398,7 +450,9 @@ module FreeBSD::OCI
       if (quota = cpu.quota) && quota > 0
         period = cpu.period || 100_000_u64
         raise InvalidConfigError.new("#{field}.cpu.period must not be 0") if period == 0
-        percent = {quota.to_u64 * 100 // period, 1_u64}.max
+        scaled = quota.to_u64.to_u128 * 100 // period
+        raise InvalidConfigError.new("#{field}.cpu.quota is too large: #{quota}") if scaled > UInt64::MAX
+        percent = {scaled.to_u64, 1_u64}.max
         spec.limit(Rctl::Resource::Pcpu, percent)
         @warnings << Warning.new(:approximated, "#{field}.cpu.quota", "applied as an rctl pcpu limit of #{percent}%")
       end
