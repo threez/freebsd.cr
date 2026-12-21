@@ -11,7 +11,10 @@ end
 # ownership of a home needs no root. Attacks are planted inside a throw-away
 # root; the "outside" directory plays the host.
 private def sec_ids : {UInt32, UInt32}
-  {LibUsersSecuritySpec.getuid, LibUsersSecuritySpec.getgid}
+  uid = LibUsersSecuritySpec.getuid
+  gid = LibUsersSecuritySpec.getgid
+  # as root the process ids are 0: that is the real root account, use free ones
+  uid == 0 ? {4242_u32, 4242_u32} : {uid, gid}
 end
 
 private def with_outside(&)

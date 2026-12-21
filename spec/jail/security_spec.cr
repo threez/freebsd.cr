@@ -146,17 +146,22 @@ describe "FreeBSD::Jail::Throttle lock (JAIL-12)" do
   end
 end
 
+private def jail_capture(jail, command, args, **options) : String
+  stdout = IO::Memory.new
+  stderr = IO::Memory.new
+  streams = options.merge(output: stdout, error: stderr)
+  status = jail.run(command, args, **streams)
+  fail "#{command} #{args.join(' ')} exited #{status.inspect}: #{stderr.to_s.strip} #{stdout.to_s.strip}" unless status.success?
+  stdout.to_s
+end
+
 describe "FreeBSD::Jail::Handle#spawn session and groups (JAIL-6, root)" do
   it "runs the command as its own session leader unless told otherwise" do
     pending!("requires root") unless JAIL_ROOT
     with_test_jail("sess") do |jail|
-      captured = IO::Memory.new
-      jail.run("/bin/sh", ["-c", "ps -o pid=,sid= -p $$"], output: captured).success?.should be_true
-      pid, sid = captured.to_s.split
+      pid, sid = jail_capture(jail, "/bin/sh", ["-c", "ps -o pid= -o sid= -p $$"]).split
       pid.should eq(sid)
-      captured = IO::Memory.new
-      jail.run("/bin/sh", ["-c", "ps -o pid=,sid= -p $$"], output: captured, new_session: false).success?.should be_true
-      pid, sid = captured.to_s.split
+      pid, sid = jail_capture(jail, "/bin/sh", ["-c", "ps -o pid= -o sid= -p $$"], new_session: false).split
       pid.should_not eq(sid)
     end
   end
@@ -164,9 +169,9 @@ describe "FreeBSD::Jail::Handle#spawn session and groups (JAIL-6, root)" do
   it "replaces the supplementary groups on request" do
     pending!("requires root") unless JAIL_ROOT
     with_test_jail("groups") do |jail|
-      captured = IO::Memory.new
-      jail.run("/usr/bin/id", ["-G"], output: captured, groups: [] of UInt32).success?.should be_true
-      captured.to_s.strip.split.size.should eq(1)
+      groups = jail_capture(jail, "/usr/bin/id", ["-G"], groups: [65533_u32]).strip.split
+      groups.should contain("65533")
+      groups.size.should be <= 2 # the primary group and the requested one
     end
   end
 end

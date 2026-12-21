@@ -21,9 +21,11 @@ module FreeBSD::Netgraph
     property reply_timeout : Time::Span = 30.seconds
     @lock = Mutex.new
 
-    private F_SETFD    = 2
-    private FD_CLOEXEC = 1
-    private POLLIN     = 1
+    private F_SETFD         =     2
+    private FD_CLOEXEC      =     1
+    private POLLIN          =     1
+    private NGF_RESP        = 1_u32 # ng_message.h: the message is a response
+    private MAX_ASCII_REPLY = 16 * 1024
 
     def initialize(name : String? = nil)
       {% if flag?(:freebsd) %}
@@ -99,7 +101,18 @@ module FreeBSD::Netgraph
                  end
         raise Error.from_errno(op, Errno.value, path) if length < 0
         begin
-          next if length < sizeof(LibNetgraph::NgMsghdr) || response.as(LibNetgraph::NgMsghdr*).value.token != token
+          # NgAllocRecvAsciiMsg returns the length of the text, not of the
+          # message: only a binary reply can be checked against the header size.
+          next if !ascii && length < sizeof(LibNetgraph::NgMsghdr)
+          header = response.as(LibNetgraph::NgMsghdr*).value
+          if ascii
+            # libnetgraph converts the text with messages of its own, so the
+            # token NgSendAsciiMsg returns is not the reply's: take the next
+            # response (stray requests and notifications are skipped).
+            next unless header.flags & NGF_RESP != 0
+          else
+            next if header.token != token
+          end
           return yield response, length
         ensure
           LibC.free(response)
@@ -137,9 +150,11 @@ module FreeBSD::Netgraph
             header = response.as(LibNetgraph::NgMsghdr*).value
             next nil if header.arglen == 0
             head = sizeof(LibNetgraph::NgMsghdr)
-            raise SystemError.new(op, "#{op}: #{path}: reply is truncated") if length <= head
+            # The returned length is not the message's: the text is NUL
+            # terminated by libnetgraph (a node's text reply is at most
+            # NG_TEXTRESPONSE = 1024 bytes); the cap is only a safety net.
             text = response.as(UInt8*) + head
-            String.new(text, Netgraph.strnlen(text, length - head))
+            String.new(text, Netgraph.strnlen(text, MAX_ASCII_REPLY))
           end
         end
       {% else %}
