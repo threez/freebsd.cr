@@ -7,8 +7,8 @@
 # - `FreeBSD::ExtAttr.set` — write one (bytes or a string)
 # - `FreeBSD::ExtAttr.delete` / `.delete?` — remove one
 # - `FreeBSD::ExtAttr.list` / `.all` / `.has?` — names, or name to value
-# - every call takes a path (symlinks followed, or with `follow: false`
-#   the link itself: the `_link` calls) or an open file (the `_fd` calls)
+# - every call takes a path (a symlink in the last component is
+#   not followed, the `_link` calls; `follow: true` follows it, the `_file` calls) or an open file (the `_fd` calls)
 #
 # ```
 # require "freebsd/ext_attr"

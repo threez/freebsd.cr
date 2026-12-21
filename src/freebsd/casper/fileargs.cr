@@ -83,17 +83,26 @@ module FreeBSD::Casper
     # plus `write` when *flags* open for writing), so a compromised sandbox
     # cannot `fchmod`, `fchown`, `ftruncate` or map the file executable. Pass
     # *rights* to choose another set, or `unlimited_rights: true` for the old
-    # all-rights behaviour. The helper follows symlinks in a declared path:
-    # add `LibC::O_NOFOLLOW` to *flags* for paths under a directory other
-    # users can write to.
+    # all-rights behaviour.
+    #
+    # A symlink in the last component of a declared path is **not followed**:
+    # the helper opens every path with `O_NOFOLLOW` (added to *flags*), so a
+    # planted link cannot redirect an open to another file, and opening a
+    # declared path that is itself a symlink fails (`ELOOP`/`EMLINK`). Pass
+    # `follow_symlinks: true` for paths that are legitimately links and not
+    # writable by others, for example `/etc/localtime` (a link to the zone
+    # file) or `/etc/resolv.conf` on a system that links it; the setting
+    # covers every path of this call, declare links in a separate service.
     def self.create(paths : Enumerable(String),
                     flags : Int32 = 0,
                     mode : UInt16 = 0o644_u16,
                     fa_flags : Int32 = OPEN,
                     rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
-                    unlimited_rights : Bool = false) : FileArgs
+                    unlimited_rights : Bool = false,
+                    follow_symlinks : Bool = false) : FileArgs
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         limit = file_rights(flags, rights, unlimited_rights)
+        flags = open_flags(flags, follow_symlinks)
         fa = build_argv(paths) do |argv, count|
           LibCapFileArgs.fileargs_init(count, argv, flags, mode,
             limit ? limit.to_unsafe.as(Void*) : Pointer(Void).null, fa_flags)
@@ -111,9 +120,11 @@ module FreeBSD::Casper
                     mode : UInt16 = 0o644_u16,
                     fa_flags : Int32 = OPEN,
                     rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
-                    unlimited_rights : Bool = false) : FileArgs
+                    unlimited_rights : Bool = false,
+                    follow_symlinks : Bool = false) : FileArgs
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
         limit = file_rights(flags, rights, unlimited_rights)
+        flags = open_flags(flags, follow_symlinks)
         fa = build_argv(paths) do |argv, count|
           LibCapFileArgs.fileargs_cinit(channel.to_unsafe, count, argv,
             flags, mode, limit ? limit.to_unsafe.as(Void*) : Pointer(Void).null, fa_flags)
@@ -217,6 +228,11 @@ module FreeBSD::Casper
         raise ::FreeBSD::Capsicum::Error.new("fileargs is closed") if @closed
       end
 
+      # *flags* with `O_NOFOLLOW` added unless symlinks are to be followed.
+      private def self.open_flags(flags : Int32, follow_symlinks : Bool) : Int32
+        follow_symlinks ? flags : flags | LibC::O_NOFOLLOW
+      end
+
       # The rights every descriptor from the helper is limited to; nil means
       # unlimited.
       private def self.file_rights(flags : Int32, rights : ::FreeBSD::Capsicum::Capability::Rights?,
@@ -262,15 +278,17 @@ module FreeBSD::Casper
 
   # Convenience: create a FileArgs service for `paths` and install it. `flags`
   # follow `open(2)` (defaults to read-only); the helper opens each declared
-  # path with these flags.
+  # path with these flags and `O_NOFOLLOW` (see `Service::FileArgs.create`;
+  # `follow_symlinks: true` opts out).
   def self.install_fileargs!(paths : Enumerable(String),
                              flags : Int32 = 0,
                              mode : UInt16 = 0o644_u16,
                              fa_flags : Int32 = Service::FileArgs::OPEN,
                              rights : ::FreeBSD::Capsicum::Capability::Rights? = nil,
-                             unlimited_rights : Bool = false) : Service::FileArgs
+                             unlimited_rights : Bool = false,
+                             follow_symlinks : Bool = false) : Service::FileArgs
     install_fileargs(Service::FileArgs.create(paths, flags: flags, mode: mode, fa_flags: fa_flags,
-      rights: rights, unlimited_rights: unlimited_rights))
+      rights: rights, unlimited_rights: unlimited_rights, follow_symlinks: follow_symlinks))
   end
 
   def self.uninstall_fileargs : Nil
@@ -293,11 +311,11 @@ module FreeBSD::Casper
   # FreeBSD::Capsicum.sandbox!
   # File.read("/etc/hosts") # works — routed through fileargs
   # ```
-  macro register_fileargs(paths, flags = 0, mode = 0o644_u16, fa_flags = FreeBSD::Casper::Service::FileArgs::OPEN, rights = nil, unlimited_rights = false)
+  macro register_fileargs(paths, flags = 0, mode = 0o644_u16, fa_flags = FreeBSD::Casper::Service::FileArgs::OPEN, rights = nil, unlimited_rights = false, follow_symlinks = false)
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
       # Plain top-level install (runtime up); no main_user_code override. See net.cr.
       FreeBSD::Casper.install_fileargs!({{ paths }}, flags: {{ flags }}, mode: {{ mode }}, fa_flags: {{ fa_flags }},
-        rights: {{ rights }}, unlimited_rights: {{ unlimited_rights }})
+        rights: {{ rights }}, unlimited_rights: {{ unlimited_rights }}, follow_symlinks: {{ follow_symlinks }})
     \{% end %}
   end
 end

@@ -3,7 +3,7 @@
 #
 # Provides:
 # - `FreeBSD::FileFlags.get` / `.set` / `.add` / `.remove` — flags of a
-#   path (following symlinks or not) or an open file, as `Flag`
+#   path (symlinks are not followed unless `follow: true`) or an open file, as `Flag`
 # - `FreeBSD::FileFlags.modify` — chflags(1) syntax (`"uchg,nodump"`,
 #   `"nouchg"`, octal) applied to the current flags
 # - `FreeBSD::FileFlags.parse` / `Flag#to_s` — keywords to bits and back,

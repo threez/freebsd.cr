@@ -46,9 +46,12 @@ module FreeBSD::ACL
   # The ACL of *target*: of *type*, by default the NFSv4 ACL where the file
   # system has them and the POSIX.1e access ACL otherwise. A file without
   # an extended ACL gives its trivial one (the mode bits as entries).
-  # `follow: false` reads a symlink itself (`acl_get_link_np`). Raises
+  # A symlink in the last component of a path is not followed
+  # (`follow: false`, `acl_get_link_np`: a symlink has no ACL, so this
+  # raises `NotSupportedError`); pass `follow: true` to read the ACL of what
+  # it points at. Raises
   # `NotSupportedError` when the file system keeps no ACL of that type.
-  def self.get(target : Target, type : Type? = nil, *, follow : Bool = true) : List
+  def self.get(target : Target, type : Type? = nil, *, follow : Bool = false) : List
     {% if flag?(:freebsd) %}
       check_no_nul!(target)
       type ||= default_type(target)
@@ -65,16 +68,17 @@ module FreeBSD::ACL
   end
 
   # Like `get`, nil when the file system keeps no ACL of that type.
-  def self.get?(target : Target, type : Type? = nil, *, follow : Bool = true) : List?
+  def self.get?(target : Target, type : Type? = nil, *, follow : Bool = false) : List?
     get(target, type, follow: follow)
   rescue NotSupportedError
     nil
   end
 
-  # Sets the ACL of *target*; *type* defaults to the list's brand (NFSv4
+  # Sets the ACL of *target* (a symlink in the last component of a path is
+  # not followed unless `follow: true`, as for `get`); *type* defaults to the list's brand (NFSv4
   # or POSIX.1e access). Raises `InvalidError` for an ACL the kernel
   # refuses and `PermissionError` when you do not own the file.
-  def self.set(target : Target, list : List, type : Type? = nil, *, follow : Bool = true) : Nil
+  def self.set(target : Target, list : List, type : Type? = nil, *, follow : Bool = false) : Nil
     {% if flag?(:freebsd) %}
       check_no_nul!(target)
       type ||= list.brand.nfs4? ? Type::Nfs4 : Type::Access
@@ -99,9 +103,10 @@ module FreeBSD::ACL
   #
   # A path is opened once and read and written through that descriptor, so
   # the ACL that is read is the one that is replaced even if the path is
-  # swapped in between (with `follow: false` the path is used as is: a
-  # symlink itself cannot be opened).
-  def self.delete(target : Target, type : Type? = nil, *, follow : Bool = true) : Nil
+  # swapped in between (with the default `follow: false` the path is used as is: a
+  # symlink itself cannot be opened, so do not delete ACLs in a directory
+  # others can write to; `follow: true` opens the path once).
+  def self.delete(target : Target, type : Type? = nil, *, follow : Bool = false) : Nil
     {% if flag?(:freebsd) %}
       check_no_nul!(target)
       if follow && !target.is_a?(IO::FileDescriptor)
@@ -127,7 +132,7 @@ module FreeBSD::ACL
 
   # True when the file has an ACL beyond its mode bits: an extended
   # POSIX.1e ACL, or a non-trivial NFSv4 one (`acl_extended_file_np`).
-  def self.extended?(path : String | Path, *, follow : Bool = true) : Bool
+  def self.extended?(path : String | Path, *, follow : Bool = false) : Bool
     {% if flag?(:freebsd) %}
       check_no_nul!(path)
       result = follow ? LibACL.acl_extended_file_np(path.to_s) : LibACL.acl_extended_file_nofollow_np(path.to_s)

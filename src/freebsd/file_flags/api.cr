@@ -44,9 +44,10 @@ module FreeBSD::FileFlags
     raise ArgumentError.new("path contains a NUL byte") if path.to_s.byte_index(0_u8)
   end
 
-  # The flags of *path* (stat(2) `st_flags`). With `follow: false` a
-  # symlink's own flags, like lstat(2).
-  def self.get(path : String | Path, *, follow : Bool = true) : Flag
+  # The flags of *path* (stat(2) `st_flags`). A symlink in the last
+  # component is not followed by default (`follow: false`: the link's own
+  # flags, like lstat(2)); `follow: true` reads the flags of its target.
+  def self.get(path : String | Path, *, follow : Bool = false) : Flag
     {% if flag?(:freebsd) %}
       check_no_nul!(path)
       stat = uninitialized LibC::Stat
@@ -69,12 +70,13 @@ module FreeBSD::FileFlags
     {% end %}
   end
 
-  # Sets the flags of *path* to exactly *flags* (chflags(2); with
-  # `follow: false` lchflags(2), which acts on a symlink itself). Raises
+  # Sets the flags of *path* to exactly *flags* (lchflags(2) by
+  # default, which acts on a symlink itself; `follow: true` uses chflags(2)
+  # and follows it). Raises
   # `SecurelevelError` when a raised securelevel forbids it,
   # `PermissionError` for a missing right, `NotSupportedError` when the
   # file system keeps no flags.
-  def self.set(path : String | Path, flags : Flag, *, follow : Bool = true) : Nil
+  def self.set(path : String | Path, flags : Flag, *, follow : Bool = false) : Nil
     {% if flag?(:freebsd) %}
       check_no_nul!(path)
       op = follow ? "chflags" : "lchflags"
@@ -116,19 +118,24 @@ module FreeBSD::FileFlags
     change(target, parse(text))
   end
 
-  # Applies *change* (read, modify, write). With `follow: false` on a
-  # symlink acts on the link.
+  # Applies *change* (read, modify, write). A symlink in the last component
+  # is not followed by default (`follow: false`): the flags of the link
+  # itself are changed (lchflags(2)). Pass `follow: true` to change the file
+  # it points to.
   #
-  # A followed path is opened once (without blocking on a FIFO) and the flags
-  # are read and written through that descriptor, so they are changed on the
-  # file they were read from even if the path is swapped meanwhile. With
-  # `follow: false` the path is used twice (a symlink itself cannot be
-  # opened): do not use it in a directory others can write to.
-  def self.change(target : String | Path | IO::FileDescriptor, change : Change, *, follow : Bool = true) : Flag
+  # The path is opened once (without blocking on a FIFO; with `O_NOFOLLOW`
+  # unless `follow: true`) and the flags are read and written through that
+  # descriptor, so they are changed on the file they were read from even if
+  # the path is swapped meanwhile. Only a symlink itself (which cannot be
+  # opened) uses the path twice: do not change links in a directory others
+  # can write to.
+  def self.change(target : String | Path | IO::FileDescriptor, change : Change, *, follow : Bool = false) : Flag
     {% if flag?(:freebsd) %}
-      if follow && !target.is_a?(IO::FileDescriptor)
+      unless target.is_a?(IO::FileDescriptor)
         check_no_nul!(target)
-        fd = LibC.open(target.to_s, LibC::O_RDONLY | LibC::O_NONBLOCK | LibC::O_CLOEXEC)
+        open_flags = LibC::O_RDONLY | LibC::O_NONBLOCK | LibC::O_CLOEXEC
+        open_flags |= LibC::O_NOFOLLOW unless follow
+        fd = LibC.open(target.to_s, open_flags)
         if fd >= 0
           io = IO::FileDescriptor.new(fd)
           begin
@@ -137,8 +144,13 @@ module FreeBSD::FileFlags
             io.close
           end
         end
-        # a file the caller owns but cannot read: fall back to the path
-        raise Error.from_errno("open", target.to_s) unless Errno.value.eacces?
+        errno = Errno.value
+        # a symlink with follow: false is changed through its path
+        # (lchflags); a file the caller owns but cannot read falls back to
+        # the path as well
+        unless errno.eacces? || (!follow && (errno == Errno::ELOOP || errno == Errno::EMLINK))
+          raise Error.from_errno("open", target.to_s, errno)
+        end
       end
     {% end %}
     current = target.is_a?(IO::FileDescriptor) ? get(target) : get(target, follow: follow)

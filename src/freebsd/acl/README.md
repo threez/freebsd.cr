@@ -60,11 +60,16 @@ group_obj, groups, mask, other), which `ACL.parse` produces.
 
 | Call | libc |
 | --- | --- |
-| `ACL.get(target, type = nil, follow: true)` | `acl_get_file`, `acl_get_link_np`, `acl_get_fd_np` |
+| `ACL.get(target, type = nil, follow: false)` | `acl_get_file`, `acl_get_link_np`, `acl_get_fd_np` |
 | `ACL.set(target, list, type = nil)` | `acl_set_file`, `acl_set_link_np`, `acl_set_fd_np` |
 | `ACL.delete(target, type = nil)` | `acl_delete_*_np`; for NFSv4, sets the trivial ACL (the kernel has no delete) |
 | `ACL.extended?(path)` | `acl_extended_file_np` |
 | `ACL.nfs4?(target)` / `posix1e?` / `supported_types` | `pathconf(_PC_ACL_NFS4 / _PC_ACL_EXTENDED)` |
+
+A path is **not** followed through a symlink in its last component by
+default (`follow: false` on `get`, `set`, `delete`, `extended?`: the `_link_np`
+and `nofollow` calls); pass `follow: true` to act on what a link you trust
+points at.
 
 *target* is a path or an open file; `type` is `Type::Nfs4`, `Access` or
 `Default` (the POSIX.1e default ACL of a directory, inherited by new

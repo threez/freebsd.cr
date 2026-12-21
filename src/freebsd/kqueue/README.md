@@ -49,7 +49,9 @@ supervisor can map an event to its service without a table lookup.
 registrations that end by themselves (an exited process, a one-shot timer,
 a removed jail). A missing process, file or jail raises `NotFoundError`.
 
-`watch_vnode(path)` opens the path read-only and returns the descriptor,
+`watch_vnode(path)` opens the path read-only (with `O_NOFOLLOW`: a symlink
+in the last component fails; `follow: true` follows it for a path you trust)
+and returns the descriptor,
 which the kqueue owns and closes on `unwatch` or `close`; the `File` /
 descriptor forms leave it to the caller. Watching a directory reports its
 entries being added and removed (`Write`).
