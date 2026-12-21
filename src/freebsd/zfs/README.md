@@ -394,3 +394,7 @@ and a `code` (libzfs's `EZFS_*`). The subclasses are:
   instead.
 
 [libzfs]: https://openzfs.github.io/openzfs-docs/man/master/8/zfs.8.html
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

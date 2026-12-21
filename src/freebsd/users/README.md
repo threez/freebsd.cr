@@ -129,3 +129,7 @@ All derive from `FreeBSD::Users::Error` (with `op` and `errno`):
 - `pw_copy` replaces and appends records; every change rebuilds the whole
   database (`pw_mkdb(NULL)`), so renames and uid changes cannot leave a
   stale `pwd.db`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

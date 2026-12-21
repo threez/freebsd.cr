@@ -80,3 +80,7 @@ octal number that replaces them.
 [chflags(2)]: https://man.freebsd.org/chflags/2
 [strtofflags(3)]: https://man.freebsd.org/strtofflags/3
 [fflagstostr(3)]: https://man.freebsd.org/fflagstostr/3
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

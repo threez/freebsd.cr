@@ -353,3 +353,7 @@ kernel's message):
 [jails]: https://docs.freebsd.org/en/books/handbook/jails/
 [libjail(3)]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=3
 [jail(8)]: https://man.freebsd.org/cgi/man.cgi?query=jail&sektion=8
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

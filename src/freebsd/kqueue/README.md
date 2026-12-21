@@ -110,3 +110,7 @@ through its own handle watch it by jid.
 `FreeBSD::Kqueue::Error` with `NotFoundError` (ESRCH, ENOENT),
 `PermissionError`, `InvalidError`, `ClosedError` (closed kqueue or bad
 descriptor) and `SystemError`; `#errno` has the errno.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

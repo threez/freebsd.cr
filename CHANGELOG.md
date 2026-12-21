@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- `THREAT.md` is split: the root file keeps the threat model, the shared rules, the index of all findings and the issues that
+  span modules; each module has a `THREAT.md` next to its README with its findings, controls and residual risks.
+
 ## [15.1.43] - 2026-12-21
 
 Security hardening release. `THREAT.md` is new: the threat model, 115 review findings

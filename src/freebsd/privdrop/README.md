@@ -169,3 +169,7 @@ FreeBSD::Privdrop::Env.scrub
 # Step 7 — capability mode
 FreeBSD::Capsicum.sandbox!
 ```
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

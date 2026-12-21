@@ -108,3 +108,7 @@ wrap `acl_is_trivial_np`, `acl_equiv_mode_np`, `acl_strip_np` and
   for them.
 
 [acl(3)]: https://man.freebsd.org/acl/3
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -104,3 +104,7 @@ FreeBSD::RC::Service.new("web", root: "/mnt/guest")  # chroot(8)
   `running?` uses `onestatus` for that reason.
 - Variables set in an rc script by shell code (computed `name`) are not
   seen; pass the right service name.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

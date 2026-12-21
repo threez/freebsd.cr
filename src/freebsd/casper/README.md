@@ -519,3 +519,7 @@ sys.get_string("kern.ostype")             # => "FreeBSD"
   services don't fit.
 - `freebsd/casper/audit_helper` — capsicum-safe BSM audit writes via a
   `pdfork`-based helper; `AuditHelper::Event` mirrors `FreeBSD::Audit::Event`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

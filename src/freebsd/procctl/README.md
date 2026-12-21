@@ -114,3 +114,7 @@ collects every listed zombie child, also one a Crystal `Process` still waits for
 `NotFoundError` (ESRCH), `PermissionError` (EPERM), `BusyError` (EBUSY),
 `InvalidError` (EINVAL), `CapabilityModeError` (ECAPMODE), `SystemError`
 (other); all `FreeBSD::Procctl::Error` with `op` and `errno`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

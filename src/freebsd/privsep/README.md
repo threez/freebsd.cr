@@ -249,3 +249,7 @@ the receiver reassembles up to `max_frame`.
 
 See [`examples/privsep/kms.cr`](../../../examples/privsep/kms.cr) for a
 complete frontend/kms program.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

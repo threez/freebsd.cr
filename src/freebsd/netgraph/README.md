@@ -193,3 +193,7 @@ type, hook or message), and `SystemError` (anything else).
 Typed wrappers for node types other than bridge, eiface, ether, vlan,
 nat and ksocket; their messages work in text form through `Node#msg`.
 `ng_ksocket`'s `accept` and socket options.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -102,3 +102,7 @@ inotify.watch("/srv/data")                      # raises CapabilityError
 `LimitError` (descriptors, `vfs.inotify.max_user_instances`,
 `max_user_watches`), `ClosedError`, `InvalidError` (unknown watch
 descriptor), `CapabilityError` and `SystemError`; `#errno` has the errno.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

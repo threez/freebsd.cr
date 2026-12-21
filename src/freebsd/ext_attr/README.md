@@ -60,3 +60,7 @@ the length-prefixed list format extattr_list(2) returns.
   file system.
 
 [extattr(2)]: https://man.freebsd.org/extattr/2
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

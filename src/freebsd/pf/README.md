@@ -278,3 +278,7 @@ ALTQ queues, `scrub` rules, `binat-to` on filter rules, Ethernet anchors,
 Rules are loaded and read through pf's netlink interface
 (`PFNL_CMD_ADDRULE`, `PFNL_CMD_GETRULE`), the only one in 15.1 that
 carries every pool of a rule and `af-to`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

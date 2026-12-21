@@ -159,3 +159,7 @@ not only digits), `NotFoundError`, `AlreadyExistsError`, `StatusError`.
   reserve address space.
 - Hooks, pty consoles (`terminal`), `root.readonly` and rlimits are not
   implemented (warnings).
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -164,3 +164,7 @@ end
 [rctl(8)]: https://man.freebsd.org/rctl/8
 [rctl(2)]: https://man.freebsd.org/rctl_add_rule/2
 [rctl.conf(5)]: https://man.freebsd.org/rctl.conf/5
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

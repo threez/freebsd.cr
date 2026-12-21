@@ -104,3 +104,7 @@ archive_write_set_options(3)).
 
 `Archive::Error` is the base; `ReadError`, `WriteError`, `OptionError`
 (unknown or invalid writer option), `UnsupportedPlatformError`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

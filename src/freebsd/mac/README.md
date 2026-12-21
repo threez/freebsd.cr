@@ -147,3 +147,7 @@ mac_ntpd only have sysctls.
 [mac_portacl]: https://man.freebsd.org/cgi/man.cgi?query=mac_portacl&sektion=4
 [mac_do]: https://man.freebsd.org/cgi/man.cgi?query=mac_do&sektion=4
 [mdo(1)]: https://man.freebsd.org/cgi/man.cgi?query=mdo&sektion=1
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

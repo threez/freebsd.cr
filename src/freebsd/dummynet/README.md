@@ -163,3 +163,7 @@ Every error is a `FreeBSD::Dummynet::Error` with `op` and `errno`.
 - Gilbert-Elliott loss (`plr` with four values).
 - The `net.inet.ip.dummynet.*` tunables; read and write them with
   `FreeBSD::Sysctl`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

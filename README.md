@@ -355,10 +355,12 @@ See each sub-library's README for full API documentation and examples:
 ## Security
 
 The library runs as root against files and data that other parties influence (guest disks, OCI
-bundles, release images, send streams). [`THREAT.md`](THREAT.md) is the threat model, the review of
-every module, and the controls with their tests; read the "Controls" section before passing
-untrusted paths, roots or bundles to the library, and the changelog for the secure defaults that
-have an opt-out.
+bundles, release images, send streams). [`THREAT.md`](THREAT.md) is the threat model, the rules
+every module follows, the index of all review findings and the issues that span modules. Each
+module has its own `THREAT.md` next to its README (for example
+[`src/freebsd/oci/THREAT.md`](src/freebsd/oci/THREAT.md)) with its findings, the controls in place
+and what remains. Read the "Controls" section of the root file before passing untrusted paths,
+roots or bundles to the library, and the changelog for the secure defaults that have an opt-out.
 
 ## Development
 

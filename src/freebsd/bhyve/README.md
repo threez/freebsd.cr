@@ -236,3 +236,7 @@ All errors are `FreeBSD::Bhyve::Error`, with `op` and the `errno`:
 
 Snapshots (`bhyvectl --checkpoint`, `bhyve -r`): the bhyve and bhyvectl of
 FreeBSD 15.1 are built without `BHYVE_SNAPSHOT`.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

@@ -1,0 +1,101 @@
+# privsep: security notes
+
+Part of the library-wide [threat model and review](../../../THREAT.md), which has the threat model, the shared controls (`SafeFS`, `AtomicFile`, fail-closed defaults) and the index of all findings. Usage is in the [README](README.md).
+
+## Summary
+
+5 findings: 4 fixed, 1 partly-fixed.
+
+| ID | Severity | Status | Finding |
+|---|---|---|---|
+| SBX-5 | medium | fixed | A malformed supervisor CONTROL frame kills the supervisor reader instead of trapping (fail open) |
+| SBX-6 | medium | fixed | A peer that sends calls but never reads replies makes the server accumulate blocked fibers and buffers without bound |
+| SBX-11 | low | partly-fixed | `Privsep::Secret` hygiene has gaps that contradict its stated guarantees |
+| SBX-13 | low | fixed | Strings chosen by a child flow unsanitised into main's stderr and the audit record |
+| SBX-15 | low | fixed | Descriptors received from a peer are closed only by finalizers (unconfirmed accumulation) |
+
+## Also affected
+
+Findings recorded under another module that touch this one:
+
+- SBX-8 (low, partly-fixed): No inherited-fd sweep before `cap_enter`; `open` directive hands out full-rights fds by default (see [THREAT.md](../../../THREAT.md))
+
+## Controls already in place
+
+- src/freebsd/privsep/supervisor.cr:71 all pair sockets are created `SOCK_SEQPACKET|SOCK_CLOEXEC`. supervisor.cr:84-96 each child closes inherited process descriptors, drops every socket end that is not its own (`keep_only`) and detaches from the Casper helper registry (casper/helper.cr:152-158).
+- src/freebsd/privsep/supervisor.cr:185-202 `fail!` pdkills every child and `_exit`s. Child process descriptors are non-daemon, so the kernel kills the children when main dies.
+- src/freebsd/privsep/wire.cr:140 `MSG_CMSG_CLOEXEC` on received fds. wire.cr:98-99 control buffer sized for `max_fds`. wire.cr:158 `MSG_CTRUNC` is a trap. wire.cr:159, 163, 169, 172-180 continuation fds, EOF mid-record, oversize record, short header, wrong version, unknown kind, length field and nfds mismatches all raise `ProtocolError` and close the received fds. wire.cr:108-109 send-side limits. wire.cr:219 `MSG_NOSIGNAL`.
+- src/freebsd/privsep/guard.cr:113-143 callee-side rate, in-flight and error-budget enforcement. guard.cr:51-54 limit validation.
+- src/freebsd/privsep/edge.cr:281 first frame must be HELLO. edge.cr:295-302 HELLO checks peer name, wire version and API id. edge.cr:309 CALL to a non-serving side is a violation. edge.cr:349 reply to an unknown id is a violation. edge.cr:357, 373-374 EVENT/CONTROL/fds-on-control checks.
+- src/freebsd/privsep/service.cr:225 undeclared handler exceptions cross the wire as "internal error" unless `expose_errors`. service.cr:111-117 `Secret` in an rpc signature is a compile error without `allow_secret`. service.cr:259, 262-271, 305-307, 359-361 fd counts in requests, replies and events are validated. service.cr:372-381 a returned fd is `dup`ed (CLOEXEC) and rights-limited before it is sent.
+- src/freebsd/privsep/codec.cr:41-47 and nvlist/pull_parser.cr:247-253 decode converts every nvlist problem into `ProtocolError`. Types are checked before any libnv `get_*` call, which would `abort()` on a mismatch. nvlist/serialization.cr:70 narrow integers are converted with checked `T.new(UInt64)`.
+- src/freebsd/privsep/runtime.cr:72-76 default trap action is `_exit(70)`. runtime.cr:83-91 `dup_fd` uses `F_DUPFD_CLOEXEC`.
+- src/freebsd/privsep/harden.cr:22-31 `PROC_TRACE_CTL_DISABLE` plus `RLIMIT_CORE=0`, both raising on failure.
+- src/freebsd/privsep/secret.cr:43-49 and 94-96 mmap'd region outside the GC heap, mlock, MADV_NOCORE, INHERIT_NONE, `explicit_bzero` on close. secret.cr:60 `Secret.new(bytes)` wipes its source. secret.cr:108-114 `inspect`/`to_s` print `[SECRET]`.
+
+## Findings
+
+### SBX-5 A malformed supervisor CONTROL frame kills the supervisor reader instead of trapping (fail open)
+- Severity: medium
+- Status: fixed
+- Where: src/freebsd/privsep/supervisor.cr:146 (`TrapKind.from_value?(report.kind.to_i)`), src/freebsd/privsep/edge.cr:266-277 (`reader_loop` rescues only BudgetError, ProtocolError, IO::Error) and 375 (control handler is called inline from the reader)
+- Class: privilege and sandboxing (supervision) / parsing untrusted input
+- Attacker / precondition: a compromised child sends a CONTROL frame whose `kind` field is greater than Int32::MAX. `Codec.decode` accepts it (it is a UInt32), then `UInt32#to_i` raises `OverflowError` outside the decode `rescue`.
+- Impact: the exception escapes `reader_loop`, the reader fiber for that edge dies, and nothing traps or closes the edge. Main stops reading from that child's supervision channel, so later EOF/trap reports from it are never seen. The privsep README (privsep/README.md:179-181) promises that "no payload can crash the receiver - at worst it trips a trap". Here the supervisor silently loses a child. This is not an exploit of the data plane, but it defeats the fail-closed design for the very process the supervisor should distrust most.
+- Evidence: `handle_control` (edge.cr:372-376) calls the user-supplied handler without any rescue. `supervise_main`'s handler raises `ProtocolError` only for the unknown op.
+- Fix: in `reader_loop` add `rescue ex : Exception` that traps `TrapKind::Violation` (and closes the edge). In supervisor.cr use `report.kind.to_i64` or `TrapKind.from_value?` after a range check.
+- Control: `Edge#reader_loop` (privsep/edge.cr) has a final `rescue ex : Exception` that traps `TrapKind::Violation` ("reader failed: <class>") and closes the edge, so no exception in a frame/control handler silently ends the reader. The supervisor converts the report kind with `to_i64` (supervisor.cr), so a kind above Int32::MAX falls back to Violation instead of overflowing. Also: reply fibers now treat a send `IO::Error` (socket closed under them) as a shutdown instead of an unhandled fiber exception.
+- Test: spec/privsep/sbx_hardening_spec.cr "traps (instead of silently losing the reader) when a control handler raises".
+- Residual risk / behaviour change: a bug in a user event/control handler that raises a non-ProtocolError now traps (exit 70 under supervision) where it used to kill only that reader.
+
+### SBX-6 A peer that sends calls but never reads replies makes the server accumulate blocked fibers and buffers without bound
+- Severity: medium
+- Status: fixed
+- Where: src/freebsd/privsep/edge.cr:316-331 (`finish_call` runs before `@wire.send`, intentionally, per the comment at 317-320), src/freebsd/privsep/wire.cr:99 (`write_timeout = nil`), 121 and 196-234 (send waits for writability forever while holding `@wmutex`)
+- Class: resource exhaustion
+- Attacker / precondition: the (less trusted) client of a privsep edge (e.g. a compromised frontend talking to a privileged `kms` process), with default limits (`rate` off).
+- Impact: the client stops reading its socket while still sending requests. The first reply blocks in `sendmsg` holding the write mutex. Each further call is admitted (in-flight slot already released), dispatched, and its reply fiber then parks on the mutex holding its reply payload (up to `max_frame`, 1 MiB). Memory and fiber count in the privileged server grow until it is OOM-killed. The error budget does not apply (replies are not errors), and the call `timeout` only bounds the caller side.
+- Evidence: reasoned from the code above; not executed.
+- Fix: count a call as in-flight until its reply is fully sent (move `finish_call` after the send) or cap queued replies per edge and trap `Budget` beyond it. Add a write deadline (poll with timeout) so a peer that does not drain for N seconds is trapped.
+- Control: `Edge` counts replies that were dispatched but not yet written (`@unsent`, edge.cr). An honest caller holds a slot until it has read the reply, so at most `max_in_flight` can be unsent; above `2 * max_in_flight` the edge raises `BudgetError` ("peer does not read replies") which traps `TrapKind::Budget` and closes the socket, unblocking the parked senders. The existing in-flight release before send (needed to avoid tripping honest callers) is kept.
+- Test: "traps a peer that sends calls but never reads the replies" (raw peer, paced calls with 512 KiB replies; asserts the Budget trap reason).
+- Residual risk / behaviour change: no write deadline was added; one reply can stay blocked in `sendmsg` until the trap fires, bounded by the count above (at most 3 x max_in_flight fibers and replies held). The finding's "never trapped" case is closed.
+
+### SBX-11 `Privsep::Secret` hygiene has gaps that contradict its stated guarantees
+- Severity: low
+- Status: partly-fixed
+- Where: src/freebsd/privsep/secret.cr:47-49 (`mlock`, `madvise`, `minherit` results ignored, only `@locked` is kept), 66-70 (`Secret.read`), 126-128 (`Secret.new(pull)`); src/freebsd/privsep/wire.cr:88 (`@rbuf` never wiped), 182 (`@rbuf[...].dup`); privsep/codec.cr:27 (pack buffer freed without wipe)
+- Class: network/crypto (key handling and zeroization)
+- Attacker / precondition: memory disclosure (core dump, swap, a bug elsewhere) in a process holding a `Secret`; a fork of the process.
+- Impact: (a) if `minherit(INHERIT_NONE)` fails, a later fork maps the secret into the child, and the code does not notice. Failing `mlock` is surfaced only by `locked?`. (b) The comment at 64-65 says `read` goes "straight into secret memory (no intermediate heap copy)". For reads under half the IO buffer size (`IO::Buffered#read`, buffered.cr in the Crystal stdlib) the bytes pass through the `File`'s GC-heap read buffer, which is never wiped. A 32-byte key read from a `File` always takes that path. (c) A secret sent through an `allow_secret` rpc leaves copies in the nvlist pack buffer, the frame buffer and the decoded `Bytes`; only the final `Secret` copy is wiped.
+- Evidence: code as cited; the buffered-read behaviour was checked in the installed Crystal stdlib.
+- Fix: check `minherit`/`madvise` results and raise (or expose `protected?`); read with `IO::FileDescriptor#unbuffered_read` or `read_buffering = false`; wipe `@rbuf`, the pack buffer and decoded `Bytes` for `allow_secret` rpcs; update the doc comment.
+- Control: `Secret.new(size, require_lock: false)` (privsep/secret.cr) now checks `madvise(MADV_NOCORE)` and `minherit(INHERIT_NONE)` and, on failure, unmaps and raises (and raises on a failed `mlock` only with `require_lock: true`). `Secret.read` switches a buffered IO's `read_buffering` off for the read (restored after) so short reads do not pass through the File's heap buffer. For `allow_secret` rpcs the wire receive buffer is wiped after every frame, the send frame buffer after every send, and the nvlist pack buffer before it is freed (privsep/wire.cr, codec.cr).
+- Test: spec/privsep/sbx_hardening_spec.cr "reads a Secret from a File without using the file's heap buffer" (content correct, buffering restored). The failure paths of madvise/minherit were not forced.
+- Residual risk / behaviour change: heap copies remain: the `Frame` payload `.dup` and decoded `Bytes` on the receive side, the `Codec.encode` result `Bytes`, and anything the File had already buffered before `Secret.read` (pass a fresh IO). `mlock` stays best effort by default (`locked?`).
+
+### SBX-13 Strings chosen by a child flow unsanitised into main's stderr and the audit record
+- Severity: low
+- Status: fixed
+- Where: src/freebsd/privsep/supervisor.cr:145-147 (`TrapReport` fields `process`, `peer`, `reason` decoded as is and used as the `TrapEvent`), 192 (`STDERR.puts "... #{event.process} reports #{what}..."`), src/freebsd/sandbox/define.cr:628 (`__r.text "privsep ... process=#{__event.process} peer=#{__event.peer}: #{__event.reason}"`)
+- Class: parsing untrusted input (log injection) / authorization (attribution)
+- Attacker / precondition: a compromised child (it has a control channel to main).
+- Impact: a child can inject newlines or control characters into main's log, name another process in `process=` to misattribute the incident in the audit trail, or send up to 1 MiB of text per report. The report is only emitted once (main then exits), so the damage is to the forensic record.
+- Evidence: no validation that `report.process` equals the edge's `peer` name, no escaping or length cap.
+- Fix: ignore `report.process` and use the edge peer name; escape control characters (`inspect`) and truncate `reason` and `peer` to a short length before logging or auditing.
+- Control: `Graph.supervise_main` (privsep/supervisor.cr) builds the `TrapEvent` from the edge the report arrived on (`edge.peer`), ignoring the `process` name the child claims, and passes `peer` and `reason` through `Graph.sanitize` (control characters replaced by `?`, invalid UTF-8 scrubbed, truncated to 64 / 256 characters with `...`) before they reach stderr and the audit text.
+- Test: spec/privsep/sbx_hardening_spec.cr "sanitises a child's trap report before it reaches the log".
+- Residual risk / behaviour change: the child can still choose the (sanitised, truncated) `peer` text; reports from a child are now attributed to that child's own name.
+
+### SBX-15 Descriptors received from a peer are closed only by finalizers (unconfirmed accumulation)
+- Severity: low
+- Status: fixed
+- Where: src/freebsd/privsep/service.cr:371 and 317 (`IO::FileDescriptor.new(handle: fds[i])` for request/event fds, closed only if GC finalizes the wrapper), service.cr:373-383 (the handler's returned `__result` is `dup`ed to `__out` but the original is never closed)
+- Class: resource exhaustion
+- Attacker / precondition: a client that repeatedly calls an rpc taking an `IO::FileDescriptor` argument (or an rpc returning an fd) with default limits (`rate` off).
+- Impact: the fd stays open in the privileged server until the garbage collector runs. Whether GC runs often enough to keep up depends on allocation rate; if not, the process reaches RLIMIT_NOFILE and `accept`/`open` fail. I did not demonstrate it.
+- Evidence: reading the generated dispatch code; no explicit `close`.
+- Fix: close request fds explicitly in an `ensure` after the handler returns, and close `__result` after the `dup`.
+- Control: generated rpc dispatch (privsep/service.cr) keeps the `IO::FileDescriptor` it builds for each fd argument and closes it in an `ensure` after the handler returns (also for event callbacks); an fd the handler returns is closed right after it was `dup`ed for the peer.
+- Test: spec/privsep/sbx_hardening_spec.cr "closes descriptors it received, and the one a handler returned". Descriptor exhaustion under GC pressure itself was not reproduced.
+- Residual risk / behaviour change: a handler that keeps a received fd beyond the call, or returns a cached descriptor it still uses, must `dup` it (documented in privsep/README.md).

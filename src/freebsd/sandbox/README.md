@@ -304,3 +304,7 @@ See [`freebsd/casper`](../casper/README.md) for the underlying services
 (`net`, `pwd`, `grp`, `sysctl`, `syslog`, `fileargs`, custom helpers) that the
 directives above wrap, and [`freebsd/capsicum`](../capsicum/README.md) for the
 raw capability-mode primitives.
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).

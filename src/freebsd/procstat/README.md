@@ -118,3 +118,7 @@ process, or no debug rights) and `SystemError`.
 [ps(1)]: https://man.freebsd.org/cgi/man.cgi?query=ps
 [procstat(1)]: https://man.freebsd.org/cgi/man.cgi?query=procstat
 [libprocstat(3)]: https://man.freebsd.org/cgi/man.cgi?query=libprocstat
+
+## Security
+
+Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).
