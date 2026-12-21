@@ -9,6 +9,7 @@
       buf : UInt8[256]
     end
 
+    fun explicit_bzero(buf : Void*, len : LibC::SizeT) : Void
     fun crypt_r(key : LibC::Char*, salt : LibC::Char*, data : CryptData*) : LibC::Char*
   end
 {% end %}

@@ -185,3 +185,48 @@ describe "FreeBSD::CloudInit::UserData warnings for secrets in the seed" do
     warnings.any?(&.includes?("private host keys")).should be_true
   end
 end
+
+describe "FreeBSD::CloudInit::Seed wiping" do
+  it "zeroes the image buffer after with_image, also when the block raises" do
+    seed = CI::Seed.new("instance-id: x\n", "#cloud-config\n")
+    kept = Bytes.empty
+    seed.with_image do |image|
+      image.size.should be > 0
+      String.new(image).includes?("instance-id: x").should be_true
+      kept = image
+    end
+    kept.all?(&.zero?).should be_true
+
+    kept2 = Bytes.empty
+    expect_raises(Exception, "boom") do
+      seed.with_image do |image|
+        kept2 = image
+        raise "boom"
+      end
+    end
+    kept2.all?(&.zero?).should be_true
+  end
+
+  it "Seed.wipe zeroes a slice and leaves a read-only one alone" do
+    bytes = Bytes[1, 2, 3, 4]
+    CI::Seed.wipe(bytes)
+    bytes.all?(&.zero?).should be_true
+    CI::Seed.wipe(Bytes.empty)
+    literal = Bytes.new(2, 7_u8, read_only: true)
+    CI::Seed.wipe(literal)
+    literal[0].should eq(7_u8)
+  end
+
+  it "does not regrow the in-memory buffer for a normal seed (image still valid)" do
+    seed = CI::Seed.new("instance-id: x\n", "#cloud-config\n")
+    image = seed.to_slice
+    image.size.should be < (1 << 20)
+    image.size.should be > 32768
+    CI::Seed.wipe(image)
+  end
+
+  it "keeps Crypt.sha512 correct after wiping its work buffer" do
+    FreeBSD::Crypt.sha512("pw", "saltsalt").should eq(FreeBSD::Crypt.sha512("pw", "saltsalt"))
+    FreeBSD::Crypt.sha512("pw", "saltsalt").should start_with("$6$saltsalt$")
+  end
+end

@@ -198,7 +198,11 @@ can crash the receiver — at worst it trips a trap.
   `MADV_NOCORE`, `INHERIT_NONE`, wiped with `explicit_bzero` on `#close`, and
   `#inspect`/`#to_s` print `[SECRET]`. Read bytes only inside `#use`. A
   `Secret` in an rpc signature is a compile error unless the rpc says
-  `allow_secret: true`.
+  `allow_secret: true`. On the wire the receive buffer, the frame's payload
+  copy, the encoded request/reply and the nvlist pack buffer are zeroed after
+  use (`Privsep.wipe`). Not wipeable: Crystal `String`s, bytes a `File` had
+  buffered before `Secret.read` (pass a fresh IO), libnv's internal unpacked
+  nvlist.
 
 ```crystal
 key = FreeBSD::Privsep::Secret.read(File.open("/etc/kms.key"), 32)

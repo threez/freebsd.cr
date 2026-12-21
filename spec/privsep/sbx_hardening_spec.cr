@@ -142,3 +142,46 @@ describe "privsep sandbox hardening" do
     end
   end
 end
+
+describe "Privsep.wipe" do
+  it "zeroes a writable slice and leaves a read-only one" do
+    bytes = Bytes[9, 8, 7]
+    FreeBSD::Privsep.wipe(bytes)
+    bytes.all?(&.zero?).should be_true
+    ro = Bytes.new(2, 5_u8, read_only: true)
+    FreeBSD::Privsep.wipe(ro)
+    ro[0].should eq(5_u8)
+  end
+end
+
+private class SbxWipeDispatcher < FreeBSD::Privsep::Dispatcher
+  class_getter seen : Bytes = Bytes.empty
+
+  def api_id : UInt64
+    43_u64
+  end
+
+  def dispatch(op : UInt32, payload : Bytes, fds : Array(Int32)) : FreeBSD::Privsep::Outcome
+    @@seen = payload
+    FreeBSD::Privsep::Outcome.new(FreeBSD::Privsep::FrameKind::Reply, Bytes[1, 2, 3])
+  end
+end
+
+describe "privsep payload wiping" do
+  it_on_capsicum "wipes the received request payload after the dispatch" do
+    a, b = seqpacket_pair
+    FreeBSD::Privsep::Edge.new(b, peer: "client", local: "server", dispatcher: SbxWipeDispatcher.new).start
+    client = FreeBSD::Privsep::Edge.new(a, peer: "server", local: "client", expects: 43_u64).start
+    reply = client.call(1_u32, Bytes.new(64, 0x5a_u8))
+    reply.payload.should eq(Bytes[1, 2, 3])
+    seen = SbxWipeDispatcher.seen
+    seen.size.should eq(64)
+    # The wipe runs in the server fiber right after the reply is sent.
+    200.times do
+      break if seen.all?(&.zero?)
+      sleep 10.milliseconds
+    end
+    seen.all?(&.zero?).should be_true
+    client.close
+  end
+end

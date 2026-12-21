@@ -250,8 +250,13 @@ module FreeBSD::Privsep
               __fds << ::FreeBSD::Privsep.dup_fd({{ p.var }}.fd)
             {% end %}
             __req = {{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
-            __frame = @edge.call({{ i + 1 }}_u32, ::FreeBSD::Privsep::Codec.encode(__req), __fds,
-              {% if rpc[4] %}{{ rpc[4] }}{% else %}nil{% end %})
+            __payload = ::FreeBSD::Privsep::Codec.encode(__req)
+            __frame = begin
+              @edge.call({{ i + 1 }}_u32, __payload, __fds,
+                {% if rpc[4] %}{{ rpc[4] }}{% else %}nil{% end %})
+            ensure
+              ::FreeBSD::Privsep.wipe(__payload) # the request may carry a Secret
+            end
             begin
               if __frame.kind.error?
                 __frame.close_fds if __frame.fds.size > 0
@@ -279,6 +284,8 @@ module FreeBSD::Privsep
               {% end %}
             rescue __ex : ::FreeBSD::Privsep::ProtocolError
               @edge.protocol_violation!(__ex.message || "bad reply")
+            ensure
+              ::FreeBSD::Privsep.wipe(__frame.payload) # the reply may carry a Secret
             end
           end
         {% end %}
@@ -355,9 +362,12 @@ module FreeBSD::Privsep
           # Send the `{{ ev[0] }}` event to every connected client.
           def emit_{{ ev[0] }}({% for p in ev[1] %}{{ p.var }} : {{ p.type }}, {% end %}) : Nil
             __fds = [{% for p in fd_params %}::FreeBSD::Privsep.dup_fd({{ p.var }}.fd), {% end %}] of Int32
-            broadcast({{ i + 1 }}_u32,
-              ::FreeBSD::Privsep::Codec.encode({{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})),
-              __fds)
+            __payload = ::FreeBSD::Privsep::Codec.encode({{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %}))
+            begin
+              broadcast({{ i + 1 }}_u32, __payload, __fds)
+            ensure
+              ::FreeBSD::Privsep.wipe(__payload)
+            end
           end
         {% end %}
 
