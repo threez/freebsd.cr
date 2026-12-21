@@ -74,7 +74,7 @@ describe "FreeBSD::Services::RcConf" do
         client.enabled("sshd").should be_true
         client.enabled("nginx").should be_true
         client.enabled("cron").should be_false
-        vars = client.load(nil).values
+        vars = client.load(nil)
         vars["sshd_enable"].should eq("YES")
         vars["hostname"].should eq("old")
         vars.has_key?("secret_thing").should be_false # not on the variable list
@@ -107,8 +107,33 @@ describe "FreeBSD::Services::RcConf" do
         expect_raises(RcSvc::Api::Denied) { client.set("hostname", "x", nil, nil) }
         expect_raises(RcSvc::Api::Denied) { client.delete("hostname", nil, nil) }
         expect_raises(RcSvc::Api::Denied) { client.enabled("sshd") }
-        client.load(nil).values.should be_empty
+        client.load(nil).should be_empty
         File.read(File.join(root, "etc/rc.conf")).should eq(before)
+      end
+    end
+  end
+
+  it_on_capsicum "narrows variables and files with limit_*, never widens, and refuses names the configuration lacks" do
+    with_trap_capture do |traps|
+      rcsvc_target do |root, _outside, etc, local|
+        client = rcsvc_client(rcsvc_server(etc, local))
+        client.limit_variables(FreeBSD::Privsep::NameList.new(["hostname", "sshd_enable"]))
+        client.limit_files(FreeBSD::Privsep::NameList.new(["/etc/rc.conf"]))
+        client.set("sshd_enable", "YES", nil, nil).should be_true
+        expect_raises(RcSvc::Api::Denied) { client.set("nginx_enable", "YES", nil, nil) }
+        expect_raises(RcSvc::Api::Denied) { client.set("sshd_enable", "YES", "/etc/rc.conf.d/x", nil) }
+        client.limit_variables(FreeBSD::Privsep::NameList.new(["hostname"]))
+        expect_raises(RcSvc::Api::Denied) { client.set("sshd_enable", "NO", nil, nil) }
+        client.load(nil).keys.should eq(["hostname"])
+        # widening, or a name outside the configuration: refused, nothing changes
+        expect_raises(RcSvc::Api::NotCapable) { client.limit_variables(FreeBSD::Privsep::NameList.new(["hostname", "sshd_enable"])) }
+        expect_raises(RcSvc::Api::NotCapable) { client.limit_variables(FreeBSD::Privsep::NameList.new(["kern_securelevel"])) }
+        expect_raises(RcSvc::Api::NotCapable) { client.limit_files(FreeBSD::Privsep::NameList.new(["/etc/passwd"])) }
+        client.get("hostname", nil).should eq("old")
+        client.limit_files(FreeBSD::Privsep::NameList.new([] of String))
+        expect_raises(RcSvc::Api::Denied) { client.get("hostname", nil) }
+        File.read(File.join(root, "etc/rc.conf")).should eq("hostname=\"old\"\nsshd_enable=\"YES\"\n")
+        traps.none?.should be_true
       end
     end
   end
@@ -207,7 +232,7 @@ describe "FreeBSD::Services::RcConf" do
         raise "set" unless client.set("nginx_enable", "YES", nil, "nginx")
         raise "set local" unless client.set("foo_enable", "YES", "/usr/local/etc/rc.conf.d/foo", nil)
         raise "enabled" unless client.enabled("nginx")
-        raise "load" unless client.load("nginx").values["nginx_enable"] == "YES"
+        raise "load" unless client.load("nginx")["nginx_enable"] == "YES"
         expect_raises(RcSvc::Api::Denied) { client.set("kern_securelevel", "3", nil, nil) }
         expect_raises(RcSvc::Api::Denied) { client.set("hostname", "x", "/etc/passwd", nil) }
       end

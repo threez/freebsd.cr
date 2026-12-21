@@ -22,10 +22,12 @@ With `service`, the file is `/etc/rc.conf.d/<service>` (`file` is ignored).
 | `set` | `name`, `value`, `file : String?`, `service : String?` | true when the file changed |
 | `delete` | `name`, `file : String?`, `service : String?` | true when something was removed |
 | `enabled` | `service` | whether `<service>_enable` is YES (rc.conf files and rc.conf.d) |
-| `load` | `service : String?` | `Variables` (`values`): what rc.subr sees, only the allowed names |
+| `load` | `service : String?` | `Hash(String, String)`: what rc.subr sees, only the allowed names |
+| `limit_variables` | `names : Privsep::NameList` | narrows the variables of the handler (concrete names the configuration allows; never widens) |
+| `limit_files` | `files : Privsep::NameList` | narrows the files of the handler (absolute paths the configuration allows) |
 
 Errors (`Api::...`): `Denied(what, name)` (`what` is `variable`, `file` or
-`write`), `Invalid(reason)` (a bad name, `..`, a path outside the two
+`write`; benign: it does not spend the error budget), `NotCapable(reason)` (a `limit_*` that would widen; benign), `Invalid(reason)` (a bad name, `..`, a path outside the two
 directories, a value that is too long), `Failed(reason)` (a symlink in the way,
 a file that is not regular, a missing right).
 
@@ -66,9 +68,33 @@ client = FreeBSD::Services::RcConf::Api::Client.new(FreeBSD::Privsep::Edge.new(a
 client.set("sshd_enable", "YES", nil, nil)
 ```
 
-In a `Sandbox.define` graph, subclass `Server` with a no-argument constructor
-that takes the descriptors from the process's `open`/`directory` resources
-(opened before `cap_enter`) and the allow-lists from constants.
+As a sandboxed process of a `Sandbox.define` graph: the target directory is a
+`directory` directive (opened before `cap_enter`, with exactly the rights the
+handler needs: `RcConf.directory_rights(write)`) and the handler comes from a
+factory, no subclass:
+
+```crystal
+FreeBSD::Sandbox.define do
+  talks_to :conf
+  process :conf do
+    directory etc, "/mnt/clone/etc", rights: FreeBSD::Services::RcConf.directory_rights(true), exact_rights: true
+    serves FreeBSD::Services::RcConf::Api, with: -> {
+      FreeBSD::Services::RcConf::Server.from(FreeBSD::Sandbox::Processes::Conf.etc,
+        variables: ["*_enable", "hostname"], files: ["/etc/rc.conf", "/etc/rc.conf.d/*"], write: true)
+    }
+  end
+end
+```
+
+`spec/services/fixtures/rc_conf_graph.cr` is a working program. As a daemon on
+a Unix socket use `Privsep::Daemon.run(Api, -> { Server.new(etc, ...).as(Api::Handler) }, socket: ..., allow_uids: [...])`
+(one handler, so one `limit_*` state, per client).
+
+`limit_variables` / `limit_files` follow the `Privsep::Allow` convention: a
+limit only narrows, a name the configuration does not allow (or that is outside
+an earlier limit) is `NotCapable`, and every operation checks the limit as well
+as the configuration. In a graph process the handler is shared by its edges; in
+a daemon each client has its own.
 
 ## Confinement
 

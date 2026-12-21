@@ -21,9 +21,12 @@ error.
 | `status` | `name` | `Outcome` (`exit_status`, `output`, `truncated`) |
 | `start`, `stop`, `restart`, `reload` | `name`, `force : Bool` | `Outcome`; `force` runs `one<action>` |
 | `running` | `name` | true when `onestatus` exits 0, false when 1 (`Failed` otherwise) |
+| `limit` | `services : Privsep::NameList` | narrows the services of the handler to concrete names the configuration allows (never widens) |
 
 Errors (`Api::...`): `Denied(what, name)` (`what` is `service`, `action` or
-`force`), `Invalid(reason)`, `NotFound(service)`, `Failed(reason)`.
+`force`), `NotCapable(reason)` (a `limit` that would widen) and `NotFound(service)`
+are benign (expected refusals: they do not spend the peer's error budget);
+`Invalid(reason)` and `Failed(reason)` do.
 
 ## Configuration (`Server.new(...)`)
 
@@ -52,9 +55,24 @@ client = FreeBSD::Services::RcService::Api::Client.new(FreeBSD::Privsep::Edge.ne
 client.restart("nginx", false).success?
 ```
 
-In a `Sandbox.define` graph, subclass `Server` with a no-argument constructor
-and run the process without `cap_enter` (see Confinement); as a standalone
-daemon, serve each accepted `SOCK_SEQPACKET` connection with an edge.
+As a privileged process of a `Sandbox.define` graph (`sandbox false`: no
+`cap_enter`, see Confinement), with the configuration as `args:` and no
+subclass:
+
+```crystal
+FreeBSD::Sandbox.define do
+  talks_to :rc
+  process :rc do
+    sandbox false
+    serves FreeBSD::Services::RcService::Api, with: FreeBSD::Services::RcService::Server,
+      args: {services: ["nginx", "php*"], actions: ["status", "restart", "reload"]}
+  end
+end
+```
+
+`spec/services/fixtures/rc_service_graph.cr` is a working program. As a
+standalone daemon: `Privsep::Daemon.run(Api, -> { Server.new(...).as(Api::Handler) }, socket: "/var/run/rc-service/rcs.sock", allow_uids: [0])`,
+one handler per client; its `limit` is then the limit of that connection.
 
 ## Confinement
 

@@ -1,11 +1,10 @@
 require "yaml"
-require "../../nvlist"
+require "../../privsep"
 require "../../cloud_init"
-require "../cloud_wire"
 
 module FreeBSD::Services::CloudInit
   # The wire form of the cloud-init types (`FreeBSD::CloudInit::MetaData`,
-  # `UserData`, `NetworkConfig`, `RearmResult`): plain `NVList::Serializable`
+  # `UserData`, `NetworkConfig`, `RearmResult`): `Privsep::Fields`
   # records with the same fields, so a client sends exactly what it would pass
   # to the in-process classes. `Records::Meta.from(meta)` turns a class into its
   # record, `#to_model` back; the service decodes with `#to_model`.
@@ -45,12 +44,7 @@ module FreeBSD::Services::CloudInit
       uuid : String?,
       public_keys : Array(String),
       extra : Hash(String, String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @public_keys : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::StringMap)]
-      @extra : Hash(String, String)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(meta : CI::MetaData) : Meta
         new(meta.instance_id, meta.local_hostname, meta.hostname, meta.uuid, meta.public_keys.dup,
@@ -66,10 +60,7 @@ module FreeBSD::Services::CloudInit
     end
 
     record Group, name : String, members : Array(String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @members : Array(String)
+      include ::FreeBSD::Privsep::Fields
 
       def to_model : CI::Group
         CI::Group.new(name, members.dup)
@@ -93,12 +84,7 @@ module FreeBSD::Services::CloudInit
       lock_passwd : Bool?,
       groups : Array(String),
       ssh_authorized_keys : Array(String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @groups : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @ssh_authorized_keys : Array(String)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(user : CI::User | String) : UserEntry
         if user.is_a?(String)
@@ -124,7 +110,7 @@ module FreeBSD::Services::CloudInit
     end
 
     record ChpasswdUser, name : String, password : String, type : String? do
-      include ::FreeBSD::NVList::Serializable
+      include ::FreeBSD::Privsep::Fields
 
       def to_model : CI::ChpasswdUser
         CI::ChpasswdUser.new(name, password, type)
@@ -132,10 +118,7 @@ module FreeBSD::Services::CloudInit
     end
 
     record Chpasswd, expire : Bool?, users : Array(ChpasswdUser) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::ChpasswdUser))]
-      @users : Array(ChpasswdUser)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(model : CI::Chpasswd) : Chpasswd
         new(model.expire, model.users.map { |user| ChpasswdUser.new(user.name, user.password, user.type) })
@@ -154,7 +137,7 @@ module FreeBSD::Services::CloudInit
       encoding : String?,
       append : Bool?,
       defer : Bool? do
-      include ::FreeBSD::NVList::Serializable
+      include ::FreeBSD::Privsep::Fields
 
       def to_model : CI::WriteFile
         file = CI::WriteFile.new(path, content, permissions: permissions, owner: owner, append: append, defer: defer)
@@ -164,12 +147,7 @@ module FreeBSD::Services::CloudInit
     end
 
     record Ntp, enabled : Bool?, servers : Array(String), pools : Array(String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @servers : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @pools : Array(String)
+      include ::FreeBSD::Privsep::Fields
 
       def to_model : CI::Ntp
         CI::Ntp.new(servers.dup, pools.dup, enabled)
@@ -183,19 +161,11 @@ module FreeBSD::Services::CloudInit
       message : String?,
       condition_text : String?,
       condition_flag : Bool? do
-      include ::FreeBSD::NVList::Serializable
+      include ::FreeBSD::Privsep::Fields
 
       def to_model : CI::PowerState
         CI::PowerState.new(mode, delay, message, condition_text || condition_flag)
       end
-    end
-
-    # One row of `mounts:`.
-    record MountRow, fields : Array(String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @fields : Array(String)
     end
 
     record Ethernet,
@@ -213,16 +183,7 @@ module FreeBSD::Services::CloudInit
       nameserver_addresses : Array(String),
       nameserver_search : Array(String),
       extra : Hash(String, String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @addresses : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @nameserver_addresses : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @nameserver_search : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::StringMap)]
-      @extra : Hash(String, String)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(name : String, model : CI::Ethernet) : Ethernet
         new(name, model.match_macaddress, model.match_name, model.match_driver, model.set_name,
@@ -244,10 +205,7 @@ module FreeBSD::Services::CloudInit
     end
 
     record Network, ethernets : Array(Ethernet) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::Ethernet))]
-      @ethernets : Array(Ethernet)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(model : CI::NetworkConfig) : Network
         new(model.ethernets.map { |name, ethernet| Ethernet.from(name, ethernet) })
@@ -283,7 +241,7 @@ module FreeBSD::Services::CloudInit
       groups : Array(Group),
       users : Array(UserEntry),
       write_files : Array(WriteFile),
-      mounts : Array(MountRow),
+      mounts : Array(Array(String)),
       ssh_authorized_keys : Array(String),
       bootcmd : Array(String),
       runcmd : Array(String),
@@ -291,30 +249,7 @@ module FreeBSD::Services::CloudInit
       ca_certs_trusted : Array(String),
       ssh_keys : Hash(String, String),
       extra : Hash(String, String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::Group))]
-      @groups : Array(Group)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::UserEntry))]
-      @users : Array(UserEntry)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::WriteFile))]
-      @write_files : Array(WriteFile)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::ListOf(::FreeBSD::Services::CloudInit::Records::MountRow))]
-      @mounts : Array(MountRow)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @ssh_authorized_keys : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @bootcmd : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @runcmd : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @packages : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @ca_certs_trusted : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::StringMap)]
-      @ssh_keys : Hash(String, String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::StringMap)]
-      @extra : Hash(String, String)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(data : CI::UserData) : UserData
         condition = data.power_state.try(&.condition)
@@ -335,7 +270,7 @@ module FreeBSD::Services::CloudInit
           data.write_files.map do |file|
             WriteFile.new(file.path, file.content, file.permissions, file.owner, file.encoding, file.append, file.defer)
           end,
-          data.mounts.map { |row| MountRow.new(row.dup) },
+          data.mounts.map(&.dup),
           data.ssh_authorized_keys.dup, data.bootcmd.dup, data.runcmd.dup, data.packages.dup,
           data.ca_certs_trusted.dup, data.ssh_keys.dup, Records.extra_to_wire(data.extra))
       end
@@ -365,7 +300,7 @@ module FreeBSD::Services::CloudInit
         data.groups = groups.map(&.to_model)
         data.users = users.map(&.to_model)
         data.write_files = write_files.map(&.to_model)
-        data.mounts = mounts.map(&.fields.dup)
+        data.mounts = mounts.map(&.dup)
         data.ssh_authorized_keys = ssh_authorized_keys.dup
         data.bootcmd = bootcmd.dup
         data.runcmd = runcmd.dup
@@ -386,14 +321,7 @@ module FreeBSD::Services::CloudInit
       host_keys : Array(String),
       authorized_keys : Array(String),
       cache : Array(String) do
-      include ::FreeBSD::NVList::Serializable
-
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @host_keys : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @authorized_keys : Array(String)
-      @[::FreeBSD::NVList::Field(converter: ::FreeBSD::Services::CloudWire::Strings)]
-      @cache : Array(String)
+      include ::FreeBSD::Privsep::Fields
 
       def self.from(result : CI::RearmResult) : Rearmed
         new(result.firstboot, result.hostid, result.host_keys, result.authorized_keys, result.cache)

@@ -37,6 +37,17 @@ the variables it was configured for, nothing else.
   of an existing file are kept.
 - **Normalised paths.** `file` is reduced to components (`..` and NUL are
   refused) and the normalised path is what the allow-list sees and what is used.
+- **Narrowing only (`limit_variables`, `limit_files`).** A client can shrink the
+  variables and files of its handler (`Privsep::Allow`, never widen); a name
+  the configuration does not allow is `NotCapable`. Every operation checks the
+  limit as well as the allow-list. In a graph process the handler is shared by
+  its edges; with `Privsep::Daemon` each client has its own.
+- **Benign refusals.** `Denied` and `NotCapable` are `benign: true`: they do not
+  spend the edge's error budget (rate and in-flight limits still apply).
+- **Launch.** The target directory is a `directory` directive of the process
+  (opened before `cap_enter` with `RcConf.directory_rights`, exact rights); the
+  handler is built by a factory after `cap_enter` and works on duplicates
+  limited again to `READ_RIGHTS` or `WRITE_RIGHTS`.
 - **Rights.** The handler's descriptors are limited (`READ_RIGHTS`,
   `WRITE_RIGHTS`); a read-only handler has no write right at all.
 

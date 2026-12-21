@@ -31,6 +31,13 @@ module FreeBSD::Services::RcConf
     (1_u64 << 57) | 0x0000000000080000_u64, # fstat
   ]
 
+  # The rights for a `directory` directive of a graph process that serves
+  # this API (use with `exact_rights: true`): `write` is what a handler
+  # built with `write: true` needs, otherwise reading only.
+  def self.directory_rights(write : Bool) : Array(::FreeBSD::Capsicum::Capability::Right)
+    (write ? WRITE_RIGHTS : READ_RIGHTS).map { |bits| ::FreeBSD::Capsicum::Capability::Right.new(bits) }
+  end
+
   # Matches names and paths against the allow-lists: an exact string, or a
   # pattern in which `*` stands for any run of letters, digits and `_` (variable
   # names) or of any character but `/` (files). An empty list allows nothing.
@@ -73,6 +80,8 @@ module FreeBSD::Services::RcConf
     @roots : ::FreeBSD::RC::Conf::Roots
     @etc : Int32
     @local_etc : Int32?
+    @variable_limit = ::FreeBSD::Privsep::Allow(String).unrestricted
+    @file_limit = ::FreeBSD::Privsep::Allow(String).unrestricted
 
     def initialize(etc : IO::FileDescriptor, local_etc : IO::FileDescriptor? = nil, *,
                    @variables : Array(String) = [] of String, @files : Array(String) = [] of String,
@@ -81,6 +90,13 @@ module FreeBSD::Services::RcConf
       @etc = own(etc, rights)
       @local_etc = local_etc.try { |dir| own(dir, rights) }
       @roots = ::FreeBSD::RC::Conf::Roots.new(@etc, @local_etc)
+    end
+
+    # A handler on the `Capsicum::Directory` handles of `directory` directives
+    # (their descriptors are borrowed, the handler duplicates them).
+    def self.from(etc : ::FreeBSD::Capsicum::Directory, local_etc : ::FreeBSD::Capsicum::Directory? = nil, **options) : self
+      new(IO::FileDescriptor.new(etc.fd, close_on_finalize: false),
+        local_etc.try { |dir| IO::FileDescriptor.new(dir.fd, close_on_finalize: false) }, **options)
     end
 
     # Closes the descriptors the handler holds.
@@ -117,23 +133,50 @@ module FreeBSD::Services::RcConf
       end
     end
 
-    def load(service : String?) : Variables
+    def load(service : String?) : Hash(String, String)
       vars = guarded { ::FreeBSD::RC::Conf.load(@roots, service) }
-      Variables.new(vars.select { |name, _| Allow.names?(@variables, name) })
+      vars.select { |name, _| variable_allowed?(name) }
+    end
+
+    def limit_variables(names : ::FreeBSD::Privsep::NameList) : Nil
+      names.names.each do |name|
+        raise Api::NotCapable.new(reason: "variable #{name.inspect} is not allowed by the configuration") unless Allow.names?(@variables, name)
+      end
+      @variable_limit.narrow!(names.names)
+    rescue ex : ::FreeBSD::Privsep::NotCapableError
+      raise Api::NotCapable.new(reason: ex.message || "limit")
+    end
+
+    def limit_files(files : ::FreeBSD::Privsep::NameList) : Nil
+      files.names.each do |file|
+        path = begin
+          "/" + ::FreeBSD::SafeFS.components(file).join('/')
+        rescue ex : ::FreeBSD::SafeFS::Error
+          raise Api::Invalid.new(reason: ex.message || "invalid path")
+        end
+        raise Api::NotCapable.new(reason: "file #{path.inspect} is not allowed by the configuration") unless Allow.files?(@files, path)
+      end
+      @file_limit.narrow!(files.names.map { |file| "/" + ::FreeBSD::SafeFS.components(file).join('/') })
+    rescue ex : ::FreeBSD::Privsep::NotCapableError
+      raise Api::NotCapable.new(reason: ex.message || "limit")
     end
 
     private def deny!(what : String, name : String) : NoReturn
       raise Api::Denied.new(what: what, name: name)
     end
 
+    private def variable_allowed?(name : String) : Bool
+      Allow.names?(@variables, name) && @variable_limit.allows?(name)
+    end
+
     private def check_variable(name : String) : Nil
-      deny!("variable", name) unless Allow.names?(@variables, name)
+      deny!("variable", name) unless variable_allowed?(name)
     end
 
     # The normalized absolute path of *file*, when the allow-list has it.
     private def check_file(file : String) : String
       path = guarded { "/" + ::FreeBSD::SafeFS.components(file).join('/') }
-      deny!("file", path) unless Allow.files?(@files, path)
+      deny!("file", path) unless Allow.files?(@files, path) && @file_limit.allows?(path)
       path
     end
 

@@ -31,6 +31,12 @@ module FreeBSD::Services::CloudInit
     (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000040000000000_u64), # renameat target
   ]
 
+  # The rights of the directory descriptor a client sends to `rearm` (what a
+  # `directory` directive of the client process needs, with `exact_rights: true`).
+  def self.rearm_rights : Array(::FreeBSD::Capsicum::Capability::Right)
+    REARM_RIGHTS.map { |bits| ::FreeBSD::Capsicum::Capability::Right.new(bits) }
+  end
+
   # The handler of `Api`. Everything is off until switched on:
   #
   # - *allow_seed*: `build_seed`.

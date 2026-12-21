@@ -33,11 +33,17 @@ module FreeBSD::Services::RcService
   #   construction otherwise.
   # - *max_output*: bytes kept of each of a script's output streams.
   #
+  # A `limit` rpc narrows the services of the handler further, never widens
+  # them (`Privsep::Allow`): with a handler per connection (`Privsep::Daemon`)
+  # it is the connection's limit.
+  #
   # The client never gives a path, an action string or arguments: a name that
   # is on the list, one of the five actions, and a flag.
   class Server < Api::Handler
     ACTIONS            = %w[status start stop restart reload]
     DEFAULT_MAX_OUTPUT = 64 * 1024
+
+    @limit = ::FreeBSD::Privsep::Allow(String).unrestricted
 
     def initialize(*, @services : Array(String) = [] of String, @actions : Array(String) = [] of String,
                    @force : Bool = false, @jail : ::FreeBSD::Jail::Handle? = nil, @root : String? = nil,
@@ -68,6 +74,15 @@ module FreeBSD::Services::RcService
       run(name, "reload", force)
     end
 
+    def limit(services : ::FreeBSD::Privsep::NameList) : Nil
+      services.names.each do |name|
+        raise Api::NotCapable.new(reason: "#{name.inspect} is not allowed by the configuration") unless Allow.names?(@services, name)
+      end
+      @limit.narrow!(services.names)
+    rescue ex : ::FreeBSD::Privsep::NotCapableError
+      raise Api::NotCapable.new(reason: ex.message || "limit")
+    end
+
     def running(name : String) : Bool
       check!(name, "status")
       result = guarded { service(name).execute("onestatus") }
@@ -87,7 +102,7 @@ module FreeBSD::Services::RcService
 
     private def check!(name : String, action : String) : Nil
       raise Api::Denied.new(what: "action", name: action) unless @actions.includes?(action)
-      raise Api::Denied.new(what: "service", name: name) unless Allow.names?(@services, name)
+      raise Api::Denied.new(what: "service", name: name) unless Allow.names?(@services, name) && @limit.allows?(name)
     end
 
     private def service(name : String) : ::FreeBSD::RC::Service

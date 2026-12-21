@@ -42,8 +42,14 @@ guest (a tenant). The service must give a compromised client no more than
 - **Allow-lists in the handler.** Nothing is on by default (`allow_seed`,
   `allow_rearm`, `allow_hostid`). A denied command raises `Api::Denied` and
   changes nothing (`spec/services_cloud/cloud_init_service_spec.cr`).
+- **Benign refusals.** `Denied` is `benign: true`: an allow-list refusal does
+  not spend the edge's error budget (rate and in-flight limits still apply).
+  Content errors (`Invalid`, `PlaintextPassword`, `PrivateKey`, `TooLarge`) do.
+- **Launch.** In a graph the process is Capsicum'd; the client holds the clone
+  as a `directory` with `CloudInit.rearm_rights` (exact) and sends the
+  descriptor, the server narrows its copy again to `REARM_RIGHTS`.
 - **Typed wire.** Records only; a payload that does not decode traps the
-  edge (privsep). Lists are bounded (`CloudWire::MAX_ITEMS`), frames by the
+  edge (privsep). Lists are bounded (`Privsep::Codec::MAX_ITEMS`, 65536), frames by the
   edge (`max_frame`, default 1 MiB).
 
 ## Notes

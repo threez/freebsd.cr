@@ -23,13 +23,13 @@ require "freebsd/services/cloud_init"
 | `build_seed` | `meta : Records::Meta`, `user_data : Records::UserData`, `network : Records::Network?` | `IO::FileDescriptor`: an anonymous in-memory file (`shm_open(SHM_ANON)`) holding the ISO, positioned at 0, rights `read`, `seek` (plus `fcntl`, `fstat`, `event`) |
 | `rearm` | `root : IO::FileDescriptor`, `host_keys`, `authorized_keys`, `clean_cache`, `hostid : Bool` | `Records::Rearmed` (what was removed) |
 
-Declared errors (`Api::...`): `Denied(what)`, `Invalid(reason)`,
+Declared errors (`Api::...`): `Denied(what)` (benign: it does not spend the peer's error budget), `Invalid(reason)`,
 `PlaintextPassword(reason)`, `PrivateKey(reason)`, `TooLarge(limit)`,
 `Failed(reason)`. Anything else the client sees is `RemoteError("internal error")`.
 
 The records have the fields of the in-process classes (`UserData` has them all:
 `users`, `groups`, `write_files`, `chpasswd`, `ntp`, `power_state`, `mounts`,
-`network`, ...). Lists and maps travel as nested nvlists (`CloudWire`).
+`network`, ...). Lists and maps are real `Array`/`Hash` fields (`Privsep::Fields`); `mounts` is an `Array(Array(String))`.
 
 ```crystal
 client = FreeBSD::Services::CloudInit::Api::Client.new(edge)
@@ -68,22 +68,34 @@ client's choice.
 
 ## How to start it
 
-As a process of a `Sandbox.define` graph, subclass the handler so it can be
-built without arguments (the graph calls `Handler.new` after `cap_enter`):
+As a sandboxed process of a `Sandbox.define` graph. The handler is built after
+`cap_enter` by a factory, so no subclass is needed; the client (usually `main`)
+sends the directory descriptor of a clone to `rearm`, so it holds it as a
+`directory` with the rights `CloudInit.rearm_rights`:
 
 ```crystal
-class SeedServer < FreeBSD::Services::CloudInit::Server
-  def initialize
-    super(allow_seed: true, allow_rearm: true)
+FreeBSD::Sandbox.define do
+  talks_to :seed
+  directory clone, "/mnt/clone", rights: FreeBSD::Services::CloudInit.rearm_rights, exact_rights: true
+  process :seed do
+    serves FreeBSD::Services::CloudInit::Api,
+      with: -> { FreeBSD::Services::CloudInit::Server.new(allow_seed: true, allow_rearm: true) }
   end
 end
 
-FreeBSD::Sandbox.define do
-  talks_to :cloud_init
-  process :cloud_init do
-    serves FreeBSD::Services::CloudInit::Api, with: SeedServer
-  end
-end
+seed = FreeBSD::Sandbox.seed # => Api::Client
+```
+
+`spec/services/fixtures/cloud_init_graph.cr` is a working program.
+
+As a standalone daemon on a Unix socket (one handler per client, peers checked by
+uid):
+
+```crystal
+FreeBSD::Privsep::Daemon.run(FreeBSD::Services::CloudInit::Api,
+  -> { FreeBSD::Services::CloudInit::Server.new(allow_seed: true).as(FreeBSD::Services::CloudInit::Api::Handler) },
+  socket: "/var/run/cloud-init/ci.sock", allow_uids: [0])
+client = FreeBSD::Services::CloudInit::Api::Client.connect("/var/run/cloud-init/ci.sock", server_uid: 0)
 ```
 
 As a standalone process, or in tests, over any `SOCK_SEQPACKET` pair (the
@@ -141,7 +153,6 @@ for the libarchive image; the service image is not mounted there).
 
 - `api.cr` the `Privsep.service` declaration; `server.cr` the handler and `REARM_RIGHTS`.
 - `records.cr` the wire records; `iso.cr` the ISO writer.
-- `../cloud_wire.cr` list/map converters for nvlist records (shared with `rc_conf`).
 
 ## Security
 
