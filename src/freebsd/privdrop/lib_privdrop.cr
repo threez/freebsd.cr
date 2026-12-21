@@ -12,6 +12,12 @@
 {% if flag?(:freebsd) || flag?(:dragonfly) %}
   @[Link("c")]
   lib LibPrivdrop
+    # Read the ids back (`Privdrop.drop` checks its own result).
+    fun geteuid : LibC::UidT
+    fun getegid : LibC::GidT
+    fun getgid : LibC::GidT
+    fun getgroups(size : Int32, list : LibC::GidT*) : Int32
+
     # setgid(2) — set real, effective, and saved-set group ID.
     fun setgid(gid : LibC::GidT) : Int32
 

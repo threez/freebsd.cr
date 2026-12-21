@@ -352,6 +352,14 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/users`](src/freebsd/users/README.md)
 - [`freebsd/oci`](src/freebsd/oci/README.md)
 
+## Security
+
+The library runs as root against files and data that other parties influence (guest disks, OCI
+bundles, release images, send streams). [`THREAT.md`](THREAT.md) is the threat model, the review of
+every module, and the controls with their tests; read the "Controls" section before passing
+untrusted paths, roots or bundles to the library, and the changelog for the secure defaults that
+have an opt-out.
+
 ## Development
 
 ```sh

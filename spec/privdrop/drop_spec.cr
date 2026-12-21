@@ -169,6 +169,12 @@ describe FreeBSD::Privdrop do
     in_sandbox_child do
       FreeBSD::Privdrop.drop(uid: 65534_u32, gid: 65534_u32, scrub_env: false)
       LibC.getuid.should eq(65534_u32)
+      # drop checks its own result: nothing is left to regain
+      LibC.setuid(0).should_not eq(0)
     end
+  end
+
+  it "has a NotDroppedError for a drop that did not take effect" do
+    FreeBSD::Privdrop::NotDroppedError.new("x").should be_a(FreeBSD::Privdrop::Error)
   end
 end

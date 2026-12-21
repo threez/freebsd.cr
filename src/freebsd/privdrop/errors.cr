@@ -28,6 +28,10 @@ module FreeBSD::Privdrop
   # Raised when a syscall fails for any other errno reason.
   class SystemError < Error; end
 
+  # The process still has privileges it was asked to drop (`Privdrop.drop`
+  # checks its own result).
+  class NotDroppedError < Error; end
+
   # Raised when `freebsd/privdrop` is required on an unsupported platform.
   class UnsupportedPlatformError < Error
     def initialize

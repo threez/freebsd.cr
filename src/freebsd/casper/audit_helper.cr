@@ -240,6 +240,7 @@ module FreeBSD::Casper
 
       # Append a text token.
       def text(message : String) : Nil
+        raise ArgumentError.new("audit text contains a NUL byte") if message.byte_index(0_u8)
         @tokens << Token.text(message)
       end
 

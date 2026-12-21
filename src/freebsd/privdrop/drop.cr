@@ -127,6 +127,10 @@ module FreeBSD::Privdrop
   # 3. `setgid(gid)`
   # 4. `setuid(uid)` — permanently relinquishes root here.
   # 5. `Env.scrub` — if *scrub_env* is true (default).
+  # 6. Checks the result: real, effective ids and groups are the requested
+  #    ones, and (for a non-root target) `setuid(0)` fails. `NotDroppedError`
+  #    otherwise: a drop that silently did nothing (for example to uid 0, or
+  #    after a failed step swallowed by a caller) must not look like success.
   #
   # Open all file descriptors and Casper service channels **before** calling
   # this method. After `setuid` the process can no longer acquire new
@@ -150,9 +154,31 @@ module FreeBSD::Privdrop
       end
       setgid(gid)
       setuid(uid)
+      verify_drop(uid, gid, username.nil?)
       Env.scrub if scrub_env
     {% else %}
       raise UnsupportedPlatformError.new
+    {% end %}
+  end
+
+  # Post-condition of `drop`.
+  private def self.verify_drop(uid : LibC::UidT, gid : LibC::GidT, no_extra_groups : Bool) : Nil
+    {% if flag?(:freebsd) || flag?(:dragonfly) %}
+      unless LibC.getuid == uid && LibPrivdrop.geteuid == uid && LibPrivdrop.getgid == gid && LibPrivdrop.getegid == gid
+        raise NotDroppedError.new("ids after drop: uid #{LibC.getuid}/#{LibPrivdrop.geteuid}, gid #{LibPrivdrop.getgid}/#{LibPrivdrop.getegid}; wanted #{uid}/#{gid}")
+      end
+      if no_extra_groups
+        count = LibPrivdrop.getgroups(0, Pointer(LibC::GidT).null)
+        groups = Pointer(LibC::GidT).malloc(Math.max(count, 1))
+        count = LibPrivdrop.getgroups(count, groups)
+        count.times do |index|
+          # FreeBSD keeps the effective gid as the first entry
+          raise NotDroppedError.new("still in group #{groups[index]}") if groups[index] != gid
+        end
+      end
+      if uid != 0 && LibC.setuid(0) == 0
+        raise NotDroppedError.new("setuid(0) still succeeds after dropping to #{uid}")
+      end
     {% end %}
   end
 end
