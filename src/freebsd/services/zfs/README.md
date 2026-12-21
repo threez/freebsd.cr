@@ -1,0 +1,138 @@
+# FreeBSD::Services::Zfs
+
+A privileged service for **ZFS volume templates, clones and snapshots**: a
+process that holds `/dev/zfs` (root) and answers a small nvlist API, so the
+program that provisions machines never needs ZFS rights itself. It wraps
+`FreeBSD::ZFS` (`Template`, `Volume#grow_to`, `#dependents`,
+`#rollback_blockers`, `Snapshot`); the logic lives there, this module adds the
+API, the allow-list and the limits.
+
+```crystal
+require "freebsd/services/zfs"
+
+policy = FreeBSD::Services::Zfs::Policy.new(
+  prefix: "tank/vm",               # required: no prefix, everything is denied
+  max_volume_size: "100G",
+  max_datasets: 200,               # volumes + snapshots below the prefix
+  operations: FreeBSD::Services::Zfs::Policy::ALL_OPERATIONS)
+server = FreeBSD::Services::Zfs::Server.new(policy)
+```
+
+`Server.new` without a policy denies everything.
+
+## API (`FreeBSD::Services::Zfs::Api`)
+
+The generated `Api::Client` is the typed client; `Api::Handler` is what
+`Server` subclasses. Lists are text (one entry per line, fields separated by a
+tab; `Zfs.parse_list` and `Zfs.parse_pairs` parse them). Sizes are zfs(8)
+size strings (`"20G"`, `"512M"`, `"4096"`).
+
+| Command | Arguments | Returns | What it does |
+| --- | --- | --- | --- |
+| `create_template` | `name`, `size`, `snapshot` | `nil` | Creates a sparse `volmode=dev` volume and its golden snapshot |
+| `create_template_from` | `name`, `size`, `snapshot`, `image : IO::FileDescriptor` | `nil` | Same, first filling the device from the descriptor the client passes |
+| `clone` | `template`, `target`, `size` (`""` = template size) | `nil` | `Template#clone`: writable clone, grown, device node ready |
+| `snapshot` | `volume`, `name` | `nil` | `volume@name` |
+| `rollback_blockers` | `volume`, `snapshot` | pairs text | Snapshots a rollback would destroy that have clones |
+| `grow` | `volume`, `size` | `nil` | `Volume#grow_to` (never shrinks) |
+| `destroy` | `name` (volume or `volume@snap`) | `nil` | Destroys a managed volume (with its snapshots), or one snapshot |
+| `list` | `prefix` (`""` = the configured prefix) | list text | `kind<TAB>name<TAB>managed(0/1)` |
+| `dependents` | `volume` | pairs text | `snapshot<TAB>clone` for snapshots that have clones |
+
+`create_template` and `create_template_from` are two commands because the
+`Privsep.service` DSL has no optional descriptor argument. The descriptor is
+read at most `size` bytes; more data than the volume holds fails with
+`LimitExceeded("image_size")` and the half-made volume is destroyed again.
+The service opens the zvol itself (`/dev/zvol/<validated name>`); no client
+path is ever opened.
+
+Declared errors (the client re-raises them as the same class; only the fields
+cross the wire, never a message): `Denied(reason)` with reason `unconfigured`,
+`operation`, `prefix`, `unmanaged`, `kind`; `Invalid(reason)` (`name`,
+`snapshot name`, `size`, `image`, `rejected`); `LimitExceeded(limit)`
+(`volume_size`, `datasets`, `image_size`); `NotFound(name)`, `Exists(name)`,
+`Busy(name)`; `Failed(operation)`. libzfs's own message goes to the service's
+stderr only.
+
+## Limits and allow-lists (`Policy`)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `prefix` | none | Datasets must be **strictly below** it (component-wise: `tank/vmx` is not below `tank/vm`). None: everything denied |
+| `operations` | none | `CreateTemplate`, `Clone`, `Snapshot`, `RollbackBlockers`, `Grow`, `Destroy`, `List`, `Dependents` |
+| `max_volume_size` | 0 | Largest volume (create, clone, grow); 0 denies sizing |
+| `max_datasets` | 0 | Volumes and snapshots below the prefix, counted before every create, clone and snapshot |
+
+Fixed by design, not configurable: only volumes are handled (a filesystem is
+`Denied("kind")`); nothing is ever mounted, sent, received, rolled back,
+promoted or renamed; no `recursive` or `force` options exist.
+
+Names are validated before libzfs is touched (`Policy`, pure and unit
+tested): a dataset path is components of `[A-Za-z0-9_.:-]` (first character a
+letter, digit or `_`), no empty component, no `.` or `..`, no `@`, `#`, `%`
+or NUL, at most 200 bytes. Snapshot names are one such component.
+
+### Managed datasets
+
+Everything the service creates carries the user property
+`freebsd.cr:managed=zfs-service` (set at creation, `local` source); template
+volumes also carry `freebsd.cr:template=<snapshot>`. `grow`, `snapshot`,
+`destroy` and `clone` refuse (`Denied("unmanaged")`) a volume without a local
+marker, so datasets created by an administrator under the same prefix are
+safe from a client. `clone` only accepts a template (a volume with the
+`template` property).
+
+## Starting it
+
+The service is a library class: a launcher builds the `Server` and serves an
+`Edge` (see the [privsep README](../../privsep/README.md)).
+
+As a process of a `Sandbox.define` graph (a root process without `cap_enter`):
+
+```crystal
+FreeBSD::Sandbox.define do
+  process :zfs do
+    serves FreeBSD::Services::Zfs::Api, with: ZfsServer # a Server subclass that passes the Policy
+  end
+end
+```
+
+Standalone, on a Unix socket (the socket mode and peer checks are the
+launcher's business):
+
+```crystal
+listener = UNIXServer.new("/var/run/zfs-service.sock", Socket::Type::SEQPACKET)
+File.chmod("/var/run/zfs-service.sock", 0o600)
+while sock = listener.accept?
+  FreeBSD::Privsep::Edge.new(sock, peer: "client", local: "zfs", dispatcher: server).start
+end
+```
+
+## Confinement
+
+The process stays **root, without `cap_enter`**. Reasons: libzfs opens
+`/dev/zfs` itself, by path, when it is first used (not a descriptor the
+launcher could hand over), and the zvol device nodes are opened *by path*
+(`/dev/zvol/<name>`) after the service has started, for volumes that did not
+exist at start. Capability mode forbids `open(2)` of new paths, so the
+service would need a redesign of libzfs's initialisation (not attempted, and
+not verified here). What contains it instead: the narrow
+API (no path, no property, no flag crosses the wire), the policy checks
+before any libzfs call, the managed marker, the privsep `Guard` limits on the
+edge (rate, error budget: a client that keeps asking for denied things is cut
+off), and `Privsep.harden!` (no ptrace, no core dumps).
+
+## Tests
+
+- `spec/services/zfs/policy_spec.cr`: the pure validation (names, `..`, `@`,
+  `#`, NUL, prefix containment, sizes, limits, default-deny).
+- `spec/services/zfs/server_spec.cr`: the server over an in-process edge pair:
+  an empty configuration denies every rpc, only enabled operations run, names
+  outside the prefix and bad sizes are refused before libzfs, the error-rate
+  trap. No ZFS pool needed.
+- `spec/services/zfs/server_root_spec.cr`: the real thing on the file-backed
+  pool of `spec/zfs/spec_helper.cr` (template from a descriptor, clone, grow,
+  snapshot, dependents, destroy, busy template, unmanaged volume, oversized
+  image, dataset limit). Self-skips unless FreeBSD and root.
+
+See [THREAT.md](THREAT.md).
