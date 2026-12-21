@@ -154,6 +154,9 @@ describe FreeBSD::Privsep::Daemon do
       # a dead socket left behind by a crash: the listener is gone, the file is not
       crashed = start_daemon(path)
       crashed.@server.not_nil!.close
+      # a crashed process takes its descriptors with it; an open directory
+      # descriptor in the runner would make every later jail_attach fail
+      LibC.close(crashed.@dirfd)
       File.exists?(path).should be_true
       again = start_daemon(path)
       DaemonSvc::Client.connect(path).ping.should be_nil

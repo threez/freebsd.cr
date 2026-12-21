@@ -80,6 +80,7 @@ module FreeBSD::Services::RcConf
     @roots : ::FreeBSD::RC::Conf::Roots
     @etc : Int32
     @local_etc : Int32?
+    @closed = false
     @variable_limit = ::FreeBSD::Privsep::Allow(String).unrestricted
     @file_limit = ::FreeBSD::Privsep::Allow(String).unrestricted
 
@@ -99,10 +100,20 @@ module FreeBSD::Services::RcConf
         local_etc.try { |dir| IO::FileDescriptor.new(dir.fd, close_on_finalize: false) }, **options)
     end
 
-    # Closes the descriptors the handler holds.
+    # Closes the descriptors the handler holds (once).
     def close : Nil
+      return if @closed
+      @closed = true
       LibC.close(@etc)
       @local_etc.try { |dir| LibC.close(dir) }
+    end
+
+    # A handler serves one connection (its narrowing is per connection), so
+    # its duplicated descriptors go with that connection. A directory
+    # descriptor that outlives the client would also make every later
+    # `jail_attach` of the process fail.
+    protected def on_edge_closed(edge : ::FreeBSD::Privsep::Edge) : Nil
+      close
     end
 
     def get(name : String, file : String?) : String?

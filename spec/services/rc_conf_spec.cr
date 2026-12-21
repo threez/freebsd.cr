@@ -8,7 +8,13 @@ private alias RcSvc = FreeBSD::Services::RcConf
 private ALLOWED_VARS  = ["*_enable", "hostname", "ifconfig_*"]
 private ALLOWED_FILES = ["/etc/rc.conf", "/etc/rc.conf.d/*", "/usr/local/etc/rc.conf.d/*"]
 
+# Servers of the example running now: their duplicated directory descriptors
+# are closed when the target goes (an open directory descriptor in the runner
+# makes every later jail_attach fail).
+private RCSVC_SERVERS = [] of RcSvc::Server
+
 private def rcsvc_client(server : RcSvc::Server) : RcSvc::Api::Client
+  RCSVC_SERVERS << server
   a, b = seqpacket_pair
   FreeBSD::Privsep::Edge.new(b, peer: "main", local: "rc-conf", dispatcher: server).start
   RcSvc::Api::Client.new(FreeBSD::Privsep::Edge.new(a, peer: "rc-conf", local: "main").start)
@@ -32,6 +38,8 @@ private def rcsvc_target(& : String, String, IO::FileDescriptor, IO::FileDescrip
   begin
     yield root, outside, etc, local
   ensure
+    RCSVC_SERVERS.each(&.close)
+    RCSVC_SERVERS.clear
     etc.close
     local.close
     FileUtils.rm_rf(base)

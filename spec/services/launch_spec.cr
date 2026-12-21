@@ -95,8 +95,11 @@ describe "services launched through Privsep::Daemon" do
         IO.copy(fd, image)
         fd.close
         String.new(image.to_slice[16 * 2048 + 1, 5]).should eq("CD001")
-        expect_raises(FreeBSD::Services::CloudInit::Api::Denied) do
-          client.rearm(File.open(File.join(dir, "clone")), true, true, true, true)
+        denied = File.open(File.join(dir, "clone"))
+        begin
+          expect_raises(FreeBSD::Services::CloudInit::Api::Denied) { client.rearm(denied, true, true, true, true) }
+        ensure
+          denied.close
         end
         clone = File.open(File.join(dir, "clone"))
         result = client.rearm(clone, true, false, false, false)
