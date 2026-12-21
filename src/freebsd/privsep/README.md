@@ -170,7 +170,9 @@ FreeBSD::Sandbox.frontend.serve           # main: typed client
   (`Handler.new(**args)`), or a factory,
   `with: -> { Handler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }`,
   evaluated at the same point; the resources of the process's `open` /
-  `directory` directives are reachable from it.
+  `directory` directives are reachable from it. A factory that takes the edge,
+  `with: ->(edge : FreeBSD::Privsep::Edge) { Handler.new(edge) }`, is called
+  **once per client edge** (see "One handler per client" below).
 - `sandbox false` — see "Privileged processes" below.
 - `talks_to :peer, …, limits: {…}` — an edge from this process to `peer`. It
   generates `FreeBSD::Sandbox.<peer>`, a typed client (`Api::Client`), in
@@ -201,6 +203,62 @@ Code at the top level *before* `Sandbox.define` runs in every process.
 > **Recommended pattern** (as in OpenBSD daemons): keep `main` minimal — no
 > resources, it only supervises — and put the code that handles untrusted
 > input into its own `process :frontend`.
+
+## One handler per client — per-edge state
+
+A handler that keeps state for its client (a database session with an open
+transaction, a login, a cursor) must not be shared between clients: with one
+handler for all edges it cannot tell the callers apart. Give it a per-edge
+factory instead; the factory receives the `Edge` the handler will serve:
+
+```crystal
+class Session < Db::Handler
+  def initialize(@edge : FreeBSD::Privsep::Edge)
+    @tx = nil
+  end
+
+  # the client's identity, as the kernel and the graph know it
+  def who : String
+    "#{@edge.peer} uid=#{@edge.credentials.try(&.uid)}"
+  end
+
+  # the client is gone (EOF, trap, close): release what it held
+  protected def on_edge_closed(edge : FreeBSD::Privsep::Edge) : Nil
+    @tx.try(&.rollback)
+  end
+end
+
+# in a graph:
+process :db do
+  serves Db, with: ->(edge : FreeBSD::Privsep::Edge) { Session.new(edge) }
+end
+
+# as a daemon: one Session per accepted client
+FreeBSD::Privsep::Daemon.run(Db, ->(edge : FreeBSD::Privsep::Edge) { Session.new(edge) },
+  socket: "/var/run/db/db.sock", allow_uids: [0], max_clients: 16)
+```
+
+- **Which edge**: `Edge#peer` is the process name in a graph (`"main"`,
+  `"frontend"`) or `"uid:<n>"` for a daemon client; `Edge#local` is this
+  side's name. `Edge#credentials` is the kernel's record of the peer
+  (`PeerCredentials`: uid, up to 16 groups, pid from `LOCAL_PEERCRED`); for a
+  graph edge it belongs to the process that created the socket pair (main), so
+  trust `peer`, not the credentials, there. Use it in a daemon to authorize per
+  user.
+- **Lifecycle**: `Dispatcher#on_edge_opened(edge)` runs when the edge starts
+  being served, `#on_edge_closed(edge)` exactly once when it is gone (peer EOF
+  or death, a trap, `close`), also while calls of that edge are still
+  finishing. An edge that was never started does not call it; an exception in
+  it is logged and swallowed. Both are `protected` hooks, default no-ops. A
+  handler that is shared on purpose (the zero-argument factory, `with:
+  Handler`) gets them for every edge it serves.
+- The per-edge state is bounded by the number of edges: `max_clients` for a
+  daemon (clients over it are refused before a handler is built), the declared
+  edges for a graph. A call that is still running when its edge closes may
+  finish; make state changes after a long wait re-check that the session is
+  live.
+- A zero-argument factory or `with: Handler` keeps working and still means one
+  handler (shared by all edges in a graph, one per client in a daemon).
 
 ## Privileged processes — `sandbox false`
 
@@ -251,8 +309,8 @@ client = KMS::Client.connect("/var/run/kms/kms.sock", server_uid: 0)
   root's is replaced, a live one is `AlreadyRunningError`, a symlink or file is
   refused; on `stop` only the same inode is removed.
 - **One edge per client**, each with its own `Limits`/`Guard` and its own
-  handler (`factory` is called per client; return one shared object to let
-  `emit_…` reach every client). A client that breaks the protocol or exceeds a
+  handler (`factory` is called per client, with the client's `Edge` if it
+  takes one; return one shared object to let `emit_…` reach every client). A client that breaks the protocol or exceeds a
   budget is trapped and logged — its connection closes; the daemon does not
   exit. At most `max_clients` at once.
 - `Daemon.new(...).start` / `#stop` for embedding; `run` blocks and stops on
@@ -410,6 +468,7 @@ out.
 - `privsep/edge.cr` — `Edge` (handshake, multiplexing, events, traps), `Dispatcher`.
 - `privsep/wire.cr` — libnv messages and fd passing over Unix sockets.
 - `privsep/daemon.cr` — `Daemon`: a service on a Unix socket.
+- `privsep/peer.cr` — `PeerCredentials`, `Privsep.peer_credentials`.
 - `privsep/allow.cr` — `Allow`, `NameList`, `NumberList`.
 - `privsep/fields.cr` — `Fields`, the record codec.
 - `privsep/guard.cr` — `Limits`, `Guard`, `TokenBucket`.

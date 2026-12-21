@@ -37,14 +37,14 @@ FreeBSD::Privsep.service FreeBSD::Services::Sqlite::Api do
   # A UNIQUE/NOT NULL/CHECK/FOREIGN KEY/PRIMARY KEY constraint failed. `code`
   # is the SQLite extended result code, `kind` one of unique, primary_key,
   # not_null, check, foreign_key, other.
-  error Constraint, code : Int32, kind : String
+  error Constraint, code : Int32, kind : String, benign: true
   # The database or the write lock is busy; try again.
-  error Busy
+  error Busy, benign: true
   error ReadOnly
   # A value, a reply, a SQL text or a count exceeds a configured cap.
   error TooLarge, what : String
   # `what` is statement, transaction or cursor.
-  error TimedOut, what : String
+  error TimedOut, what : String, benign: true
   # A malformed request (wrong number of parameters, unknown parameter name,
   # unknown mode, no such transaction, ...). `reason` is a fixed phrase.
   error BadRequest, reason : String

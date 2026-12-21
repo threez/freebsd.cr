@@ -2,6 +2,7 @@ require "socket"
 require "../safe_fs"
 require "./edge"
 require "./allow"
+require "./peer"
 
 module FreeBSD::Privsep
   # Runs a `Privsep.service` as a standalone daemon on a Unix socket: a
@@ -64,9 +65,8 @@ module FreeBSD::Privsep
     class AlreadyRunningError < Error
     end
 
-    # Credentials of the process on the other end of a Unix socket, as the
-    # kernel recorded them at `connect(2)`.
-    record Peer, uid : UInt32, gids : Array(UInt32), pid : Int32
+    # Credentials of the peer of a connected socket (see `Privsep.peer_credentials`).
+    alias Peer = PeerCredentials
 
     getter path : String
     getter name : String
@@ -82,7 +82,7 @@ module FreeBSD::Privsep
     @mode : Int32
     @uids : Allow(UInt32)
     @gids : Allow(UInt32)
-    @factory : Proc(Dispatcher)
+    @factory : Proc(Edge, Dispatcher)
     @edges = [] of Edge
     @stopped = false
     @done = Channel(Nil).new
@@ -90,20 +90,35 @@ module FreeBSD::Privsep
     @log : IO?
 
     # `api` is the module a `Privsep.service` declared (its `API_ID` is checked
-    # against every handler `factory` returns).
-    def self.new(api : A.class, factory : F, *, socket : String, mode : Int = 0o600,
+    # against every handler `factory` returns). `factory` is called once per
+    # accepted client and returns that client's handler: a `-> { Handler.new }`
+    # proc, or `->(edge : Privsep::Edge) { Handler.new(edge) }` when the
+    # handler needs to know its client (`edge.credentials`, `edge.peer`).
+    # `Dispatcher#on_edge_closed` runs when that client is gone. Per-client
+    # state is bounded by `max_clients`.
+    def self.new(api : A.class, factory : Proc(R), *, socket : String, mode : Int = 0o600,
                  allow_uids : Enumerable(Int)? = nil, allow_gids : Enumerable(Int)? = nil,
                  limits : Limits = Limits.new, max_clients : Int = 32, name : String = "daemon",
-                 log : IO? = STDERR) : self forall A, F
-      proc = -> { factory.call.as(Dispatcher) }
+                 log : IO? = STDERR) : self forall A, R
+      proc = ->(_edge : Edge) { factory.call.as(Dispatcher) }
       new(A::API_ID, proc, socket, mode.to_i, allow_uids, allow_gids, limits, max_clients.to_i, name, log)
     end
 
-    # Same, with the handler built by the block.
+    # :ditto:
+    def self.new(api : A.class, factory : Proc(Edge, R), *, socket : String, mode : Int = 0o600,
+                 allow_uids : Enumerable(Int)? = nil, allow_gids : Enumerable(Int)? = nil,
+                 limits : Limits = Limits.new, max_clients : Int = 32, name : String = "daemon",
+                 log : IO? = STDERR) : self forall A, R
+      proc = ->(edge : Edge) { factory.call(edge).as(Dispatcher) }
+      new(A::API_ID, proc, socket, mode.to_i, allow_uids, allow_gids, limits, max_clients.to_i, name, log)
+    end
+
+    # Same, with the handler built by the block (which may take the client's
+    # edge as its argument).
     def self.new(api : A.class, *, socket : String, mode : Int = 0o600,
                  allow_uids : Enumerable(Int)? = nil, allow_gids : Enumerable(Int)? = nil,
                  limits : Limits = Limits.new, max_clients : Int = 32, name : String = "daemon",
-                 log : IO? = STDERR, &factory : -> Dispatcher) : self forall A
+                 log : IO? = STDERR, &factory : Edge -> Dispatcher) : self forall A
       new(A::API_ID, factory, socket, mode.to_i, allow_uids, allow_gids, limits, max_clients.to_i, name, log)
     end
 
@@ -116,7 +131,7 @@ module FreeBSD::Privsep
     end
 
     # Same, with the handler built by the block.
-    def self.run(api : A.class, *, trap_signals : Bool = true, **options, &factory : -> Dispatcher) : Nil forall A
+    def self.run(api : A.class, *, trap_signals : Bool = true, **options, &factory : Edge -> Dispatcher) : Nil forall A
       daemon = new(api, **options, &factory)
       daemon.start
       daemon.run(trap_signals)
@@ -124,7 +139,7 @@ module FreeBSD::Privsep
 
     # :nodoc:
     # ameba:disable Metrics/CyclomaticComplexity
-    def initialize(@api_id : UInt64, @factory : Proc(Dispatcher), socket : String, @mode : Int32,
+    def initialize(@api_id : UInt64, @factory : Proc(Edge, Dispatcher), socket : String, @mode : Int32,
                    allow_uids : Enumerable(Int)?, allow_gids : Enumerable(Int)?, @limits : Limits,
                    @max_clients : Int32, @name : String, @log : IO?)
       @uids = Allow(UInt32).of(allow_uids.try(&.map(&.to_u32)) || [] of UInt32)
@@ -200,26 +215,7 @@ module FreeBSD::Privsep
 
     # Credentials of the peer of a connected Unix socket (`LOCAL_PEERCRED`).
     def self.peer_credentials(socket : Socket) : Peer
-      {% if flag?(:freebsd) %}
-        buf = Bytes.new(128)
-        len = LibC::SocklenT.new(buf.size)
-        if LibC.getsockopt(socket.fd, LibPrivsep::SOL_LOCAL, LibPrivsep::LOCAL_PEERCRED, buf.to_unsafe.as(Void*), pointerof(len)) != 0
-          raise IO::Error.from_errno("getsockopt(LOCAL_PEERCRED)")
-        end
-        # struct xucred: version:u32 uid:u32 ngroups:i16 groups[16]:u32 pid at 80
-        raise Error.new("short xucred (#{len} bytes)") if len < 76
-        format = IO::ByteFormat::SystemEndian
-        version = format.decode(UInt32, buf[0, 4])
-        raise Error.new("unknown xucred version #{version}") unless version == 0
-        uid = format.decode(UInt32, buf[4, 4])
-        ngroups = format.decode(Int16, buf[8, 2])
-        raise Error.new("bad xucred group count #{ngroups}") unless 0 <= ngroups <= 16
-        gids = Array(UInt32).new(ngroups) { |i| format.decode(UInt32, buf[12 + 4 * i, 4]) }
-        pid = len >= 84 ? format.decode(Int32, buf[80, 4]) : 0
-        Peer.new(uid, gids, pid)
-      {% else %}
-        raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
-      {% end %}
+      Privsep.peer_credentials(socket)
     end
 
     # Connect to a daemon at `path` and return the edge (not started: build the
@@ -399,14 +395,14 @@ module FreeBSD::Privsep
         client.close
         return
       end
-      handler = @factory.call
+      edge = Edge.new(client, peer: "uid:#{peer.uid}", local: @name, limits: @limits, any_peer: true)
+      handler = @factory.call(edge)
       unless handler.api_id == @api_id
         log "handler serves API #{handler.api_id.to_s(16)}, daemon serves #{@api_id.to_s(16)}: dropping client"
         client.close
         return
       end
-      edge = Edge.new(client, peer: "uid:#{peer.uid}", local: @name, limits: @limits,
-        dispatcher: handler, any_peer: true)
+      edge.serve(handler)
       edge.on_trap { |event| log "trapped uid=#{peer.uid} pid=#{peer.pid} (#{event.kind.to_s.downcase}): #{event.reason}" }
       edge.on_peer_gone { |_event| }
       edge.on_close { @edges.delete(edge) }

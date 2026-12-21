@@ -219,7 +219,10 @@ module FreeBSD::Sandbox
   #   handler: `with: Handler, args: {key: value}` (`Handler.new(**args)`) or
   #   `with: -> { Handler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }`
   #   (a factory proc, evaluated at the same point, after the process's
-  #   `open`/`directory` resources exist).
+  #   `open`/`directory` resources exist). A factory that takes the edge,
+  #   `with: ->(edge : FreeBSD::Privsep::Edge) { Handler.new(edge) }`, is
+  #   called once per client edge and gives every client its own handler
+  #   (the handler's `on_edge_closed` runs when that edge is gone).
   # - `talks_to :peer, …, limits: {…}` — an edge to `peer`, generating the typed
   #   client `FreeBSD::Sandbox.<peer>`. Limits: `Privsep::Limits`.
   #
@@ -662,7 +665,12 @@ module FreeBSD::Sandbox
           # --- Phase 3: privsep edges (sandboxed) ----------------------------
           {% if serves[sname] %}
             {% h = serves[sname][1] %}
-            {% if h.is_a?(ProcLiteral) %}
+            {% per_edge = h.is_a?(ProcLiteral) && h.args.size == 1 %}
+            {% if per_edge %}
+              # `with: ->(edge : Privsep::Edge) { Handler.new(edge) }`: one
+              # handler per edge, built below when the edge exists (after
+              # cap_enter, resources open).
+            {% elsif h.is_a?(ProcLiteral) %}
               # `with: -> { Handler.new(…) }`: the factory runs here, after
               # cap_enter (or without it for `sandbox false`); resources of
               # `open`/`directory` directives are reachable from it.
@@ -686,7 +694,11 @@ module FreeBSD::Sandbox
                 peer: {{ other }}, local: {{ sname }},
                 limits: ::FreeBSD::Privsep::Limits.new({% if pair[2] %}**{{ pair[2] }}{% end %}))
               {% if o_calls %}
-                __privsep_edge.serve(__privsep_handler)
+                {% if per_edge %}
+                  __privsep_edge.serve(({{ serves[sname][1] }}).call(__privsep_edge))
+                {% else %}
+                  __privsep_edge.serve(__privsep_handler)
+                {% end %}
               {% end %}
               {% if s_calls %}
                 ::FreeBSD::Sandbox.__set_peer_{{ other.id }}({{ serves[other][0] }}::Client.new(__privsep_edge))

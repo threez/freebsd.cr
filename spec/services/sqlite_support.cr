@@ -46,14 +46,15 @@ module SqliteSpecSupport
       config = Svc::Config.new(@dir, "app.db")
       config.statements = SqliteSpecSupport.statements
       yield config
-      @server = Svc::Server.new(config)
-      @server.apply_migrations(MIGRATIONS)
+      @core = Svc::Core.new(config)
+      @core.apply_migrations(MIGRATIONS)
+      # not served to anyone: a handle for `apply_migrations` and `core`
+      @server = Svc::Server.new(@core)
     end
 
     # A client on a new session (its own edge).
     def client : Svc::Client
-      session = @clients.empty? ? @server : @server.new_session
-      client, edge = SqliteSpecSupport.connect(session)
+      client, edge = SqliteSpecSupport.connect(Svc::Server.new(@core))
       @clients << client
       @edges << edge
       client
@@ -61,7 +62,7 @@ module SqliteSpecSupport
 
     def close : Nil
       @clients.each { |c| c.close rescue nil }
-      @server.close
+      @core.close
       FreeBSD::Capsicum.unregister_directory(@dir)
       @dir.close
     end
@@ -69,6 +70,7 @@ module SqliteSpecSupport
 
   def self.connect(server : Svc::Server) : {Svc::Client, FreeBSD::Privsep::Edge}
     a, b = UNIXSocket.pair(Socket::Type::SEQPACKET)
+    # hostile-client specs make hundreds of denied calls on purpose
     limits = FreeBSD::Privsep::Limits.new(error_budget: 1_000_000, error_rate: 100_000)
     edge = FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", limits: limits, dispatcher: server).start
     {Svc::Client.connect(a, peer: "db", local: "app", limits: limits), edge}
@@ -93,17 +95,18 @@ module SqliteSpecSupport
   def self.in_sandbox(config : Svc::Config, migrations : Array(String)? = MIGRATIONS, extra : Int32 = 0,
                       & : Svc::Client, FreeBSD::Capsicum::ProcessDescriptor, Array(Svc::Client) ->) : Process::Status?
     pairs = Array.new(1 + extra) { UNIXSocket.pair(Socket::Type::SEQPACKET) }
+    # hostile-client specs make hundreds of denied calls on purpose
     limits = FreeBSD::Privsep::Limits.new(error_budget: 1_000_000, error_rate: 100_000)
     pd = FreeBSD::Capsicum.pdfork do
       pairs.each(&.first.close)
       FreeBSD::Capsicum.sandbox!
-      server = Svc::Server.new(config)
-      server.apply_migrations(migrations) if migrations
+      core = Svc::Core.new(config)
+      core.apply_migrations(migrations) if migrations
       open_edges = pairs.size
       closed = Channel(Nil).new
-      pairs.each_with_index do |pair, i|
+      pairs.each do |pair|
         edge = FreeBSD::Privsep::Edge.new(pair.last, peer: "app", local: "db", limits: limits,
-          dispatcher: i == 0 ? server : server.new_session)
+          dispatcher: Svc::Server.new(core))
         edge.on_close do
           open_edges -= 1
           closed.close if open_edges == 0
@@ -114,7 +117,7 @@ module SqliteSpecSupport
         closed.receive
       rescue Channel::ClosedError
       end
-      server.close
+      core.close
       0
     end
     pairs.each(&.last.close)

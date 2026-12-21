@@ -20,28 +20,35 @@ module FreeBSD::Services::Sqlite
   # The server of `Api`: one *session* (a client's transaction and cursors)
   # on top of a shared `Core` (the connections).
   #
-  # **One `Server` per client edge.** The privsep dispatcher does not tell a
-  # handler which edge a call came from, so a `Server` instance is the
-  # identity of one client: attach it to exactly one `Privsep::Edge`
-  # (attaching it to a second one raises) and make the next client's with
-  # `#new_session`, which shares the connections. `Server.new(config)` opens
-  # the database; `#close` closes it.
+  # **One `Server` per client edge.** Privsep builds a handler per edge
+  # (`serves Api, with: ->(edge : Privsep::Edge) { service.handler(edge) }` in
+  # a `Sandbox.define` graph, the same factory with `Privsep::Daemon`), so a
+  # session is exactly one client: its transaction and cursors are not
+  # visible to any other. When the edge goes away (EOF, trap, close) privsep
+  # calls `on_edge_closed` and the session rolls its transaction back and
+  # closes its cursors. The number of sessions is the number of edges, which
+  # `Daemon`'s `max_clients` (or the declared graph) bounds.
+  #
+  # Build servers through a `Service` (it opens the database once, lazily,
+  # and hands every edge its session), or by hand over a shared `Core`:
   #
   # ```
-  # server = FreeBSD::Services::Sqlite::Server.new(config)
-  # server.apply_migrations(["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)"])
+  # core = FreeBSD::Services::Sqlite::Core.new(config)
+  # core.apply_migrations(["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)"])
   # a, b = UNIXSocket.pair(Socket::Type::SEQPACKET)
-  # FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: server).start
-  # client = FreeBSD::Services::Sqlite::Api::Client.new(
-  #   FreeBSD::Privsep::Edge.new(a, peer: "db", local: "app").start)
+  # FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: Server.new(core)).start
   # ```
   #
-  # Whatever the edge's `error_budget` (default 100 handler errors in total,
-  # 10 per second) says also counts constraint violations and busy replies;
-  # raise it on the edge of a client that is expected to hit them.
+  # `Server.new(config)` opens a private `Core` for a single client (handy in
+  # tests); `#close` closes whatever `Core` the server uses.
+  #
+  # Constraint violations, busy replies and expired transactions are declared
+  # `benign` errors: they do not spend the edge's `error_budget`, so an
+  # ordinary client is not trapped for hitting them (the rate and in-flight
+  # limits still apply; denials and unknown names still count).
   class Server < Api::Handler
     getter core : Core
-    @edge : ::FreeBSD::Privsep::Edge? = nil
+    getter edge : ::FreeBSD::Privsep::Edge? = nil
     @tx : Symbol? = nil
     @tx_conn : Connection? = nil
     @tx_deadline : Time::Instant? = nil
@@ -50,20 +57,15 @@ module FreeBSD::Services::Sqlite
     # One-shot notices that the janitor ended a transaction / cursor.
     @tx_expired = false
     @cursors_expired = Set(Int64).new
+    @ended = false
 
+    # A session on the shared `core`.
+    def initialize(@core : Core)
+    end
+
+    # A session on a private `Core` opened from `config`.
     def initialize(config : Config)
       @core = Core.new(config)
-      @core.add_session(self)
-    end
-
-    # A session that shares `core` (see `#new_session`).
-    protected def initialize(@core : Core)
-      @core.add_session(self)
-    end
-
-    # Another client's session on the same database.
-    def new_session : Server
-      Server.new(@core)
     end
 
     def config : Config
@@ -79,31 +81,30 @@ module FreeBSD::Services::Sqlite
       @core.close
     end
 
-    # :nodoc:
-    def attach(edge : ::FreeBSD::Privsep::Edge) : Nil
+    # The session becomes live when its edge starts.
+    protected def on_edge_opened(edge : ::FreeBSD::Privsep::Edge) : Nil
       if (known = @edge) && !known.same?(edge)
-        raise Error.new("a Sqlite::Server serves one edge; use #new_session for another client")
+        raise Error.new("a Sqlite::Server is one session: build one per edge (Service#handler)")
       end
       @edge = edge
-      super
+      @core.add_session(self)
     end
 
-    # :nodoc:
-    def detach(edge : ::FreeBSD::Privsep::Edge) : Nil
-      super
+    # The client is gone: roll back, close cursors, release the write lock.
+    protected def on_edge_closed(edge : ::FreeBSD::Privsep::Edge) : Nil
       end_session if @edge.same?(edge)
     end
 
     # ---- statements ------------------------------------------------------
 
     def run(name : String, params : Params) : Result
-      check_expired!
+      check_live!
       st = config.statements[name]? || raise Api::NotFound.new(name: name)
       execute(st.sql, params, write: st.write?, max_rows: st.max_rows, adhoc: nil)
     end
 
     def exec(sql : String, params : Params) : Result
-      check_expired!
+      check_live!
       adhoc = config.adhoc || raise Api::Denied.new(what: "adhoc")
       raise Api::TooLarge.new(what: "sql") if sql.bytesize > config.max_sql_length
       execute(sql, params, write: adhoc.writes?, max_rows: adhoc.max_rows, adhoc: adhoc)
@@ -156,6 +157,7 @@ module FreeBSD::Services::Sqlite
         if write
           conn = @core.acquire_writer(self)
           begin
+            raise Api::BadRequest.new(reason: "session closed") if @ended
             @core.check_wal!
             yield conn
           ensure
@@ -175,7 +177,7 @@ module FreeBSD::Services::Sqlite
     # ---- cursors -----------------------------------------------------------
 
     def open_cursor(name : String, params : Params) : Int64
-      check_expired!
+      check_live!
       st = config.statements[name]? || raise Api::NotFound.new(name: name)
       raise Api::BadRequest.new(reason: "cursor on a write statement") if st.write?
       raise Api::TooLarge.new(what: "cursors") if @cursors.size >= config.max_cursors
@@ -252,7 +254,7 @@ module FreeBSD::Services::Sqlite
     # ---- transactions -----------------------------------------------------
 
     def begin_tx(mode : String) : Nil
-      check_expired!
+      check_live!
       raise Api::Denied.new(what: "transaction") unless config.allow_transactions?
       raise Api::BadRequest.new(reason: "transaction already open") if @tx
       case mode
@@ -272,6 +274,7 @@ module FreeBSD::Services::Sqlite
       when "write"
         conn = @core.acquire_writer(self)
         begin
+          raise Api::BadRequest.new(reason: "session closed") if @ended
           @core.check_wal!
           conn.exec("BEGIN IMMEDIATE")
         rescue ex
@@ -359,6 +362,11 @@ module FreeBSD::Services::Sqlite
       end
     end
 
+    private def check_live! : Nil
+      raise Api::BadRequest.new(reason: "session closed") if @ended
+      check_expired!
+    end
+
     private def check_expired! : Nil
       if @tx_expired
         @tx_expired = false
@@ -369,6 +377,7 @@ module FreeBSD::Services::Sqlite
     # :nodoc:
     # The client is gone (or the service closes): roll back, close cursors.
     def end_session : Nil
+      @ended = true
       @cursors.values.each { |cur| drop_cursor(cur) }
       if (conn = @tx_conn) && (kind = @tx)
         conn.exec("ROLLBACK") rescue nil
