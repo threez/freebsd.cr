@@ -3,10 +3,10 @@ require "./spec_helper"
 include FreeBSD::Privsep
 
 private record Msg, s : String do
-  include FreeBSD::NVList::Serializable
+  include FreeBSD::Privsep::Fields
 end
 
-# Raw dispatcher: op 1 echoes (upcased) after `delay`, op 2 fails.
+# Raw dispatcher: op "echo" echoes (upcased) after `delay`, "fail" fails.
 private class EchoDispatcher < Dispatcher
   def initialize(@delay : Time::Span = Time::Span.zero)
   end
@@ -15,13 +15,13 @@ private class EchoDispatcher < Dispatcher
     42_u64
   end
 
-  def dispatch(op : UInt32, payload : Bytes, fds : Array(Int32)) : Outcome
+  def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : Outcome
     msg = Codec.decode(payload, Msg)
     sleep @delay if @delay > Time::Span.zero
     case op
-    when 1 then Outcome.new(FrameKind::Reply, Codec.encode(Msg.new(msg.s.upcase)))
-    when 2 then Outcome.new(FrameKind::Error, Codec.encode(Msg.new("failed")))
-    else        raise ProtocolError.new("unknown op #{op}")
+    when "echo" then Outcome.new(FrameKind::Reply, Codec.encode(Msg.new(msg.s.upcase)))
+    when "fail" then Outcome.new(FrameKind::Error, Codec.encode(Msg.new("failed")))
+    else             raise ProtocolError.new("unknown op #{op}")
     end
   end
 end
@@ -33,7 +33,7 @@ private def echo_pair(limits = Limits.new, delay = Time::Span.zero, expects : UI
   {client, server}
 end
 
-private def echo(client : Edge, s : String, op = 1_u32) : String
+private def echo(client : Edge, s : String, op = "echo") : String
   Codec.decode(client.call(op, Codec.encode(Msg.new(s))).payload, Msg).s
 end
 
@@ -49,7 +49,7 @@ describe FreeBSD::Privsep::Edge do
   it_on_capsicum "returns error frames to the caller" do
     with_trap_capture do |_traps|
       client, _server = echo_pair
-      client.call(2_u32, Codec.encode(Msg.new("x"))).kind.should eq(FrameKind::Error)
+      client.call("fail", Codec.encode(Msg.new("x"))).kind.should eq(FrameKind::Error)
     end
   end
 
@@ -69,7 +69,7 @@ describe FreeBSD::Privsep::Edge do
     with_trap_capture do |traps|
       client, _server = echo_pair(delay: 200.milliseconds)
       expect_raises(FreeBSD::Privsep::TimeoutError) do
-        client.call(1_u32, Codec.encode(Msg.new("slow")), timeout: 20.milliseconds)
+        client.call("echo", Codec.encode(Msg.new("slow")), timeout: 20.milliseconds)
       end
       sleep 300.milliseconds # late reply arrives
       traps.none?.should be_true
@@ -123,7 +123,7 @@ describe FreeBSD::Privsep::Edge do
       with_trap_capture do |traps|
         a, b = seqpacket_pair
         Edge.new(b, peer: "client", local: "server", dispatcher: EchoDispatcher.new).start
-        send_raw_record(a, raw_frame(2_u8, 1_u32, 1_u32, Codec.encode(Msg.new("x"))))
+        send_raw_record(a, raw_message("call", id: 1_u64, op: "echo"))
         traps.next.reason.should contain("expected HELLO")
       end
     end
@@ -133,11 +133,17 @@ describe FreeBSD::Privsep::Edge do
     it_on_capsicum "traps on an undecodable payload" do
       with_trap_capture do |traps|
         client, server = echo_pair
-        expect_raises(FreeBSD::Privsep::PeerGoneError) { client.call(1_u32, Bytes[1, 2, 3]) }
+        # `s` must be a string; send a number (raw, as a hostile peer would).
+        a, b = seqpacket_pair
+        server2 = Edge.new(b, peer: "client", local: "server", dispatcher: EchoDispatcher.new).start
+        send_raw_record(a, raw_hello("client"))
+        send_raw_record(a, raw_message("call", id: 1_u64, op: "echo", extra: [nv_number("s", 5_u64)]))
         event = traps.next
         event.kind.should eq(TrapKind::Violation)
         event.process.should eq("server")
-        server.closed?.should be_true
+        server2.closed?.should be_true
+        client.closed?.should be_false
+        server.closed?.should be_false
       end
     end
 
@@ -157,8 +163,8 @@ describe FreeBSD::Privsep::Edge do
         a, b = seqpacket_pair
         server = Wire.new(b)
         Edge.new(a, peer: "server", local: "client").start
-        server.send(FrameKind::Hello, 0_u32, 0_u32, Codec.encode(Hello.new(process: "server", serves: 0_u64, wire: 1_u32)))
-        server.send(FrameKind::Reply, 999_u32, 1_u32, Bytes.empty)
+        server.send_hello("server", 0_u64)
+        server.send(FrameKind::Reply, 999_u32, "")
         traps.next.reason.should contain("unknown request id")
       end
     end
@@ -170,8 +176,8 @@ describe FreeBSD::Privsep::Edge do
           dispatcher: EchoDispatcher.new(200.milliseconds)).start
         # A hostile client that ignores the limit (raw wire, no self-throttle).
         raw = Wire.new(a)
-        raw.send(FrameKind::Hello, 0_u32, 0_u32, Codec.encode(Hello.new(process: "client", serves: 0_u64, wire: 1_u32)))
-        3.times { |i| raw.send(FrameKind::Call, (i + 1).to_u32, 1_u32, Codec.encode(Msg.new("x"))) }
+        raw.send_hello("client", 0_u64)
+        3.times { |i| raw.send(FrameKind::Call, (i + 1).to_u32, "echo", Codec.encode(Msg.new("x"))) }
         event = traps.next
         event.kind.should eq(TrapKind::Budget)
         event.reason.should contain("in flight")
@@ -194,8 +200,8 @@ describe FreeBSD::Privsep::Edge do
         Edge.new(b, peer: "client", local: "server", limits: Limits.new(rate: 5, burst: 2),
           dispatcher: EchoDispatcher.new).start
         raw = Wire.new(a)
-        raw.send(FrameKind::Hello, 0_u32, 0_u32, Codec.encode(Hello.new(process: "client", serves: 0_u64, wire: 1_u32)))
-        5.times { |i| raw.send(FrameKind::Call, (i + 1).to_u32, 1_u32, Codec.encode(Msg.new("x"))) }
+        raw.send_hello("client", 0_u64)
+        5.times { |i| raw.send(FrameKind::Call, (i + 1).to_u32, "echo", Codec.encode(Msg.new("x"))) }
         event = traps.next
         event.kind.should eq(TrapKind::Budget)
         event.reason.should contain("rate limit")
@@ -216,7 +222,7 @@ describe FreeBSD::Privsep::Edge do
       with_trap_capture do |traps|
         client, _server = echo_pair(limits: Limits.new(error_rate: 3))
         begin
-          10.times { client.call(2_u32, Codec.encode(Msg.new("x"))) }
+          10.times { client.call("fail", Codec.encode(Msg.new("x"))) }
         rescue FreeBSD::Privsep::PeerGoneError
         end
         event = traps.next
@@ -229,7 +235,7 @@ describe FreeBSD::Privsep::Edge do
       with_trap_capture do |traps|
         client, _server = echo_pair(limits: Limits.new(error_budget: 4, error_rate: 1000))
         begin
-          10.times { client.call(2_u32, Codec.encode(Msg.new("x"))) }
+          10.times { client.call("fail", Codec.encode(Msg.new("x"))) }
         rescue FreeBSD::Privsep::PeerGoneError
         end
         traps.next.reason.should contain("error budget")

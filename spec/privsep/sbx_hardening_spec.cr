@@ -24,13 +24,18 @@ class SbxFdHandler < SbxFdService::Handler
   end
 end
 
+private record SbxBig, data : Bytes do
+  include FreeBSD::Privsep::Fields
+end
+
 private class SbxEchoDispatcher < FreeBSD::Privsep::Dispatcher
   def api_id : UInt64
     42_u64
   end
 
-  def dispatch(op : UInt32, payload : Bytes, fds : Array(Int32)) : FreeBSD::Privsep::Outcome
-    FreeBSD::Privsep::Outcome.new(FreeBSD::Privsep::FrameKind::Reply, payload)
+  def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : FreeBSD::Privsep::Outcome
+    FreeBSD::Privsep::Outcome.new(FreeBSD::Privsep::FrameKind::Reply,
+      FreeBSD::Privsep::Codec.encode(SbxBig.new(Bytes.new(512 * 1024, 2_u8))))
   end
 end
 
@@ -42,7 +47,7 @@ describe "privsep sandbox hardening" do
       server.on_control { |_op, _payload| raise OverflowError.new("kind out of range") }
       server.start
       client = FreeBSD::Privsep::Edge.new(a, peer: "main", local: "child").start
-      client.send_control(1_u32)
+      client.send_control("report")
       event = traps.next
       event.kind.should eq(FreeBSD::Privsep::TrapKind::Violation)
       event.reason.should contain("reader failed")
@@ -58,14 +63,14 @@ describe "privsep sandbox hardening" do
         dispatcher: SbxEchoDispatcher.new).start
       # A raw peer: says HELLO, then floods calls and never reads.
       wire = FreeBSD::Privsep::Wire.new(a, limits.max_frame, limits.max_fds)
-      hello = FreeBSD::Privsep::Hello.new(process: "client", serves: 0_u64, wire: FreeBSD::Privsep::Wire::VERSION.to_u32)
-      wire.send(FreeBSD::Privsep::FrameKind::Hello, 0_u32, 0_u32, FreeBSD::Privsep::Codec.encode(hello))
-      big = Bytes.new(512 * 1024, 1_u8)
+      wire.send_hello("client", 0_u64)
+      big = SbxBig.new(Bytes.new(512 * 1024, 1_u8))
+      big_payload = FreeBSD::Privsep::Codec.encode(big)
       spawn do
         # Paced, so the calls are never "in flight" together: only the unread
         # replies pile up.
         64.times do |i|
-          wire.send(FreeBSD::Privsep::FrameKind::Call, (i + 1).to_u32, 1_u32, big)
+          wire.send(FreeBSD::Privsep::FrameKind::Call, (i + 1).to_u32, "echo", big_payload)
           sleep 5.milliseconds
         end
       rescue IO::Error | FreeBSD::Privsep::Error
@@ -87,25 +92,19 @@ describe "privsep sandbox hardening" do
     FreeBSD::Privsep::Graph.sanitize("plain text", 64).should eq("plain text")
   end
 
-  it_on_capsicum "refuses a record whose payload is one byte above max_frame" do
+  it_on_capsicum "refuses a message one byte above max_frame and accepts exactly max_frame" do
     a, b = seqpacket_pair
-    receiver = FreeBSD::Privsep::Wire.new(b, 64)
-    record = Bytes.new(FreeBSD::Privsep::Wire::HEADER_SIZE + 65)
-    record[0] = FreeBSD::Privsep::Wire::VERSION
-    record[1] = FreeBSD::Privsep::FrameKind::Call.value
-    IO::ByteFormat::BigEndian.encode(1_u32, record[4, 4])
-    IO::ByteFormat::BigEndian.encode(1_u32, record[8, 4])
-    IO::ByteFormat::BigEndian.encode(65_u32, record[12, 4])
-    send_raw_record(a, record)
-    expect_raises(FreeBSD::Privsep::ProtocolError, /max_frame/) { receiver.receive }
-  end
-
-  it_on_capsicum "accepts a record of exactly max_frame bytes" do
-    a, b = seqpacket_pair
-    sender = FreeBSD::Privsep::Wire.new(a, 64)
-    receiver = FreeBSD::Privsep::Wire.new(b, 64)
-    sender.send(FreeBSD::Privsep::FrameKind::Call, 1_u32, 1_u32, Bytes.new(64, 7_u8))
-    receiver.receive.not_nil!.payload.size.should eq(64)
+    receiver = FreeBSD::Privsep::Wire.new(b, 128)
+    full = raw_message("event", op: "x", extra: [nv_pair(7_u8, "d", Bytes.new(10))])
+    over = full.size - 1
+    receiver_small = FreeBSD::Privsep::Wire.new(b, over)
+    send_raw_record(a, full)
+    expect_raises(FreeBSD::Privsep::ProtocolError, /max_frame/) { receiver_small.receive }
+    c, d = seqpacket_pair
+    exact = FreeBSD::Privsep::Wire.new(d, full.size)
+    send_raw_record(c, full)
+    exact.receive.not_nil!.op.should eq("x")
+    receiver.close
   end
 
   it_on_capsicum "closes descriptors it received, and the one a handler returned" do
@@ -161,9 +160,9 @@ private class SbxWipeDispatcher < FreeBSD::Privsep::Dispatcher
     43_u64
   end
 
-  def dispatch(op : UInt32, payload : Bytes, fds : Array(Int32)) : FreeBSD::Privsep::Outcome
+  def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : FreeBSD::Privsep::Outcome
     @@seen = payload
-    FreeBSD::Privsep::Outcome.new(FreeBSD::Privsep::FrameKind::Reply, Bytes[1, 2, 3])
+    FreeBSD::Privsep::Outcome.new(FreeBSD::Privsep::FrameKind::Reply, empty_nvlist)
   end
 end
 
@@ -172,10 +171,10 @@ describe "privsep payload wiping" do
     a, b = seqpacket_pair
     FreeBSD::Privsep::Edge.new(b, peer: "client", local: "server", dispatcher: SbxWipeDispatcher.new).start
     client = FreeBSD::Privsep::Edge.new(a, peer: "server", local: "client", expects: 43_u64).start
-    reply = client.call(1_u32, Bytes.new(64, 0x5a_u8))
-    reply.payload.should eq(Bytes[1, 2, 3])
+    reply = client.call("echo", FreeBSD::Privsep::Codec.encode(SbxBig.new(Bytes.new(64, 0x5a_u8))))
+    reply.kind.should eq(FreeBSD::Privsep::FrameKind::Reply)
     seen = SbxWipeDispatcher.seen
-    seen.size.should eq(64)
+    seen.size.should be > 64
     # The wipe runs in the server fiber right after the reply is sent.
     200.times do
       break if seen.all?(&.zero?)

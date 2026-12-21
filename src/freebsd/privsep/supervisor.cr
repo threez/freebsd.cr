@@ -29,8 +29,8 @@ module FreeBSD::Privsep
   #      every child and exits (70 trap / 69 peer gone).
   #    An outside supervisor (rc.d, daemon(8)) restarts the program.
   module Graph
-    # Control frame op: a child reports a trap to main.
-    CONTROL_TRAP = 1_u32
+    # Control message op: a child reports a trap to main.
+    CONTROL_TRAP = "trap"
 
     # :nodoc:
     record TrapReport, process : String, peer : String, reason : String, kind : UInt32 do

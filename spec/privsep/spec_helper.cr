@@ -62,19 +62,67 @@ def send_raw_record(sock : UNIXSocket, data : Bytes, fds : Array(Int32) = [] of 
   raise IO::Error.from_errno("sendmsg") if r < 0
 end
 
-# Build a frame header + payload by hand.
-def raw_frame(kind : UInt8, id : UInt32, op : UInt32, payload : Bytes,
-              nfds : UInt8 = 0_u8, version : UInt8 = 1_u8, len : UInt32? = nil) : Bytes
-  buf = Bytes.new(16 + payload.size)
-  buf[0] = version
-  buf[1] = kind
-  buf[2] = 0_u8
-  buf[3] = nfds
-  IO::ByteFormat::SystemEndian.encode(id, buf[4, 4])
-  IO::ByteFormat::SystemEndian.encode(op, buf[8, 4])
-  IO::ByteFormat::SystemEndian.encode(len || payload.size.to_u32, buf[12, 4])
-  payload.copy_to(buf[16, payload.size])
+# --- hand-built libnv messages (for hostile peers) ---------------------
+
+private NV_LE = IO::ByteFormat::LittleEndian
+
+# One packed nvpair: header (type, namesize, datasize, nitems), name, data.
+def nv_pair(type : UInt8, name : String, data : Bytes = Bytes.empty, datasize : UInt64? = nil, nitems : UInt64 = 0_u64) : Bytes
+  buf = Bytes.new(19 + name.bytesize + 1 + data.size)
+  buf[0] = type
+  NV_LE.encode((name.bytesize + 1).to_u16, buf[1, 2])
+  NV_LE.encode(datasize || data.size.to_u64, buf[3, 8])
+  NV_LE.encode(nitems, buf[11, 8])
+  name.to_slice.copy_to(buf[19, name.bytesize])
+  data.copy_to(buf[19 + name.bytesize + 1, data.size])
   buf
+end
+
+def nv_string(name : String, value : String) : Bytes
+  data = Bytes.new(value.bytesize + 1)
+  value.to_slice.copy_to(data[0, value.bytesize])
+  nv_pair(4_u8, name, data)
+end
+
+def nv_number(name : String, value : UInt64) : Bytes
+  data = Bytes.new(8)
+  NV_LE.encode(value, data)
+  nv_pair(3_u8, name, data)
+end
+
+# A whole message: libnv header + the pairs.
+def nv_message(pairs : Array(Bytes), descriptors : UInt64 = 0_u64, size : UInt64? = nil,
+               magic : UInt8 = 0x6c_u8, version : UInt8 = 0_u8, flags : UInt8 = 0_u8) : Bytes
+  body = pairs.sum(&.size)
+  buf = Bytes.new(19 + body)
+  buf[0] = magic
+  buf[1] = version
+  buf[2] = flags
+  NV_LE.encode(descriptors, buf[3, 8])
+  NV_LE.encode(size || body.to_u64, buf[11, 8])
+  pos = 19
+  pairs.each do |pair|
+    pair.copy_to(buf[pos, pair.size])
+    pos += pair.size
+  end
+  buf
+end
+
+# A well-formed message of the given kind, as a peer would send it.
+def raw_message(kind : String, id : UInt64? = nil, op : String? = nil, extra : Array(Bytes) = [] of Bytes) : Bytes
+  pairs = [nv_string("_kind", kind)]
+  pairs << nv_number("_id", id) if id
+  pairs << nv_string("_op", op) if op
+  nv_message(pairs + extra)
+end
+
+def raw_hello(process : String, serves : UInt64 = 0_u64) : Bytes
+  nv_message([nv_string("_kind", "hello"), nv_string("_process", process), nv_number("_api", serves), nv_number("_wire", 2_u64)])
+end
+
+# An empty packed nvlist (the arguments of a call without arguments).
+def empty_nvlist : Bytes
+  nv_message([] of Bytes)
 end
 
 def fd_open?(fd : Int32) : Bool

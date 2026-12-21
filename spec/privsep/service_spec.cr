@@ -179,7 +179,7 @@ describe "FreeBSD::Privsep.service" do
     it_on_capsicum "traps on an unknown op" do
       with_trap_capture do |traps|
         kms = kms_pair
-        expect_raises(FreeBSD::Privsep::PeerGoneError) { kms.edge.call(99_u32, Bytes.empty) }
+        expect_raises(FreeBSD::Privsep::PeerGoneError) { kms.edge.call("nope", empty_nvlist) }
         traps.next.reason.should contain("unknown op")
       end
     end
@@ -193,7 +193,7 @@ describe "FreeBSD::Privsep.service" do
         size = LibC::SizeT.new(0)
         ptr = LibNv.nvlist_pack(builder.to_unsafe, pointerof(size))
         payload = Bytes.new(ptr.as(UInt8*), size).dup
-        expect_raises(FreeBSD::Privsep::PeerGoneError) { kms.edge.call(1_u32, payload) }
+        expect_raises(FreeBSD::Privsep::PeerGoneError) { kms.edge.call("sign", payload) }
         traps.next.reason.should contain("not a string")
       end
     end
@@ -204,7 +204,7 @@ describe "FreeBSD::Privsep.service" do
         _reader, writer = IO.pipe
         payload = FreeBSD::Privsep::Codec.encode(SpecKMS::PingRequest.new)
         expect_raises(FreeBSD::Privsep::PeerGoneError) do
-          kms.edge.call(2_u32, payload, [FreeBSD::Privsep.dup_fd(writer.fd)])
+          kms.edge.call("ping", payload, [FreeBSD::Privsep.dup_fd(writer.fd)])
         end
         traps.next.reason.should contain("expected 0 fds")
       end

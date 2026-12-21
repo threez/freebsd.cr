@@ -162,11 +162,22 @@ description:
   applied only to that process. Its resources are
   `FreeBSD::Sandbox::Processes::<Name>.<resource>`.
 - `serves Api, with: Handler` — the `Privsep.service` API this process serves.
+  `with: Handler, args: {…}` calls `Handler.new(**args)`;
+  `with: -> { Handler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }` is a
+  factory evaluated after the process's resources exist (and after
+  `cap_enter`).
 - `talks_to :peer, …, limits: {…}` — an edge to `peer`; generates the typed
   client `FreeBSD::Sandbox.<peer>`.
 - `harden` / `harden false` — disable ptrace attach and core dumps
   (`Privsep.harden!`). Default: on in every `process`, off in main.
 - `jail name do … end` — give the process its own jail (see below).
+- `sandbox false` — **do not call `cap_enter`** in this process. For a service
+  that must `exec`, open `/dev/zfs` or create paths. It keeps the uid it
+  started with unless `user` drops it (root under rc), prints
+  `sandbox[name]: PRIVILEGED PROCESS: capability mode is OFF` on stderr, and
+  still gets `harden`, the inherited-descriptor sweep and the edge guards.
+  Default is `sandbox true`. See [`privsep/THREAT.md`](../privsep/THREAT.md)
+  (SVC-1).
 
 ```crystal
 FreeBSD::Sandbox.define do

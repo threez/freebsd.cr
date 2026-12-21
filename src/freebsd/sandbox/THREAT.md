@@ -15,3 +15,7 @@ Findings recorded under another module that touch this one:
 - src/freebsd/sandbox/define.cr:13-15 and 554-561 the `bind` listener fd gets `DEFAULT_LISTENER_RIGHTS` unless the caller opts out. define.cr:539 `directory` defaults to `[:lookup,:read,:fstat]`.
 - src/freebsd/sandbox/define.cr:577-592 order is jail enter -> harden -> privdrop -> `cap_enter` -> edges. `harden` is on by default in every child (define.cr:493, `harden = is_child`).
 - src/freebsd/sandbox/define.cr:711-725 the privileged listener is bound from a literal IP (no DNS).
+
+## Privileged graph processes (`sandbox false`)
+
+The `sandbox false` directive of a `process` skips `cap_enter` for that process (and only that one). It is deliberately loud (a stderr line at start) and documented as a decision, not a default; the risk and the compensating controls are recorded as SVC-1 in [privsep/THREAT.md](../privsep/THREAT.md).
