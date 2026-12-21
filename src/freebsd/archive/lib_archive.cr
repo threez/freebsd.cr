@@ -43,6 +43,7 @@
     fun archive_read_close(a : Handle) : LibC::Int
     fun archive_read_free(a : Handle) : LibC::Int
     fun archive_filter_count(a : Handle) : LibC::Int
+    fun archive_filter_bytes(a : Handle, n : LibC::Int) : Int64
     fun archive_filter_name(a : Handle, n : LibC::Int) : LibC::Char*
     fun archive_format_name(a : Handle) : LibC::Char*
 
