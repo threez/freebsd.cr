@@ -55,9 +55,9 @@ describe FreeBSD::Services::Pkg::Server do
     with_trap_capture do |traps|
       backend = FakeBackend.new
       client = pkg_client(open_policy, backend)
-      SPkg.unpack(client.ensure_installed("curl\ngit\n")).should eq(["curl", "git"])
-      SPkg.unpack(client.ensure_installed("curl\n")).should be_empty
-      SPkg.unpack(client.installed("curl\ngit\n")).should eq(["curl", "git"])
+      client.ensure_installed(["curl", "git"]).should eq(["curl", "git"])
+      client.ensure_installed(["curl"]).should be_empty
+      client.installed(["curl", "git"]).should eq(["curl", "git"])
       traps.none?.should be_true
     end
   end
@@ -66,9 +66,9 @@ describe FreeBSD::Services::Pkg::Server do
     with_trap_capture do |_traps|
       backend = FakeBackend.new
       client = pkg_client(open_policy, backend)
-      client.ensure_installed("curl")
-      SPkg.unpack(client.installed("curl\ngit\n")).should eq(["curl"])
-      expect_raises(SPkgApi::Denied) { client.installed("vim") }.reason.should eq("name")
+      client.ensure_installed(["curl"])
+      client.installed(["curl", "git"]).should eq(["curl"])
+      expect_raises(SPkgApi::Denied) { client.installed(["vim"]) }.reason.should eq("name")
       backend.calls.none?(&.includes?("vim")).should be_true
     end
   end
@@ -77,8 +77,8 @@ describe FreeBSD::Services::Pkg::Server do
     with_trap_capture do |_traps|
       backend = FakeBackend.new
       client = pkg_client(SPkg::Policy.new, backend)
-      expect_raises(SPkgApi::Denied) { client.ensure_installed("curl") }.reason.should eq("unconfigured")
-      expect_raises(SPkgApi::Denied) { client.installed("curl") }.reason.should eq("unconfigured")
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("unconfigured")
+      expect_raises(SPkgApi::Denied) { client.installed(["curl"]) }.reason.should eq("unconfigured")
       expect_raises(SPkgApi::Denied) { client.update_catalog }.reason.should eq("unconfigured")
       backend.calls.should be_empty
     end
@@ -88,11 +88,11 @@ describe FreeBSD::Services::Pkg::Server do
     with_trap_capture do |_traps|
       backend = FakeBackend.new
       client = pkg_client(open_policy, backend)
-      expect_raises(SPkgApi::Denied) { client.ensure_installed("curl\nrootkit\n") }.reason.should eq("name")
-      expect_raises(SPkgApi::Invalid) { client.ensure_installed("-y\n") }.reason.should eq("name")
-      expect_raises(SPkgApi::Invalid) { client.ensure_installed("curl;reboot\n") }
-      expect_raises(SPkgApi::Invalid) { client.ensure_installed("") }
-      expect_raises(SPkgApi::LimitExceeded) { client.ensure_installed("curl\ngit\npy311\npy312\n") }.limit.should eq("packages")
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl", "rootkit"]) }.reason.should eq("name")
+      expect_raises(SPkgApi::Invalid) { client.ensure_installed(["-y"]) }.reason.should eq("name")
+      expect_raises(SPkgApi::Invalid) { client.ensure_installed(["curl;reboot"]) }
+      expect_raises(SPkgApi::Invalid) { client.ensure_installed([] of String) }
+      expect_raises(SPkgApi::LimitExceeded) { client.ensure_installed(["curl", "git", "py311", "py312"]) }.limit.should eq("packages")
       backend.calls.should be_empty
       backend.have.should eq(Set{"pkg"})
     end
@@ -102,7 +102,7 @@ describe FreeBSD::Services::Pkg::Server do
     with_trap_capture do |_traps|
       backend = FakeBackend.new
       client = pkg_client(open_policy, backend)
-      SPkg.unpack(client.ensure_installed("py311-requests\n")).should eq(["py311-requests"])
+      client.ensure_installed(["py311-requests"]).should eq(["py311-requests"])
     end
   end
 
@@ -111,7 +111,7 @@ describe FreeBSD::Services::Pkg::Server do
       backend = FakeBackend.new
       backend.repos = ["FreeBSD", "attacker"]
       client = pkg_client(open_policy, backend)
-      expect_raises(SPkgApi::Denied) { client.ensure_installed("curl") }.reason.should eq("repository")
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("repository")
       expect_raises(SPkgApi::Denied) { client.update_catalog }.reason.should eq("repository")
       backend.calls.should be_empty
     end
@@ -123,8 +123,8 @@ describe FreeBSD::Services::Pkg::Server do
       policy = SPkg::Policy.new(names: ["curl"], repositories: ["FreeBSD"], max_packages: 1,
         operations: [SPkg::Policy::Op::Installed])
       client = pkg_client(policy, backend)
-      client.installed("curl")
-      expect_raises(SPkgApi::Denied) { client.ensure_installed("curl") }.reason.should eq("operation")
+      client.installed(["curl"])
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("operation")
       expect_raises(SPkgApi::Denied) { client.update_catalog }.reason.should eq("operation")
     end
   end
@@ -135,7 +135,7 @@ describe FreeBSD::Services::Pkg::Server do
       client = pkg_client(open_policy, backend)
       events = Channel(Tuple(String, String, Int64, Int64)).new(16)
       client.on_progress { |kind, package, current, total| events.send({kind, package, current, total}) }
-      client.ensure_installed("curl")
+      client.ensure_installed(["curl"])
       events.receive.should eq({"install_begin", "curl", 0_i64, 0_i64})
       events.receive.should eq({"install_finished", "curl", 0_i64, 0_i64})
       client.update_catalog
@@ -151,8 +151,8 @@ describe FreeBSD::Services::Pkg::Server do
       server = SPkg::Server.new(policy, backend)
       server.target_entered?.should be_false
       client = pkg_client(policy, backend, server)
-      expect_raises(SPkgApi::Denied) { client.ensure_installed("curl") }.reason.should eq("target")
-      expect_raises(SPkgApi::Denied) { client.installed("curl") }.reason.should eq("target")
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("target")
+      expect_raises(SPkgApi::Denied) { client.installed(["curl"]) }.reason.should eq("target")
       backend.calls.should be_empty
     end
   end

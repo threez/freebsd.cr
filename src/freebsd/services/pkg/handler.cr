@@ -47,24 +47,24 @@ module FreeBSD::Services::Pkg
       @entered = true
     end
 
-    def ensure_installed(names : String) : String
+    def ensure_installed(names : Array(String)) : Array(String)
       @policy.allow!(Policy::Op::Ensure)
       list = @policy.names!(names)
       ready!
       @lock.synchronize do
         guarded("ensure") do
           @policy.repositories!(@backend.enabled_repositories)
-          Pkg.pack(@backend.ensure(list, @update) { |step| relay(step) })
+          @backend.ensure(list, @update) { |step| relay(step) }
         end
       end
     end
 
-    def installed(names : String) : String
+    def installed(names : Array(String)) : Array(String)
       @policy.allow!(Policy::Op::Installed)
       list = @policy.names!(names)
       ready!
       @lock.synchronize do
-        guarded("installed") { Pkg.pack(@backend.installed(list)) }
+        guarded("installed") { @backend.installed(list) }
       end
     end
 

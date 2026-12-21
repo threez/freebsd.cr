@@ -12,9 +12,9 @@ The client of the service is a less trusted process (a web frontend, a plugin, a
 - The API has no free-form parameters: arguments are a `Bool` and an `Int32` pid. There is no sysctl name, path or buffer size the client chooses, so there is nothing to inject and no way to read a sysctl that is not wrapped.
 - `process_usage` checks the allow-list before it says whether a pid exists (`Denied` for every unlisted pid, existing or not). A uid match uses the real and the effective uid of the process.
 - Declared errors only carry a command name or a pid; the text of a kernel failure stays in the service's STDERR (`Unavailable`). Undeclared exceptions reach the client as "internal error".
-- Replies are bounded by the host (a few hundred zones or disks) and by the edge's `max_frame` (1 MiB); the codec decodes defensively. The list converter rejects a count that does not match the array.
-- Every denied call is a handler error charged to the edge's `error_budget` / `error_rate`.
-- Floats cross as bits and durations as unsigned nanoseconds; counters that could be negative are clamped before encoding (`queue_length`), so an odd kernel value cannot make the encoder raise.
+- Replies are bounded by the host (a few hundred zones or disks) and by the edge's `max_frame` (1 MiB); the codec decodes defensively. Arrays are decoded by `Privsep::Codec` (at most 65536 elements, never larger than the message).
+- `Denied` and `NoSuchProcess` are declared `benign: true`: an expected refusal does not spend the edge's `error_budget` / `error_rate` (privsep THREAT SVC-7), so a client can probe denied commands without being cut off; `rate` and `max_in_flight` apply to every call and bound the probing (see HOST-S4).
+- Floats cross as their IEEE bits, the run time as unsigned nanoseconds; counters that could be negative are clamped before encoding (`queue_length`), so an odd kernel value cannot make the encoder raise.
 - Process: unprivileged user, empty chroot, `Privsep.harden!`. It does not enter capability mode (see the README for the probe), so this is the sandbox.
 
 ## Residual risks
@@ -25,7 +25,7 @@ The client of the service is a less trusted process (a web frontend, a plugin, a
 - Class: confinement
 - Impact: a compromised service process keeps the ambient authority of its user (`nobody`): open paths below its chroot (empty), fork, create sockets. `sysctl(2)` is open to it: it can read any sysctl the user may read, and set none.
 - Why: `sysctl(2)` by MIB and libdevstat, libmemstat, libprocstat are refused in capability mode; Casper's sysctl service only covers scalar names. Verified in `spec/services/host_spec.cr`.
-- Mitigation: run as `nobody` in an empty chroot with `harden`; keep the service in its own process; use a `Sandbox.define` process kind without `cap_enter` once it exists.
+- Mitigation: run as `nobody` in an empty chroot with `harden`; keep the service in its own process; in a graph it is `process :host do sandbox false ... end`.
 
 ### HOST-S2 pid reuse between the uid check and the sample
 - Severity: info

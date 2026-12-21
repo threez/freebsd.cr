@@ -23,8 +23,8 @@ server = FreeBSD::Services::Zfs::Server.new(policy)
 ## API (`FreeBSD::Services::Zfs::Api`)
 
 The generated `Api::Client` is the typed client; `Api::Handler` is what
-`Server` subclasses. Lists are text (one entry per line, fields separated by a
-tab; `Zfs.parse_list` and `Zfs.parse_pairs` parse them). Sizes are zfs(8)
+`Server` subclasses. Lists are `Array(Entry)` (`kind`, `name`, `managed`) and
+snapshot-to-clones maps are `Hash(String, Array(String))`. Sizes are zfs(8)
 size strings (`"20G"`, `"512M"`, `"4096"`).
 
 | Command | Arguments | Returns | What it does |
@@ -33,11 +33,11 @@ size strings (`"20G"`, `"512M"`, `"4096"`).
 | `create_template_from` | `name`, `size`, `snapshot`, `image : IO::FileDescriptor` | `nil` | Same, first filling the device from the descriptor the client passes |
 | `clone` | `template`, `target`, `size` (`""` = template size) | `nil` | `Template#clone`: writable clone, grown, device node ready |
 | `snapshot` | `volume`, `name` | `nil` | `volume@name` |
-| `rollback_blockers` | `volume`, `snapshot` | pairs text | Snapshots a rollback would destroy that have clones |
+| `rollback_blockers` | `volume`, `snapshot` | `Hash(String, Array(String))` | Snapshots a rollback would destroy that have clones, with their clones |
 | `grow` | `volume`, `size` | `nil` | `Volume#grow_to` (never shrinks) |
 | `destroy` | `name` (volume or `volume@snap`) | `nil` | Destroys a managed volume (with its snapshots), or one snapshot |
-| `list` | `prefix` (`""` = the configured prefix) | list text | `kind<TAB>name<TAB>managed(0/1)` |
-| `dependents` | `volume` | pairs text | `snapshot<TAB>clone` for snapshots that have clones |
+| `list` | `prefix` (`""` = the configured prefix) | `Array(Entry)` | Volumes and filesystems at and below the prefix; `managed` is the marker |
+| `dependents` | `volume` | `Hash(String, Array(String))` | snapshot name to clone names, for snapshots that have clones |
 
 `create_template` and `create_template_from` are two commands because the
 `Privsep.service` DSL has no optional descriptor argument. The descriptor is
@@ -91,22 +91,32 @@ As a process of a `Sandbox.define` graph (a root process without `cap_enter`):
 
 ```crystal
 FreeBSD::Sandbox.define do
+  talks_to :zfs
   process :zfs do
-    serves FreeBSD::Services::Zfs::Api, with: ZfsServer # a Server subclass that passes the Policy
+    sandbox false # libzfs needs /dev/zfs and the zvol nodes by path
+    serves FreeBSD::Services::Zfs::Api, with: -> {
+      FreeBSD::Services::Zfs::Server.new(FreeBSD::Services::Zfs::Policy.new(
+        prefix: "tank/vm", max_volume_size: "100G", max_datasets: 200,
+        operations: FreeBSD::Services::Zfs::Policy::ALL_OPERATIONS))
+    }
   end
 end
+FreeBSD::Sandbox.zfs.list("") # typed client
 ```
 
-Standalone, on a Unix socket (the socket mode and peer checks are the
-launcher's business):
+No subclass is needed: `Server` takes the `Policy`. Standalone, on a Unix
+socket (peer uid/group allow-list, socket mode and directory checks are done
+by `Privsep::Daemon`):
 
 ```crystal
-listener = UNIXServer.new("/var/run/zfs-service.sock", Socket::Type::SEQPACKET)
-File.chmod("/var/run/zfs-service.sock", 0o600)
-while sock = listener.accept?
-  FreeBSD::Privsep::Edge.new(sock, peer: "client", local: "zfs", dispatcher: server).start
-end
+server = FreeBSD::Services::Zfs::Server.new(policy) # one shared server: its lock serialises requests
+FreeBSD::Privsep::Daemon.run(FreeBSD::Services::Zfs::Api, -> { server },
+  socket: "/var/run/zfs-service/zfs.sock", allow_uids: [0], allow_gids: [vm_gid], mode: 0o660)
+zfs = FreeBSD::Services::Zfs::Api::Client.connect("/var/run/zfs-service/zfs.sock", server_uid: 0)
 ```
+
+`spec/services/zfs/launch_spec.cr` builds a fixture that starts the service
+both ways (see Tests).
 
 ## Confinement
 
@@ -119,8 +129,9 @@ service would need a redesign of libzfs's initialisation (not attempted, and
 not verified here). What contains it instead: the narrow
 API (no path, no property, no flag crosses the wire), the policy checks
 before any libzfs call, the managed marker, the privsep `Guard` limits on the
-edge (rate, error budget: a client that keeps asking for denied things is cut
-off), and `Privsep.harden!` (no ptrace, no core dumps).
+edge (rate, in-flight limit and the error budget: `Denied`, `LimitExceeded`,
+`NotFound`, `Exists` and `Busy` are `benign: true` and do not spend it, but
+malformed requests (`Invalid`) and libzfs failures (`Failed`) do), and `Privsep.harden!` (no ptrace, no core dumps).
 
 ## Tests
 
@@ -129,7 +140,12 @@ off), and `Privsep.harden!` (no ptrace, no core dumps).
 - `spec/services/zfs/server_spec.cr`: the server over an in-process edge pair:
   an empty configuration denies every rpc, only enabled operations run, names
   outside the prefix and bad sizes are refused before libzfs, the error-rate
-  trap. No ZFS pool needed.
+  trap (driven with malformed names, since refusals are benign). No ZFS pool
+  needed.
+- `spec/services/zfs/launch_spec.cr`: a fixture binary starts the service as a
+  `Sandbox.define` process (`sandbox false`) and through `Privsep::Daemon`, with
+  a policy that allows nothing, so it needs no root and no pool; it checks the
+  typed errors, the privileged-process notice and the daemon peer check.
 - `spec/services/zfs/server_root_spec.cr`: the real thing on the file-backed
   pool of `spec/zfs/spec_helper.cr` (template from a descriptor, clone, grow,
   snapshot, dependents, destroy, busy template, unmanaged volume, oversized

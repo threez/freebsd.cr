@@ -21,30 +21,28 @@ client and `H::Server` the handler.
 | --- | --- | --- |
 | `memory` | `FreeBSD::Host::Memory` | `Memory` |
 | `swap` | `SwapInfo(total, used)` | `Memory` |
-| `swap_devices` | `Items(FreeBSD::Host::SwapDevice)` | `Memory` |
+| `swap_devices` | `Array(FreeBSD::Host::SwapDevice)` | `Memory` |
 | `cpu_times` | `FreeBSD::Host::CpuTimes` (all CPUs summed) | `Cpu` |
-| `cpu_times_each` | `Items(FreeBSD::Host::CpuTimes)` | `Cpu` |
+| `cpu_times_each` | `Array(FreeBSD::Host::CpuTimes)` | `Cpu` |
 | `ncpu` | `Int32` | `Cpu` |
-| `load` | `LoadAverage` (`#to_host` gives `Host::Load`) | `Load` |
+| `load` | `FreeBSD::Host::Load` | `Load` |
 | `uptime` | `UInt64` nanoseconds | `Clock` |
-| `boot_time` | `Timestamp` (`#to_time`) | `Clock` |
-| `disks(passthrough)` | `Items(DiskCounters)` (`#to_host` gives `Host::DiskCounters`; durations in ns) | `Disks` |
-| `memory_zones` | `Items(FreeBSD::Host::MemZone)` | `KernelMemory` |
+| `boot_time` | `Time` | `Clock` |
+| `disks(passthrough)` | `Array(FreeBSD::Host::DiskCounters)` | `Disks` |
+| `memory_zones` | `Array(FreeBSD::Host::MemZone)` | `KernelMemory` |
 | `process_usage(pid)` | `ProcessInfo` (`#to_host` gives `Host::ProcessUsage`) | pid/uid allow-list |
 
 Errors (declared, so a client sees the class, never a message): `Denied
 (command)`, `NoSuchProcess (pid)`, `Unavailable (command)` (the kernel
 interface failed; the detail goes to the service's STDERR).
 
-Records are `NVList::Serializable` structs of integers and strings.
-`FreeBSD::Host::Memory`, `CpuTimes`, `MemZone` and `SwapDevice` cross the wire
-as they are (the service file reopens them to include `Serializable`). The
-records with floats or durations have wire twins (`LoadAverage`,
-`DiskCounters`, `ProcessInfo`; floats travel as their IEEE bits, durations as
-nanoseconds) with a `#to_host` that gives the `FreeBSD::Host` record back, so
-`DiskUsage.between(a.to_host, b.to_host, seconds)` computes rates on the
-client. Lists travel as `Items(T)` (`{n, items}`, because libnv has no empty
-arrays).
+The `FreeBSD::Host` records `Memory`, `CpuTimes`, `MemZone`, `SwapDevice`,
+`Load` and `DiskCounters` cross the wire as they are (`api.cr` reopens them to
+`include Privsep::Fields`: integers, strings and `Float64`). Lists are
+`Array(T)` and `boot_time` is a `Time`, so
+`DiskUsage.between(a, b, seconds)` works on the client with what it got. Only
+`ProcessInfo` is a twin of `Host::ProcessUsage` (its run time is a
+`Time::Span`, which the codec does not carry: `runtime_ns`, `#to_host`).
 
 ## Limits (default: deny everything)
 
@@ -64,9 +62,26 @@ reveal which pids are alive; an allowed pid that is gone is `NoSuchProcess`.
 
 As a process of a `Sandbox.define` graph, or on its own over an edge
 (`Privsep::Edge.new(socket, peer:, local:, dispatcher: H::Server.new(...))`,
-see the privsep README, "Lower level"). Every denied call is a handler error
-and counts against the edge's `error_budget` / `error_rate`, so a client that
-keeps probing a denied command is cut off by the edge.
+see the privsep README, "Lower level"). `Denied` and `NoSuchProcess` are
+`benign: true` errors: they do not spend the edge's `error_budget` /
+`error_rate`, but the rate and in-flight limits still apply to every call, so
+set `rate:` in the `Limits` of a service that faces less trusted peers.
+
+```crystal
+# as a graph process (unprivileged, no cap_enter, nothing to drop here)
+process :host do
+  sandbox false
+  serves H::Api, with: H::Server, args: {groups: [H::Group::Memory, H::Group::Load]}
+end
+
+# or as a standalone daemon on a Unix socket
+H::Api # the generated client: H::Api::Client.connect(path, server_uid: ...)
+FreeBSD::Privsep::Daemon.run(H::Api, -> { H::Server.new(groups: [H::Group::Load]) },
+  socket: "/var/run/host/host.sock", allow_uids: [1001])
+```
+
+`spec/services/host_launch_spec.cr` builds a fixture that starts the service
+both ways.
 
 ## Confinement: no `cap_enter`, run unprivileged and chrooted
 
@@ -96,9 +111,9 @@ root, a descriptor, a path or the network (`kern.proc` shows processes the
 user may see; see `security.bsd.see_other_uids`). Keep `Privsep.harden!`
 (no ptrace, no core) on. The code that parses nothing from the client
 except a `pid` and a `Bool` is the only reachable surface.
-A launcher that always enters capability mode (the current `Sandbox.define
-process`) cannot host this service until it can start a process without it;
-that is the privileged/uncapsicumed process kind of the privsep rework.
+In a graph this is `process :host do sandbox false ... end` (it keeps the
+uid it was started with; add `user "nobody", chroot: "/var/empty"` when
+started as root).
 
 ## Specs
 

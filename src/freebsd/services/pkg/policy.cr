@@ -119,12 +119,11 @@ module FreeBSD::Services::Pkg
       @names.any? { |pattern| Policy.glob?(pattern, name) }
     end
 
-    # Parses the wire list of package names: at most `max_packages`, each a
+    # Checks the list of package names: at most `max_packages`, each a
     # valid name on the allow-list; duplicates dropped, order kept. A
     # `Denied("name")` does not say which name (the client knows what it
     # sent).
-    def names!(text : String) : Array(String)
-      list = Pkg.unpack(text)
+    def names!(list : Array(String)) : Array(String)
       raise Api::Invalid.new(reason: "no packages") if list.empty?
       raise Api::LimitExceeded.new(limit: "packages") if list.size > @max_packages
       list.each do |name|
