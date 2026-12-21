@@ -8,7 +8,8 @@
 #   previous call, in total and per CPU; `.cpu_times` for the raw counters
 # - `FreeBSD::Host.load` / `.uptime` / `.boot_time` / `.ncpu`
 # - `FreeBSD::Host::ProcessSampler` — `%cpu` and RSS of processes, over
-#   the interval between two samples
+#   the interval between two samples (`require "freebsd/host/process"`: it
+#   needs procstat, which `freebsd/host` alone does not load)
 # - `FreeBSD::Host.disks` — a `DiskSampler`: per-disk bytes/s, ops/s, busy
 #   percent and latency between two calls (libdevstat, iostat -x);
 #   `.disk_counters` for the raw counters
@@ -36,10 +37,9 @@ module FreeBSD::Host
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
-require "./procstat"
+require "./sysctl"
 require "./host/errors"
 require "./host/api"
 require "./host/cpu"
-require "./host/process"
 require "./host/disk"
 require "./host/memzone"

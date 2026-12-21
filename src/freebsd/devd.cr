@@ -10,7 +10,7 @@
 # - `FreeBSD::Devd.listen` — open, yield matching events, close
 # - `FreeBSD::Devd::Event` — a parsed notification (`!system=…`) or device
 #   attach / detach / nomatch (`+`, `-`, `?`); `Event.parse`
-# - `FreeBSD::Devd::RctlEvent` — rctl's `devctl` action, with the rule,
+# - `FreeBSD::Devd::RctlEvent` (`require "freebsd/devd/rctl"`) — rctl's `devctl` action, with the rule,
 #   process, user and jail
 #
 # ```
@@ -31,4 +31,3 @@ end
 require "./devd/errors"
 require "./devd/event"
 require "./devd/connection"
-require "./devd/rctl"

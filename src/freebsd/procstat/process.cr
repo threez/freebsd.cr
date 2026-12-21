@@ -370,11 +370,6 @@ module FreeBSD::Procstat
       {% end %}
     end
 
-    # Its rctl(8) subject, for limits and racct usage (`Rctl.process`).
-    def rctl : Rctl::Subject
-      Rctl.process(pid)
-    end
-
     def to_s(io : IO) : Nil
       io << pid << ' ' << command
     end

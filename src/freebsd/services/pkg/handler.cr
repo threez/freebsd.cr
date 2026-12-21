@@ -1,5 +1,4 @@
 require "../../privdrop"
-require "../../jail"
 require "./policy"
 require "./backend"
 
@@ -33,14 +32,18 @@ module FreeBSD::Services::Pkg
       @entered
     end
 
-    # Enters the jail (`Jail.enter`) or chroot (`Privdrop.chroot`) of the
+    # Enters the jail (`Jail.enter`, needs `require "freebsd/jail"`) or chroot (`Privdrop.chroot`) of the
     # policy's target. Irreversible; do it once, before serving. Does
     # nothing when no target is configured.
     def enter_target! : Nil
       return if @entered
       target = @policy.target
       if jail = target.jail
-        ::FreeBSD::Jail.enter(jail)
+        {% if parse_type("FreeBSD::Jail").resolve? %}
+          ::FreeBSD::Jail.enter(jail)
+        {% else %}
+          raise ArgumentError.new("pkg target jail #{jail.inspect}: add require \"freebsd/jail\"")
+        {% end %}
       elsif path = target.chroot
         ::FreeBSD::Privdrop.chroot(path)
       end

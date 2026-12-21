@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "../../src/freebsd/kqueue"
+require "../../src/freebsd/jail" # Kqueue#watch_jail
 
 KQUEUE_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0
 

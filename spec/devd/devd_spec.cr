@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../../src/freebsd/devd/rctl"
 
 private alias Devd = FreeBSD::Devd
 
