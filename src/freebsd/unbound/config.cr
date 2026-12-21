@@ -91,17 +91,50 @@ module FreeBSD::Unbound
       self
     end
 
+    # `server:` options that load files or code, change the process
+    # identity or the files it writes, or weaken DNSSEC (unbound.conf(5)):
+    # `include`/`include-toplevel` (read any file or glob as configuration),
+    # `module-config`, `python-script`, `dynlib-file` (load code),
+    # `chroot`, `directory`, `username`, `pidfile`, `logfile`, `root-hints`,
+    # `trust-anchor`, `trusted-keys-file`, `domain-insecure`,
+    # `val-permissive-mode`, `tls-cert-bundle`, `tls-session-ticket-keys`,
+    # `shm-key`.
+    UNSAFE_OPTIONS = %w[
+      include include-toplevel module-config python-script dynlib-file chroot directory username
+      pidfile logfile root-hints trust-anchor trusted-keys-file domain-insecure val-permissive-mode
+      tls-cert-bundle tls-session-ticket-keys shm-key
+    ]
+
+    # Option name prefixes that are refused as well: `control-*` (remote
+    # control sockets, certificates and keys), `tls-service-*`/`ssl-service-*`
+    # (private key and certificate paths), `python-*`, `dynlib-*`, `dnstap-*`
+    # (socket and log paths), `cachedb-*` and `redis-*` (external backends).
+    UNSAFE_OPTION_PREFIXES = %w[control- tls-service- ssl-service- python- dynlib- dnstap- cachedb- redis-]
+
+    # Option name suffixes refused as well: anything that names a file or a
+    # path (`*-file`, `*-files`, `*-path`, `*-pem`, `*-key`).
+    UNSAFE_OPTION_SUFFIXES = %w[-file -files -path -pem -key]
+
+    # True when *name* is refused by `#option` without `unsafe: true`.
+    def self.unsafe_option?(name : String) : Bool
+      UNSAFE_OPTIONS.includes?(name) ||
+        UNSAFE_OPTION_PREFIXES.any? { |prefix| name.starts_with?(prefix) } ||
+        UNSAFE_OPTION_SUFFIXES.any? { |suffix| name.ends_with?(suffix) }
+    end
+
     # Sets any other `server:` option (`do-ip6`, `cache-min-ttl`, ...).
     # A repeated name is rendered once per call, which suits list options
     # (`private-address`); use `yes` / `no` for booleans.
     #
-    # *name* is only checked to be a plain option name, not against a list
-    # of allowed options: `include`, `chroot`, `directory`, `username`,
-    # `python-script`, `module-config` and the `*-file` options all render
-    # (they can load files or code into unbound). Never pass an option name
-    # from untrusted input.
-    def option(name : String, value : String | Int32 | Bool) : self
+    # Options that load files or code or weaken DNSSEC (see `UNSAFE_OPTIONS`,
+    # `UNSAFE_OPTION_PREFIXES`, `UNSAFE_OPTION_SUFFIXES`) raise
+    # `UnsafeOptionError` unless *unsafe* is `true`; pass it only for names
+    # and values written in your program, never from untrusted input.
+    def option(name : String, value : String | Int32 | Bool, *, unsafe : Bool = false) : self
       raise InvalidError.new("bad option name #{name.inspect}") unless name.matches?(/\A[a-z0-9\-]+\z/)
+      if !unsafe && Config.unsafe_option?(name)
+        raise UnsafeOptionError.new("option #{name.inspect} loads files or code or weakens security; pass unsafe: true to allow it")
+      end
       text = value.is_a?(Bool) ? (value ? "yes" : "no") : value.to_s
       Config.check_value(text)
       @options << {name, text}

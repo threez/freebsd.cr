@@ -35,4 +35,23 @@ describe FreeBSD::Pkg::Ensure do
       FreeBSD::Pkg::Ensure.bootstrap_needed?("/nonexistent/a", "/nonexistent/b").should be_false
     end
   end
+
+  describe "Pkg.sanitize_env!" do
+    it "removes libpkg override variables, keeps proxies and the allow-list" do
+      names = %w[PKG_DBDIR PKG_CACHEDIR REPOS_DIR ASSUME_ALWAYS_YES PACKAGESITE SSL_NO_VERIFY_PEER SSL_CA_CERT_FILE HTTP_PROXY FREEBSD_CR_SPEC_OTHER]
+      saved = names.to_h { |n| {n, ENV[n]?} }
+      begin
+        names.each { |n| ENV[n] = "x" }
+        FreeBSD::Pkg.sanitize_env!(["PKG_CACHEDIR"])
+        %w[PKG_DBDIR REPOS_DIR ASSUME_ALWAYS_YES PACKAGESITE SSL_NO_VERIFY_PEER SSL_CA_CERT_FILE].each do |n|
+          ENV[n]?.should be_nil
+        end
+        ENV["PKG_CACHEDIR"]?.should eq("x")
+        ENV["HTTP_PROXY"]?.should eq("x")
+        ENV["FREEBSD_CR_SPEC_OTHER"]?.should eq("x")
+      ensure
+        saved.each { |n, v| v ? (ENV[n] = v) : ENV.delete(n) }
+      end
+    end
+  end
 end
