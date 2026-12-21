@@ -158,12 +158,12 @@ module FreeBSD::Privsep
         {% mname = rpc[0]; params = rpc[1]; returns = rpc[2] %}
         {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
         # :nodoc:
-        record {{ mname.camelcase }}Request{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
+        record Rpc{{ mname.camelcase }}Request{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
           include ::FreeBSD::Privsep::Fields
         end
 
         # :nodoc:
-        record {{ mname.camelcase }}Response{% if returns && !rpc[3] %}, value : {{ returns }}{% end %} do
+        record Rpc{{ mname.camelcase }}Response{% if returns && !rpc[3] %}, value : {{ returns }}{% end %} do
           include ::FreeBSD::Privsep::Fields
         end
       {% end %}
@@ -171,7 +171,7 @@ module FreeBSD::Privsep
       {% for ev in events %}
         {% data_params = ev[1].reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
         # :nodoc:
-        record {{ ev[0].camelcase }}Event{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
+        record Rpc{{ ev[0].camelcase }}Event{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
           include ::FreeBSD::Privsep::Fields
         end
       {% end %}
@@ -275,7 +275,7 @@ module FreeBSD::Privsep
             {% for p in fd_params %}
               __fds << ::FreeBSD::Privsep.dup_fd({{ p.var }}.fd)
             {% end %}
-            __req = {{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
+            __req = Rpc{{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
             __payload = ::FreeBSD::Privsep::Codec.encode(__req)
             __frame = begin
               @edge.call({{ mname.stringify }}, __payload, __fds,
@@ -295,7 +295,7 @@ module FreeBSD::Privsep
                   __frame.close_fds
                   raise ::FreeBSD::Privsep::ProtocolError.new("{{ mname }}: expected 1 fd in reply, got #{__frame.fds.size}")
                 end
-                ::FreeBSD::Privsep::Codec.decode(__frame.payload, {{ mname.camelcase }}Response)
+                ::FreeBSD::Privsep::Codec.decode(__frame.payload, Rpc{{ mname.camelcase }}Response)
                 IO::FileDescriptor.new(handle: __frame.fds.first)
               {% else %}
                 unless __frame.fds.empty?
@@ -303,9 +303,9 @@ module FreeBSD::Privsep
                   raise ::FreeBSD::Privsep::ProtocolError.new("{{ mname }}: unexpected fds in reply")
                 end
                 {% if returns %}
-                  ::FreeBSD::Privsep::Codec.decode(__frame.payload, {{ mname.camelcase }}Response).value
+                  ::FreeBSD::Privsep::Codec.decode(__frame.payload, Rpc{{ mname.camelcase }}Response).value
                 {% else %}
-                  ::FreeBSD::Privsep::Codec.decode(__frame.payload, {{ mname.camelcase }}Response)
+                  ::FreeBSD::Privsep::Codec.decode(__frame.payload, Rpc{{ mname.camelcase }}Response)
                   nil
                 {% end %}
               {% end %}
@@ -354,7 +354,7 @@ module FreeBSD::Privsep
                 raise ::FreeBSD::Privsep::ProtocolError.new("event {{ ev[0] }}: expected {{ nfds }} fds, got #{fds.size}")
               end
               __ev = begin
-                ::FreeBSD::Privsep::Codec.decode(payload, {{ ev[0].camelcase }}Event)
+                ::FreeBSD::Privsep::Codec.decode(payload, Rpc{{ ev[0].camelcase }}Event)
               rescue __ex : ::FreeBSD::Privsep::ProtocolError
                 fds.each { |handle| LibC.close(handle) }
                 raise __ex
@@ -402,7 +402,7 @@ module FreeBSD::Privsep
           # Send the `{{ ev[0] }}` event to every connected client.
           def emit_{{ ev[0] }}({% for p in ev[1] %}{{ p.var }} : {{ p.type }}, {% end %}) : Nil
             __fds = [{% for p in fd_params %}::FreeBSD::Privsep.dup_fd({{ p.var }}.fd), {% end %}] of Int32
-            __payload = ::FreeBSD::Privsep::Codec.encode({{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %}))
+            __payload = ::FreeBSD::Privsep::Codec.encode(Rpc{{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %}))
             begin
               broadcast({{ ev[0].stringify }}, __payload, __fds,
                 [{% for p in fd_params %}{{ p.var.stringify }}, {% end %}] of String)
@@ -425,7 +425,7 @@ module FreeBSD::Privsep
                 raise ::FreeBSD::Privsep::ProtocolError.new("{{ mname }}: expected {{ nfds }} fds, got #{fds.size}")
               end
               __req = begin
-                ::FreeBSD::Privsep::Codec.decode(payload, {{ mname.camelcase }}Request)
+                ::FreeBSD::Privsep::Codec.decode(payload, Rpc{{ mname.camelcase }}Request)
               rescue __ex : ::FreeBSD::Privsep::ProtocolError
                 fds.each { |handle| LibC.close(handle) }
                 raise __ex
@@ -450,13 +450,13 @@ module FreeBSD::Privsep
                     end
                   {% end %}
                   ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Reply,
-                    ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new), [__out], ["value"])
+                    ::FreeBSD::Privsep::Codec.encode(Rpc{{ mname.camelcase }}Response.new), [__out], ["value"])
                 {% elsif returns %}
                   ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Reply,
-                    ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new(value: __result)))
+                    ::FreeBSD::Privsep::Codec.encode(Rpc{{ mname.camelcase }}Response.new(value: __result)))
                 {% else %}
                   ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Reply,
-                    ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new))
+                    ::FreeBSD::Privsep::Codec.encode(Rpc{{ mname.camelcase }}Response.new))
                 {% end %}
               rescue __ex
                 # Anything the handler raises is the handler's failure, never

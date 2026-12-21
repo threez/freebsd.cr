@@ -30,10 +30,10 @@ module FreeBSD
       end
     end
 
-    # True when *text* looks like a crypt hash (`$id$...`), as nuageinit
+    # True when *text* looks like a crypt hash (`$id$...`, with the crypt(3) salt alphabet and an optional `rounds=N`), as nuageinit
     # decides for `chpasswd` list entries.
     def self.hash?(text : String) : Bool
-      text.matches?(/\A\$\d+\$\w+\$/)
+      text.matches?(/\A\$\d+\$(rounds=\d+\$)?[.\/\w-]+\$/)
     end
 
     # The raw crypt(3) call with a full *setting* (`$6$salt`, ...).

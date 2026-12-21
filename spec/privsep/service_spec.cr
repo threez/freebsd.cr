@@ -202,7 +202,7 @@ describe "FreeBSD::Privsep.service" do
       with_trap_capture do |traps|
         kms = kms_pair
         _reader, writer = IO.pipe
-        payload = FreeBSD::Privsep::Codec.encode(SpecKMS::PingRequest.new)
+        payload = FreeBSD::Privsep::Codec.encode(SpecKMS::RpcPingRequest.new)
         expect_raises(FreeBSD::Privsep::PeerGoneError) do
           kms.edge.call("ping", payload, [FreeBSD::Privsep.dup_fd(writer.fd)])
         end

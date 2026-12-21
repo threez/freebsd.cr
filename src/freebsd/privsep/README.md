@@ -66,7 +66,7 @@ Directives:
   class name, so an exception message can never leak a secret by accident.
 
 Argument and return types (see "Types" below): `Bool`, integers (signed too),
-`Float64`, `String`, `Bytes`, enums, `Time`, `Array(T)`, `Hash(String, T)`,
+`Float64`, `String`, `Bytes`, enums, `Time`, `Array(T)`, `Tuple`, `Hash(String, T)`,
 records including `Privsep::Fields`, their nilable versions, and
 `IO::FileDescriptor` (passed as a real descriptor via `SCM_RIGHTS`; the
 sender keeps its own copy). The receiving side owns a descriptor it is
@@ -118,10 +118,10 @@ by the suffix of the written name. Argument names may not start with `_`
 | `UInt8..UInt64` | number (checked on read: out of range is a trap) |
 | `Int8..Int64` | number, two's complement in 64 bits (checked on read) |
 | `Float64` | number holding the IEEE 754 bits (libnv has no floating point) |
-| `String`, `Bytes` | string / binary |
+| `String`, `Bytes` | string / binary (an empty `Bytes` is an empty nested nvlist: libnv has no zero-length binary) |
 | enums | the member **name** as a string (an unknown name is a trap; names survive reordering, values are not part of the contract) |
 | `Time` | nested nvlist `{sec: Int64 UTC epoch seconds, nsec: 0..999999999}` |
-| `Array(T)` | nested nvlist with keys `"0"`, `"1"`, … |
+| `Array(T)`, `Tuple` | nested nvlist with keys `"0"`, `"1"`, … |
 | `Hash(String, T)` | nested nvlist, one key per entry |
 | records with `include FreeBSD::Privsep::Fields` (or `NVList::Serializable`, which has fewer types) | nested nvlist, one key per field |
 | `T?` of all of these | the key or a null; `nil` is absent/null |
@@ -483,3 +483,13 @@ complete frontend/kms program.
 ## Security
 
 Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).
+
+## Generated types and restarts
+
+For each rpc `foo` the `service` macro defines `Api::RpcFooRequest` and `Api::RpcFooResponse`
+(events: `Api::RpcBarEvent`). The `Rpc` prefix keeps them from shadowing your own types
+(an rpc `create` and your own `CreateRequest` do not clash).
+
+After a protocol change a client refuses an old daemon with a trap
+`peer serves API <hash>, expected <hash>`. When a deploy restarts daemon and client, stop the
+daemon completely first: an `rc.d` `stop` can return while the old process is still shutting down.

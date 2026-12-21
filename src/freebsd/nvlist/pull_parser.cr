@@ -49,6 +49,15 @@ module FreeBSD::NVList
       {% end %}
     end
 
+    # True if the key exists and holds a nested nvlist.
+    def nvlist?(key : String) : Bool
+      {% if flag?(:freebsd) || flag?(:dragonfly) %}
+        LibNv.nvlist_exists_type(@nvl, key, NV_TYPE_NVLIST)
+      {% else %}
+        false
+      {% end %}
+    end
+
     # True if the key exists and holds an nvlist null value.
     def null?(key : String) : Bool
       {% if flag?(:freebsd) || flag?(:dragonfly) %}
