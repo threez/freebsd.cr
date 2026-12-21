@@ -114,7 +114,7 @@ module FreeBSD::PF
       builder.number("ridentifier", @ridentifier.to_u64)
       builder.number("nr", 0_u64)
       builder.bool("quick", @quick)
-      builder.string("ifname", @interface || "")
+      PF.nv_string(builder, "ifname", @interface || "")
       builder.bool("ifnot", @interface_negated)
       builder.number("direction", @direction.value.to_u64)
       builder.number("proto", @proto.to_u64)
@@ -135,12 +135,12 @@ module FreeBSD::PF
         end
       end
       if tagged = @tagged
-        builder.string("match_tagname", tagged)
+        PF.nv_string(builder, "match_tagname", tagged)
         builder.bool("match_tag_not", @tagged_negated)
       end
-      builder.string("qname", "")
-      builder.string("tagname", @tag || "")
-      builder.string("bridge_to", @bridge_to || "")
+      PF.nv_string(builder, "qname", "")
+      PF.nv_string(builder, "tagname", @tag || "")
+      PF.nv_string(builder, "bridge_to", @bridge_to || "")
       builder.number("dnpipe", (@dummynet.try(&.number) || 0_u16).to_u64)
       builder.number("dnflags", (@dummynet.try(&.flags) || 0_u32).to_u64)
       builder.number("action", @action.value.to_u64)
@@ -265,7 +265,7 @@ module FreeBSD::PF
     input = NVList::Builder.new
     count = ticket = 0_u64
     begin
-      input.string("anchor", anchor)
+      PF.nv_string(input, "anchor", anchor)
       nv_ioctl("DIOCGETETHRULES", IOC::DIOCGETETHRULES, input) do |reply|
         count = reply.read_number?("nr") || 0_u64
         ticket = reply.read_number?("ticket") || 0_u64
@@ -279,7 +279,7 @@ module FreeBSD::PF
     Array(EtherRule).new(count) do |index|
       request = NVList::Builder.new
       begin
-        request.string("anchor", anchor)
+        PF.nv_string(request, "anchor", anchor)
         request.number("ticket", ticket)
         request.number("nr", index.to_u64)
         request.bool("clear", true) if clear_counters

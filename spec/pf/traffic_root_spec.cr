@@ -12,7 +12,7 @@ private def with_pf_running(&)
   begin
     yield
   ensure
-    FreeBSD::PF.flush("")
+    FreeBSD::PF.flush("", main: true)
     FreeBSD::PF.disable unless was_running
   end
 end

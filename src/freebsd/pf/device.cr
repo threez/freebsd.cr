@@ -16,7 +16,10 @@ module FreeBSD::PF
   end
 
   # Closes the process-wide `/dev/pf` descriptor. The next call opens it
-  # again. Useful before dropping privileges.
+  # again. Call it before dropping privileges or forking a worker that must
+  # not change the firewall: the descriptor is inherited across `fork` (only
+  # `exec` closes it), and an unprivileged process holding it can still issue
+  # pf ioctls.
   def self.close : Nil
     @@device_lock.synchronize do
       if fd = @@fd
@@ -124,6 +127,84 @@ module FreeBSD::PF
     target.clear(capacity)
     target.copy_from(value.to_unsafe, value.bytesize)
   end
+
+  # :nodoc:
+  # Raises `InvalidError` when `value` contains a NUL byte. The kernel and
+  # libnv read C strings and stop at the NUL, so the value the caller checked
+  # (its full `bytesize`) would differ from the one pf uses.
+  def self.check_text!(value : String, what : String) : String
+    if value.includes?('\0')
+      raise InvalidError.new("name", "#{what} contains a NUL byte: #{value.inspect}")
+    end
+    value
+  end
+
+  # :nodoc:
+  # Adds a string to an nvlist after `check_text!`.
+  def self.nv_string(builder : NVList::Builder, key : String, value : String) : Nil
+    check_text!(value, key)
+    builder.string(key, value)
+  end
+
+  # :nodoc:
+  # The reason `name` is not a usable anchor path, or nil. Anchor paths are
+  # components separated by single '/'; empty, `.` and `..` components, a
+  # leading '/' and NUL are refused, so a name cannot climb out of the
+  # subtree it is meant for. `wildcard` allows a final `*` component
+  # (`"myapp/*"`, anchor calls only); `allow_empty` accepts "" (the main
+  # rule set).
+  def self.anchor_problem(name : String, allow_empty : Bool = false, wildcard : Bool = false) : String?
+    return allow_empty ? nil : "is empty" if name.empty?
+    return "contains a NUL byte" if name.includes?('\0')
+    return "is too long" if name.bytesize >= LibPF::MAXPATHLEN
+    return "starts with '/'" if name.starts_with?('/')
+    parts = name.split('/', remove_empty: false)
+    parts.each_with_index do |part, index|
+      reason = anchor_part_problem(part, wildcard && index == parts.size - 1)
+      return reason if reason
+    end
+    nil
+  end
+
+  private def self.anchor_part_problem(part : String, wildcard_ok : Bool) : String?
+    return "has an empty component" if part.empty?
+    return "has a '#{part}' component" if part == "." || part == ".."
+    "has a '*' inside the path" if part.includes?('*') && !(wildcard_ok && part == "*")
+  end
+
+  # :nodoc:
+  # Raises `InvalidError` for an anchor path `anchor_problem` refuses.
+  def self.check_anchor!(name : String, allow_empty : Bool = false, wildcard : Bool = false) : String
+    if reason = anchor_problem(name, allow_empty, wildcard)
+      raise InvalidError.new("anchor", "anchor #{name.inspect} #{reason}")
+    end
+    name
+  end
+
+  # Upper bound for the buffers sized from kernel-reported counts.
+  MAX_FETCH_BYTES = 256_i64 * 1024 * 1024
+  # How often a fetch retries while the kernel list keeps growing.
+  MAX_FETCH_ROUNDS = 8
+
+  # :nodoc:
+  # The next capacity for a list fetch that came back too small, or raises
+  # `SystemError` when it would pass `MAX_FETCH_BYTES` or the round limit.
+  def self.grow_capacity(op : String, reported : Int, element_size : Int, round : Int) : Int32
+    capacity = reported.to_i64 + 16
+    if round >= MAX_FETCH_ROUNDS || capacity * element_size > MAX_FETCH_BYTES
+      raise SystemError.new(op, "#{op}: the list is too large or keeps growing (#{reported} entries)")
+    end
+    capacity.to_i32
+  end
+
+  # :nodoc:
+  # Serializes the non-reentrant `getproto*`/`getserv*` lookups, which return
+  # pointers into static buffers.
+  def self.netdb_lock : Mutex
+    @@netdb_lock
+  end
+
+  @@netdb_lock = Mutex.new
 
   # :nodoc:
   def self.read_name(chars : UInt8*, capacity : Int) : String

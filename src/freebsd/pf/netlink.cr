@@ -48,6 +48,7 @@ module FreeBSD::PF
     end
 
     def self.attr_string(io : IO, type : Int, value : String) : Nil
+      PF.check_text!(value, "netlink attribute #{type}")
       FreeBSD::Netlink.attr_string(io, type, value)
     end
 

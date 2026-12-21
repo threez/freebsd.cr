@@ -56,7 +56,7 @@ describe "FreeBSD::Netgraph with jails and pf (root)" do
       ping?("10.198.0.2").should be_true
     ensure
       FreeBSD::PF.flush("#{anchor}/icmp") rescue nil
-      FreeBSD::PF.flush("") rescue nil
+      FreeBSD::PF.flush("", main: true) rescue nil
       FreeBSD::PF.disable unless pf_was_running rescue nil
       FreeBSD::Net.reclaim(jail_if, jail) rescue nil
       jail.remove

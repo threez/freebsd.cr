@@ -129,4 +129,11 @@ describe FreeBSD::Sysctl do
     S::Kind::String.integer?.should be_false
     S::Kind::S8.integer?.should be_true
   end
+
+  it "refuses a string with a NUL byte before writing (PF-10)" do
+    {% unless flag?(:freebsd) %}
+      pending!("FreeBSD only")
+    {% end %}
+    expect_raises(S::InvalidError, /NUL/) { S.set("kern.domainname", "a\0b") }
+  end
 end

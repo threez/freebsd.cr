@@ -127,7 +127,7 @@ begin
     jail.unthrottle
   end
 ensure
-  FreeBSD::PF.flush("") if main_ruleset_installed
+  FreeBSD::PF.flush("", main: true) if main_ruleset_installed
   FreeBSD::PF.disable unless pf_was_running
   host_side.destroy rescue nil
 end

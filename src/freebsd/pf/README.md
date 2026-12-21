@@ -161,7 +161,20 @@ FreeBSD::PF.rules("myapp", clear_counters: true)
 FreeBSD::PF.anchors("myapp")                # child anchors
 FreeBSD::PF.anchor_paths                    # every anchor, recursively
 FreeBSD::PF.flush("myapp", tables: true)    # remove the anchor's rules (and tables)
+FreeBSD::PF.flush("", main: true)           # the whole firewall: needs main: true
 ```
+
+Anchor names are checked before anything reaches the kernel: no NUL, no
+empty, `.` or `..` component, no leading `/`. `PF.flush` requires an anchor
+and refuses `""` (the main rule set) unless you pass `main: true`. NUL bytes
+in interface, table, tag, label and anchor names are refused too (the kernel
+would read only up to the NUL).
+
+`/dev/pf` stays open in the process after the first call. Call `PF.close`
+before `fork` or a privilege drop if the child must not be able to change
+the firewall, and do all pf work before `Capsicum.enter` (the device cannot
+be opened in capability mode). If a transaction fails and its rollback fails
+too, the raised error carries `rollback_errno`.
 
 `Rule#to_s` prints a rule exactly like `pfctl -sr` / `-sn`, and the specs
 check this against pfctl. One difference: `to_s` includes per-rule
