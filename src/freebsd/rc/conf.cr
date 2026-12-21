@@ -49,13 +49,45 @@ module FreeBSD::RC
       end
     end
 
+    # The directories an rc.conf edit may reach, as open descriptors instead
+    # of a root path: `etc` is the target's `/etc` and `local_etc` its
+    # `/usr/local/etc`. Pass it as `root:` and every file is looked up below
+    # one of the two with `openat(2)` (`SafeFS`), never by path, so a process
+    # in Capsicum capability mode can use it, and nothing outside the two
+    # directories is reachable (a file elsewhere reads as missing, writing it
+    # raises `InvalidNameError`). Symlinks are never followed, as with a
+    # non-host root. The descriptors are not closed.
+    #
+    # ```
+    # roots = FreeBSD::RC::Conf::Roots.new(etc_fd, local_etc_fd)
+    # FreeBSD::RC::Conf.set("sshd_enable", "YES", root: roots)
+    # ```
+    struct Roots
+      getter etc : Int32
+      getter local_etc : Int32?
+
+      def initialize(@etc : Int32, @local_etc : Int32? = nil)
+      end
+
+      # The descriptor and the path below it for the absolute *file*, nil
+      # when it is in neither directory.
+      def locate(file : String) : {Int32, String}?
+        parts = SafeFS.components(file)
+        if parts.size > 1 && parts[0] == "etc"
+          {@etc, parts[1..].join('/')}
+        elsif parts.size > 3 && parts[0, 3] == ["usr", "local", "etc"] && (local = @local_etc)
+          {local, parts[3..].join('/')}
+        end
+      end
+    end
+
     NAME_RE = /\A[A-Za-z_][A-Za-z0-9_]*\z/
     LINE_RE = /\A[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)(\+?)=/
 
     # The value of *name* in rc.conf file *file* (under *root*) alone:
     # nil when unset or the file is missing. Use `lookup` for the value
     # rc.subr would see.
-    def self.get(name : String, file : String = DEFAULT_FILE, root : String = "/") : String?
+    def self.get(name : String, file : String = DEFAULT_FILE, root : String | Roots = "/") : String?
       check_name(name)
       read(file, root)[name]?
     end
@@ -67,7 +99,7 @@ module FreeBSD::RC
     # directories are created) and it is replaced atomically.
     #
     # With `service:` the file is `/etc/rc.conf.d/<service>`.
-    def self.set(name : String, value : String, file : String = DEFAULT_FILE, root : String = "/", service : String? = nil) : Bool
+    def self.set(name : String, value : String, file : String = DEFAULT_FILE, root : String | Roots = "/", service : String? = nil) : Bool
       check_name(name)
       raise InvalidNameError.new("rc.conf value for #{name} contains a NUL byte") if value.includes?('\0')
       path = resolve(file, root, service)
@@ -87,7 +119,7 @@ module FreeBSD::RC
 
     # Removes every assignment of *name* from *file*. Returns true when
     # something was removed.
-    def self.delete(name : String, file : String = DEFAULT_FILE, root : String = "/", service : String? = nil) : Bool
+    def self.delete(name : String, file : String = DEFAULT_FILE, root : String | Roots = "/", service : String? = nil) : Bool
       check_name(name)
       path = resolve(file, root, service)
       text = read_text(path, root) || (return false)
@@ -97,7 +129,7 @@ module FreeBSD::RC
     end
 
     # The effective variables of one file.
-    def self.read(file : String = DEFAULT_FILE, root : String = "/") : Hash(String, String)
+    def self.read(file : String = DEFAULT_FILE, root : String | Roots = "/") : Hash(String, String)
       text = read_text(file, root) || (return {} of String => String)
       apply(parse(text), {} of String => String)
     end
@@ -107,7 +139,7 @@ module FreeBSD::RC
     # (`/etc/rc.conf`, `/etc/rc.conf.local`) and, with *service*,
     # `rc.conf.d/<service>` in `/etc` and the `local_startup` directories
     # (a file, or a directory of files).
-    def self.load(root : String = "/", service : String? = nil) : Hash(String, String)
+    def self.load(root : String | Roots = "/", service : String? = nil) : Hash(String, String)
       vars = read(DEFAULTS_FILE, root)
       files = (vars["rc_conf_files"]? || DEFAULT_FILES).split
       files.each { |file| apply_file(vars, file, root) }
@@ -130,7 +162,7 @@ module FreeBSD::RC
     end
 
     # The effective value of *name* (see `load`).
-    def self.lookup(name : String, root : String = "/", service : String? = nil) : String?
+    def self.lookup(name : String, root : String | Roots = "/", service : String? = nil) : String?
       check_name(name)
       load(root, service)[name]?
     end
@@ -145,7 +177,7 @@ module FreeBSD::RC
     # True when *rcvar* (default `<service>_enable`) is `YES`, `TRUE`, `ON`
     # or `1`, in any case, in the rc.conf files or the service's rc.conf.d
     # file under *root*.
-    def self.enabled?(service : String, root : String = "/", rcvar : String? = nil) : Bool
+    def self.enabled?(service : String, root : String | Roots = "/", rcvar : String? = nil) : Bool
       var = rcvar || self.rcvar(service)
       truthy?(lookup(var, root, service))
     end
@@ -263,7 +295,7 @@ module FreeBSD::RC
       vars
     end
 
-    private def self.apply_file(vars : Hash(String, String), file : String, root : String) : Nil
+    private def self.apply_file(vars : Hash(String, String), file : String, root : String | Roots) : Nil
       text = read_text(file, root)
       apply(parse(text), vars) if text
     end
@@ -282,12 +314,35 @@ module FreeBSD::RC
       end
     end
 
-    private def self.write(file : String, root : String, content : String) : Bool
+    private def self.write(file : String, root : String | Roots, content : String) : Bool
       check_file!(file)
-      if root == "/"
+      if root.is_a?(Roots)
+        write_at(file, root, content)
+      elsif root == "/"
         AtomicFile.write_if_changed(file, content, follow_symlinks: true, create_parents: true)
       else
         AtomicFile.write_if_changed(file, content, root: root, create_parents: true)
+      end
+    end
+
+    # `AtomicFile.write_if_changed` through the directory descriptors of
+    # *roots* (same guarantees: exclusive temporary file, fchmod/fchown through
+    # the descriptor, fsync, rename; an existing file keeps its mode and owner).
+    private def self.write_at(file : String, roots : Roots, content : String) : Bool
+      dir_fd, relative = roots.locate(file) || raise InvalidNameError.new("rc.conf file #{file.inspect} is not below /etc or /usr/local/etc")
+      SafeFS.with_parent_at(dir_fd, relative, create: true) do |dir, name|
+        existing = SafeFS.lstat(dir, name)
+        if existing
+          raise SafeFS::SymlinkError.new("#{file.inspect} is a symlink") if SafeFS.symlink?(existing)
+          raise SafeFS::NotRegularError.new("#{file.inspect} is not a regular file") unless SafeFS.regular?(existing)
+          if existing.st_size == content.bytesize
+            next false if SafeFS.read_file_at(dir_fd, relative, max: content.bytesize + 1) == content
+          end
+        end
+        mode = existing ? (existing.st_mode & 0o7777).to_i32 : 0o644
+        owner = existing ? {existing.st_uid.to_i, existing.st_gid.to_i} : nil
+        SafeFS.replace_file(dir, name, content.to_slice, mode: mode, owner: owner)
+        true
       end
     end
 
@@ -304,9 +359,12 @@ module FreeBSD::RC
     # is missing or not a regular file; `SafeFS::SymlinkError` for a symlink
     # below a non-host root, `SafeFS::TooLargeError` above *max* bytes.
     # :nodoc:
-    def self.read_text(file : String, root : String = "/", max : Int = MAX_FILE) : String?
+    def self.read_text(file : String, root : String | Roots = "/", max : Int = MAX_FILE) : String?
       check_file!(file)
-      if root == "/"
+      if root.is_a?(Roots)
+        located = root.locate(file) || return
+        SafeFS.read_file_at(located[0], located[1], max: max)
+      elsif root == "/"
         SafeFS.read_file(nil, host_file(file), max: max)
       else
         SafeFS.read_file(root, file, max: max)
@@ -321,32 +379,42 @@ module FreeBSD::RC
     # `:file`, `:dir` or nil for *file* below *root* (a symlink counts as a
     # file below a non-host root, so that reading it fails closed).
     # :nodoc:
-    def self.entry_kind(file : String, root : String = "/") : Symbol?
+    def self.entry_kind(file : String, root : String | Roots = "/") : Symbol?
       check_file!(file)
       if root == "/"
         info = File.info?(file)
         return unless info
         return info.directory? ? :dir : (info.file? ? :file : nil)
       end
-      SafeFS.with_parent(root, file) do |dir, name|
-        stat = SafeFS.lstat(dir, name)
-        next unless stat
-        if SafeFS.directory?(stat)
-          :dir
-        elsif SafeFS.regular?(stat) || SafeFS.symlink?(stat)
-          :file
-        end
+      if root.is_a?(Roots)
+        located = root.locate(file) || return
+        return SafeFS.with_parent_at(located[0], located[1]) { |dir, name| kind_of(dir, name) }
       end
+      SafeFS.with_parent(root, file) { |dir, name| kind_of(dir, name) }
     rescue ex : SafeFS::Error
       raise ex unless missing?(ex)
       nil
     end
 
+    private def self.kind_of(dir : Int32, name : String) : Symbol?
+      stat = SafeFS.lstat(dir, name)
+      return unless stat
+      if SafeFS.directory?(stat)
+        :dir
+      elsif SafeFS.regular?(stat) || SafeFS.symlink?(stat)
+        :file
+      end
+    end
+
     # The entry names of directory *file* below *root*.
     # :nodoc:
-    def self.children(file : String, root : String = "/") : Array(String)
+    def self.children(file : String, root : String | Roots = "/") : Array(String)
       check_file!(file)
       return Dir.children(file) if root == "/"
+      if root.is_a?(Roots)
+        located = root.locate(file) || return [] of String
+        return SafeFS.list_at(located[0], located[1])
+      end
       root_fd = SafeFS.open_dir(root)
       begin
         fd = SafeFS.walk(root_fd, SafeFS.components(file))
@@ -388,7 +456,7 @@ module FreeBSD::RC
       raw.gsub("${_localbase}", "/usr/local").gsub("$_localbase", "/usr/local").split
     end
 
-    private def self.resolve(file : String, root : String, service : String?) : String
+    private def self.resolve(file : String, root : String | Roots, service : String?) : String
       if service
         check_service(service)
         File.join("/etc", CONF_D, service)
