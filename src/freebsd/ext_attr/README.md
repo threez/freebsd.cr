@@ -71,7 +71,7 @@ following a symlink, and use the descriptor form:
 ```crystal
 file = FreeBSD::SafeFS.open_beneath("/mnt/guest", "etc/rc.conf")
 begin
-  FreeBSD::ExtAttr.get(file, "user.note")
+  FreeBSD::ExtAttr.get(file, :user, "note")
 ensure
   file.close
 end
