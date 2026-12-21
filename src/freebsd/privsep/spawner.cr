@@ -74,6 +74,10 @@ module FreeBSD::Privsep::Graph
             LibC.setproctitle("%s", "spawner".to_unsafe) # "<progname>: spawner"
           {% end %}
           ::FreeBSD::Privsep.harden! rescue nil
+          # Children are reaped through their descriptors; an ignored SIGCHLD
+          # inherited from the launcher would hide that (the kernel would reap
+          # them behind our back) and is not ours to depend on.
+          LibC.signal(LibC::SIGCHLD, LibC::SIG_DFL)
           serve(sockets[1], argc, argv, entries)
         end
         LibC.close(sockets[1])
@@ -177,7 +181,7 @@ module FreeBSD::Privsep::Graph
             pair = uninitialized LibC::Int[2]
             if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_SEQPACKET | LibC::SOCK_CLOEXEC, 0, pair) == 0
               pd_fd = 0
-              pid = LibPdfork.pdfork(pointerof(pd_fd), LibPdfork::PD_CLOEXEC)
+              pid = LibPdfork.pdfork(pointerof(pd_fd), LibPdfork::PD_CLOEXEC | LibPdfork::PD_NOWAITPID)
               if pid == 0
                 if pair[1] == RESPAWN_FD
                   LibC.fcntl(RESPAWN_FD, LibC::F_SETFD, 0)

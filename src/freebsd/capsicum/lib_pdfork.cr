@@ -8,6 +8,10 @@
     # pdfork(2) flags
     PD_DAEMON  = 0x01
     PD_CLOEXEC = 0x02
+    # Reap the child when the last process descriptor closes, without a
+    # `waitpid` by its parent (otherwise the zombie stays until the parent
+    # waits for the pid, which a process that only holds descriptors never does).
+    PD_NOWAITPID = 0x04
 
     fun pdfork(fdp : Int32*, flags : Int32) : LibC::PidT
     fun pdgetpid(fd : Int32, pidp : LibC::PidT*) : Int32

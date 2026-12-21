@@ -80,6 +80,32 @@ describe "privsep restartable process" do
     output.should contain("abuse too-soon: spawner refused: restarted too soon")
   end
 
+  it_on_capsicum "reaps every restarted process (no zombies under the spawner)" do
+    run_restart("plain") # builds the fixture
+    process = Process.new(RESTART_BIN, ["stay"], output: Process::Redirect::Pipe, error: Process::Redirect::Inherit)
+    begin
+      process.output.gets.to_s.should contain("attempt=1")
+      process.output.gets.should eq("ready")
+      title = File.basename(RESTART_BIN)
+      3.times do |round|
+        Process.run("pkill", ["-KILL", "-f", "#{title}: web"])
+        process.output.gets.to_s.should contain("attempt=#{round + 2}") # started again
+      end
+      sleep 500.milliseconds
+      found = IO::Memory.new
+      Process.run("pgrep", ["-f", "#{title}: spawner"], output: found) # (no shell: it would match itself)
+      spawner = found.to_s.lines.first?.to_s.strip
+      spawner.should_not be_empty
+      listing = IO::Memory.new
+      Process.run("ps", ["-ax", "-o", "ppid=", "-o", "stat="], output: listing)
+      zombies = listing.to_s.lines.count { |line| (cols = line.split).size == 2 && cols[0] == spawner && cols[1].starts_with?('Z') }
+      zombies.should eq(0)
+    ensure
+      process.terminate rescue nil
+      process.wait rescue nil
+    end
+  end
+
   it_on_capsicum "leaves no process behind" do
     run_restart("crash")
     sleep 300.milliseconds

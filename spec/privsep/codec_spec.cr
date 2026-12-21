@@ -59,7 +59,7 @@ module PrivspecNs
     end
 
     def nested(rows : Array(Array(Int16))) : Int64
-      rows.sum { |row| row.sum(&.to_i64) }
+      rows.sum(&.sum(&.to_i64))
     end
 
     def denied(what : String) : Nil

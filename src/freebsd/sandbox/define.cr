@@ -4,14 +4,18 @@ require "openssl"
 
 module FreeBSD::Sandbox
   # Default Capsicum rights applied to a `bind` listener fd when the directive
-  # gives no explicit `rights:`. This is the minimal set that keeps Crystal's
-  # event-loop `accept` working under `cap_enter`: `accept`/`listen` for the
-  # socket op, `getsockname`/`getsockopt` for address/option queries the stdlib
-  # makes, `event` + `fcntl` for the kqueue registration and non-blocking flag
-  # management the fiber scheduler performs on the fd. Override per-directive
-  # with `rights: [...]`, or skip limiting with `rights: false`.
+  # gives no explicit `rights:`. `accept`/`listen` for the socket op,
+  # `getsockname`/`getsockopt` for the address/option queries the stdlib makes,
+  # `event` + `fcntl` for the kqueue registration and non-blocking flag
+  # management of the fiber scheduler. **A socket returned by `accept` carries
+  # the rights of the listener**, so the data-transfer rights an accepted
+  # connection needs are in the set as well: `read`/`write` (`recv`/`send`),
+  # `shutdown`, `getpeername` and `setsockopt` (`TCP_NODELAY`, keepalive).
+  # Override per-directive with `rights: [...]` (which then also decides what
+  # accepted connections may do), or skip limiting with `rights: false`.
   DEFAULT_LISTENER_RIGHTS = [
     :accept, :listen, :getsockname, :getsockopt, :event, :fcntl,
+    :read, :write, :shutdown, :getpeername, :setsockopt,
   ] of Symbol | ::FreeBSD::Capsicum::Capability::Right
 
   # Shape shared by every shard (`kms`, `txmail`, …) that accepts an
@@ -175,7 +179,8 @@ module FreeBSD::Sandbox
   # - `bind name, host, port, rights: [...]?` — privileged `TCPServer`;
   #   `Sandbox.<name> : TCPServer`. The listener fd is rights-limited before
   #   `cap_enter`: `rights:` overrides, `rights: false` skips, and when omitted
-  #   `DEFAULT_LISTENER_RIGHTS` (a known-good accept/event-loop set) is applied.
+  #   `DEFAULT_LISTENER_RIGHTS` (accept/event-loop plus the data-transfer rights that
+  #   accepted connections inherit) is applied.
   #   Always binds before any `net`/`connect_dns` policy is installed
   #   (phase 2a, see above) no matter where `bind` appears in the block — a
   #   `net`/`connect_dns` policy is never permissive enough to allow this bind

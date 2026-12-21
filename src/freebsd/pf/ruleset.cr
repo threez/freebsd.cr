@@ -188,14 +188,14 @@ module FreeBSD::PF
     private def run_on_device(anchor : String, definition : Definition) : Nil
       plan = [] of {String, Definition}
       collect(anchor, definition, plan)
-      plan.each do |(path, d)|
+      plan.each do |(path, scoped)|
         RULESETS.each { |set| element(set.value.to_i32, path) }
         element(K::PF_RULESET_ETH, path)
-        element(K::PF_RULESET_TABLE, path) unless d.tables.empty?
+        element(K::PF_RULESET_TABLE, path) unless scoped.tables.empty?
       end
       PF.ioctl("DIOCXBEGIN", IOC::DIOCXBEGIN, trans_pointer)
       begin
-        plan.each { |(path, d)| fill(path, d) }
+        plan.each { |(path, scoped)| fill(path, scoped) }
         PF.ioctl("DIOCXCOMMIT", IOC::DIOCXCOMMIT, trans_pointer)
       rescue ex
         # The original failure is what the caller needs; a failed rollback

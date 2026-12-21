@@ -61,7 +61,7 @@ module FreeBSD::Jail
     end
 
     private def close_pipes : Nil
-      {@input, @output, @error}.each { |io| io.try &.close }
+      {@input, @output, @error}.each(&.try(&.close))
     end
   end
 
