@@ -178,10 +178,12 @@ module FreeBSD::Capsicum
   # client. Return 0 from the block after `previous_def` returns.
   #
   # When `daemon` is true the descriptor will NOT signal-kill the child on
-  # close, mirroring `PD_DAEMON`. When `cloexec` is true the descriptor is
-  # `O_CLOEXEC` (`PD_CLOEXEC`).
+  # close, mirroring `PD_DAEMON`. When `cloexec` is true (the default) the
+  # descriptor is `O_CLOEXEC` (`PD_CLOEXEC`), so a program run with
+  # `Process.run`/`exec` cannot inherit it and `pdkill` the child; pass
+  # `cloexec: false` to hand the descriptor to an exec'd program.
   def self.pdfork(daemon : Bool = false,
-                  cloexec : Bool = false,
+                  cloexec : Bool = true,
                   & : -> Int32) : ProcessDescriptor
     # `preview_mt` was how multithreading used to be opted into; it's now the
     # default (and deprecated) and `without_mt` is how single-threaded mode is

@@ -90,7 +90,7 @@ it ran after policy installation.
 - `connect_dns host, ports` / `connect_dns({host => ports, …})` — shorthand
   for the "let me reach these hosts" `system.net` policy (resolve + connect).
   `ports` is an `Int`/`String` or array (`connect_dns "example.com", [80, 443]`).
-- `pwd { |s| ... }`, `grp { |s| ... }`, `sysctl { |s| ... }` — lookups.
+- `pwd { |s| s.limit_users(...) }`, `grp { |s| s.limit_groups(...) }`, `sysctl { |s| s.limit({...}) }` — lookups. The block must narrow the service (default-deny): a service left unlimited raises at startup. Pass `unrestricted: true` (e.g. `pwd unrestricted: true`) to accept the whole user/group database or every sysctl (read and write).
 - `tz_data` — prime the local timezone (`/etc/localtime`) before cap_enter so
   `Time.local` keeps working in the sandbox. No arguments. Idempotent
   shorthand for `Sandbox.prime_tz_data!` — call that directly instead if

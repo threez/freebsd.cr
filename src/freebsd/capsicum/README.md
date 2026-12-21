@@ -157,7 +157,7 @@ pd.close                        # SIGKILL + reap (unless created with daemon: tr
 
 `pdfork` options:
 - `daemon: true` — the fd will NOT signal-kill the child on close (`PD_DAEMON`)
-- `cloexec: true` — the fd is `O_CLOEXEC` (`PD_CLOEXEC`)
+- `cloexec: true` (the default) — the fd is `O_CLOEXEC` (`PD_CLOEXEC`); pass `false` to hand it to an exec'd program
 
 Exceptions raised inside the child block are caught and logged to stderr; the
 child exits with status 1 rather than escaping.
@@ -165,6 +165,17 @@ child exits with status 1 rather than escaping.
 > **Note:** `pd.wait` uses `kqueue` + `EVFILT_PROCDESC`/`NOTE_EXIT` and
 > cooperatively yields the OS thread via `Fiber.syscall`, so other fibers
 > continue to run while waiting for the child.
+
+## Paths below a directory descriptor
+
+`Directory#open_fd`/`open`/`open_io`, `info?`, `exists?`, `delete` and
+`opendir_at` open names beneath a pre-opened directory fd with
+`O_RESOLVE_BENEATH`, so `..` and absolute paths cannot leave it. That does not
+stop a *symlink or hard link inside* the directory: for writes into a directory
+other users can write to pass `nofollow: true` (`O_NOFOLLOW`) and, for a name
+that must be new, `exclusive: true` (`O_EXCL`). A path with a NUL byte raises
+`ArgumentError` (the kernel would truncate it after the caller's checks).
+Hard links are not detected.
 
 ## What's covered
 

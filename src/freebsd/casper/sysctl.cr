@@ -95,6 +95,7 @@ module FreeBSD::Casper
         if LibCapSysctl.cap_sysctl_limit(limit) != 0
           raise ::FreeBSD::Capsicum::Error.from_errno("cap_sysctl_limit")
         end
+        mark_limited!
       {% else %}
         raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
       {% end %}
@@ -145,14 +146,22 @@ module FreeBSD::Casper
   # FreeBSD::Capsicum.sandbox!
   # FreeBSD::Casper.sysctl?.try(&.get_string("kern.ostype")) # => "FreeBSD"
   # ```
-  macro register_sysctl(&block)
+  macro register_sysctl(unrestricted = false, &block)
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
       # Plain top-level install (runtime up); no main_user_code override. See net.cr.
+      {% if !block && !unrestricted %}
+        {% raise "register_sysctl: pass a block that calls limit to narrow the service, or `unrestricted: true` to install it unrestricted" %}
+      {% end %}
       _chan    = FreeBSD::Casper::Channel.open
       _sysctl  = _chan.sysctl
       {% if block %}
         {{ block.args[0].id }} = _sysctl
         {{ block.body }}
+      {% end %}
+      {% unless unrestricted %}
+        unless _sysctl.limited?
+          raise FreeBSD::Capsicum::Error.new("register_sysctl: the service is unrestricted; call limit in the block (or pass `unrestricted: true`)")
+        end
       {% end %}
       _chan.close
       FreeBSD::Casper.install_sysctl(_sysctl)

@@ -105,6 +105,7 @@ module FreeBSD::Casper
         if rc != 0
           raise ::FreeBSD::Capsicum::Error.from_errno("cap_pwd_limit_users")
         end
+        mark_limited!
       {% else %}
         raise ::FreeBSD::Capsicum::UnsupportedPlatformError.new
       {% end %}
@@ -169,14 +170,22 @@ module FreeBSD::Casper
   # FreeBSD::Capsicum.sandbox!
   # FreeBSD::Casper.pwd?.try(&.getpwnam("root")).try(&.shell) # => "/bin/sh"
   # ```
-  macro register_pwd(&block)
+  macro register_pwd(unrestricted = false, &block)
     \{% if flag?(:freebsd) || flag?(:dragonfly) %}
       # Plain top-level install (runtime up); no main_user_code override. See net.cr.
+      {% if !block && !unrestricted %}
+        {% raise "register_pwd: pass a block that calls limit_users to narrow the service, or `unrestricted: true` to install it unrestricted" %}
+      {% end %}
       _chan = FreeBSD::Casper::Channel.open
       _pwd  = _chan.pwd
       {% if block %}
         {{ block.args[0].id }} = _pwd
         {{ block.body }}
+      {% end %}
+      {% unless unrestricted %}
+        unless _pwd.limited?
+          raise FreeBSD::Capsicum::Error.new("register_pwd: the service is unrestricted; call limit_users in the block (or pass `unrestricted: true`)")
+        end
       {% end %}
       _chan.close
       FreeBSD::Casper.install_pwd(_pwd)

@@ -4,6 +4,7 @@ module FreeBSD::Casper
   abstract class Service
     @handle : LibCasper::CapChannel
     @closed = false
+    @limited = false
 
     def initialize(@handle : LibCasper::CapChannel)
     end
@@ -20,6 +21,18 @@ module FreeBSD::Casper
         LibCasper.cap_close(@handle)
       {% end %}
       @closed = true
+    end
+
+    # True once a limit that restricts *what* the service may be asked for
+    # (`Sysctl#limit`, `Pwd#limit_users`, `Grp#limit_groups`) was applied.
+    # `register_sysctl`/`register_pwd`/`register_grp` refuse to install a
+    # service that is not limited unless called with `unrestricted: true`.
+    def limited? : Bool
+      @limited
+    end
+
+    protected def mark_limited! : Nil
+      @limited = true
     end
 
     # True if the service has been closed.

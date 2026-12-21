@@ -62,7 +62,10 @@ Directives:
 Argument and return types: `Bool`, integers, `String`, `Bytes`, their
 nilable versions, records including `NVList::Serializable`, and
 `IO::FileDescriptor` (passed as a real descriptor via `SCM_RIGHTS`; the
-sender keeps its own copy).
+sender keeps its own copy). The receiving side owns a descriptor it is
+given: one passed to a handler (or event callback) is closed when that
+returns, and one a handler returns is closed after it was duplicated for the
+peer. `dup` it (`LibC.fcntl(fd, F_DUPFD_CLOEXEC)`) to keep one.
 
 > The return type goes in `returns:` because Crystal's parser does not accept
 > `rpc sign(…) : Bytes` as a call argument.
