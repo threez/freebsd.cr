@@ -2,7 +2,7 @@ require "../spec_helper"
 require "file_utils"
 require "../../src/freebsd/devfs"
 require "../../src/freebsd/mount"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Rule ioctls need root outside a jail (CI); other runs check parsing.
 DEVFS_ROOT = {{ flag?(:freebsd) }} && LibC.getuid == 0

@@ -126,37 +126,11 @@ module FreeBSD::Jail
     end
 
     # Applies the parameters of `spec` (its name, if any, is ignored) and
-    # adds its rctl limits.
+    # adds what the opt-in feature files declare (rctl limits).
     def update(spec : Spec) : Nil
       params = spec.params.reject { |name, _| name == "name" }
-      apply_update(params) if !params.empty? || spec.limits.empty?
-      Rctl.add(spec.rules_for(name)) unless spec.limits.empty?
-    end
-
-    # This jail as a cpuset target: `jail.cpuset.cpus`, `jail.cpuset.cpus =
-    # "0-1"`. See `FreeBSD::Cpuset`.
-    def cpuset : Cpuset::Target
-      Cpuset.jail(@jid)
-    end
-
-    # The processes running in this jail (`ps -J`). See
-    # `FreeBSD::Procstat`.
-    def processes : Array(Procstat::Process)
-      Procstat.processes(jail: @jid)
-    end
-
-    # Runs the block with every `FreeBSD::Net` call going to this vnet
-    # jail's network stack: `jail.in_vnet { FreeBSD::Net.routes }`. See
-    # `FreeBSD::Net::Vnet`.
-    def in_vnet(& : -> T) : T forall T
-      Net.in_vnet(@jid) { yield }
-    end
-
-    # This jail as an rctl subject: its resource usage (`rctl.usage`), its
-    # rules (`rctl.rules`) and limits (`rctl.limit { ... }`, `rctl.unlimit`).
-    # See `FreeBSD::Rctl`.
-    def rctl : Rctl::Subject
-      Rctl.jail(name)
+      apply_update(params) if !params.empty? || !spec.extras?
+      spec.update_extras(self)
     end
 
     # :ditto:

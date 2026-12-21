@@ -1,5 +1,5 @@
 require "../spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root-only (CI): the `jail` directive of Sandbox.define, end to end.
 describe "FreeBSD::Sandbox jail directive (root)" do

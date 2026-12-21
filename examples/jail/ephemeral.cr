@@ -2,7 +2,7 @@
 # it) when the block ends. Must run as root on FreeBSD 15.
 #
 #   crystal run -D without_mt examples/jail/ephemeral.cr -- uname -a
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 command = ARGV.empty? ? ["hostname"] : ARGV
 

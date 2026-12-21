@@ -34,7 +34,7 @@ module FreeBSD::OCI
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
-require "./jail"
+require "./jail/all"
 require "./oci/errors"
 require "./oci/warning"
 require "./oci/config"

@@ -2,7 +2,7 @@
 # and 256 MiB resident memory. Needs root and kern.racct.enable=1.
 #
 #   crystal run -D without_mt examples/rctl/limit_jail.cr
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 spec = FreeBSD::Jail.spec("rctl-demo-#{Process.pid}") do
   path "/"

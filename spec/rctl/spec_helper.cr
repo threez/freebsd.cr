@@ -1,6 +1,6 @@
 require "../spec_helper"
 require "../../src/freebsd/rctl"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Every rctl call needs root and a kernel with kern.racct.enable=1 (a boot
 # tunable the CI VM sets in /boot/loader.conf before rebooting).

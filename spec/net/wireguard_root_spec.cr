@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 private alias WG = FreeBSD::Net::WireGuard
 

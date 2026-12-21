@@ -11,7 +11,7 @@
 # - `Kqueue#timer` — `EVFILT_TIMER`, periodic or one-shot
 # - `Kqueue#watch_jail` / `#watch_jail_descriptor` — 15's `EVFILT_JAIL` and
 #   `EVFILT_JAILDESC`, reporting `FreeBSD::Jail::Event`s. Only there after
-#   `require "freebsd/jail"` (`freebsd/jail/kqueue`): this module does not
+#   `require "freebsd/jail/kqueue"` (or `freebsd/jail/all`): this module does not
 #   load jail by itself
 # - `Kqueue#user` / `#trigger` — `EVFILT_USER`, a wakeup from any thread
 #

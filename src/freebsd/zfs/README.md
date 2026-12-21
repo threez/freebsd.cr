@@ -290,7 +290,7 @@ mounted and managed (`zfs jail`). This works together with
 `freebsd/jail`:
 
 ```crystal
-require "freebsd/jail"
+require "freebsd/jail/all"
 require "freebsd/zfs"
 
 data = FreeBSD::ZFS.create("tank/jails/web-data") { jailed; mountpoint "/data" }

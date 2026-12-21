@@ -1,7 +1,7 @@
 require "../spec_helper"
 require "file_utils"
 require "../../src/freebsd/mount"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root (CI) runs mount and unmount below fresh temporary directories only;
 # other runs list mounts and check specs.

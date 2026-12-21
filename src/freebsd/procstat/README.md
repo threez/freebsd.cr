@@ -95,7 +95,7 @@ nil, while `vnode` still describes it.
 ## Jails and rctl
 
 ```crystal
-require "freebsd/jail"
+require "freebsd/jail/all"
 
 jail = FreeBSD::Jail.find!("web")
 jail.processes.each { |process| puts "#{process.pid} #{process.command}" }

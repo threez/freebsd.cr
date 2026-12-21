@@ -19,6 +19,15 @@
 # jail is touched and kernel errors carry the kernel's own message.
 #
 # ```
+# `require "freebsd/jail"` loads the core (create, find, parameters, handles,
+# processes, `Spec` parameter directives). Features that need other modules
+# are opt-in: `freebsd/jail/mount` (`mount*`), `/devfs` (`devfs_rules`),
+# `/cpuset` (`cpus`, `Handle#cpuset`), `/net` (`vnet_interface`, `route`,
+# `Handle#in_vnet`), `/rctl` (`limit`, `Handle#rctl`), `/mac` (`mac_do`),
+# `/procstat` (`Handle#processes`), `/throttle` (`Handle#throttle`),
+# `/kqueue` (`Kqueue#watch_jail`), `/rc` (rc scripts in a jail);
+# `freebsd/jail/all` loads them all.
+#
 # require "freebsd/jail"
 #
 # web = FreeBSD::Jail.create "web" do
@@ -35,15 +44,7 @@ module FreeBSD::Jail
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
-require "./rctl"
-require "./mount"
-require "./devfs"
-require "./cpuset"
-require "./net"
-require "./mac"
-require "./procstat"
-require "./dummynet"
-require "./pf"
+require "./capsicum"
 require "./jail/errors"
 require "./jail/lib_jail"
 require "./jail/flags"
@@ -56,7 +57,3 @@ require "./jail/process"
 require "./jail/spec"
 require "./jail/enter"
 require "./jail/watch"
-require "./jail/throttle"
-require "./procstat/rctl" # Procstat::Process#rctl
-require "./jail/rc"       # RC::Service in a jail (the rc module itself does not load jail)
-require "./jail/kqueue"   # Kqueue#watch_jail (the kqueue module itself does not load jail)

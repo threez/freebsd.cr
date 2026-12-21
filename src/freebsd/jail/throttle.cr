@@ -1,3 +1,11 @@
+require "../rctl"
+require "../pf"
+require "../dummynet"
+require "../net"
+require "./net"
+require "./rctl"
+require "./handle"
+
 module FreeBSD::Jail
   # pf is not set up to evaluate the throttle rules (see `Handle#throttle`).
   class ThrottleError < Error

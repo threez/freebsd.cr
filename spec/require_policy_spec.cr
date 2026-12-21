@@ -14,6 +14,10 @@ private POLICY = {
   "privsep"       => %w[jail zfs pf pkg bhyve netgraph rctl procstat host],
   "casper"        => %w[jail zfs pf pkg bhyve netgraph rctl procstat host],
   "capsicum"      => %w[jail zfs pf pkg bhyve netgraph rctl procstat host],
+  "jail"          => ["rctl", "mount", "devfs", "cpuset", "net", "mac", "pf", "dummynet", "procstat", "kqueue", "rc"],
+  "jail/mount"    => ["rctl", "devfs", "cpuset", "net", "mac", "pf", "dummynet", "procstat", "kqueue", "rc"],
+  "jail/cpuset"   => ["rctl", "mount", "devfs", "net", "mac", "pf", "dummynet", "procstat"],
+  "jail/net"      => ["rctl", "mount", "devfs", "cpuset", "mac", "pf", "dummynet", "procstat"],
   "services/pkg"  => %w[jail rc],
   "services/host" => %w[jail rc],
 }
@@ -44,9 +48,10 @@ describe "module layering" do
     end
   end
 
-  it "freebsd/jail brings its kqueue, rc and procstat/rctl bridges" do
-    loaded = freebsd_modules("jail")
-    loaded.should contain("rctl")
-    loaded.should contain("procstat")
+  it "freebsd/jail/all brings every feature and bridge" do
+    loaded = freebsd_modules("jail/all")
+    ["rctl", "mount", "devfs", "cpuset", "net", "mac", "pf", "dummynet", "procstat", "kqueue", "rc"].each do |name|
+      loaded.should contain(name)
+    end
   end
 end

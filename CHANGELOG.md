@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.11] - 2026-12-21
+
+### Changed (breaking)
+
+- `freebsd/jail` is the core only (create, find, parameters, handles,
+  processes, the parameter directives of `Spec`) and no longer loads rctl,
+  mount, devfs, cpuset, net, mac, procstat, dummynet, pf, kqueue or rc.
+  Features are opt-in files: `freebsd/jail/mount` (`mount*`), `/devfs`
+  (`devfs_rules`), `/cpuset` (`cpus`, `Handle#cpuset`), `/net`
+  (`vnet_interface`, `route`, `loopback`, `Handle#in_vnet`), `/rctl`
+  (`limit`, `Handle#rctl`), `/mac` (`mac_do`), `/procstat`
+  (`Handle#processes`), `/throttle` (`Handle#throttle`), `/kqueue`
+  (`Kqueue#watch_jail`), `/rc` (rc scripts in a jail). `require
+  "freebsd/jail/all"` loads everything, as `freebsd/jail` did before.
+  This also corrects 15.2.10: the kqueue and rc bridges now come with
+  `freebsd/jail/kqueue` and `freebsd/jail/rc`, not with `freebsd/jail`.
+- `freebsd/oci` loads `freebsd/jail/all`.
+
 ## [15.2.10] - 2026-12-21
 
 ### Changed (breaking for code that relied on implicit loading)

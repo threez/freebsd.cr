@@ -8,7 +8,7 @@
 # processes exit. main prints what each process sees, then waits until stdin
 # closes so the spec can inspect the jails while they exist.
 require "../../../src/freebsd/sandbox"
-require "../../../src/freebsd/jail"
+require "../../../src/freebsd/jail/all"
 
 BASE = ENV["FIXTURE_JAIL"]
 

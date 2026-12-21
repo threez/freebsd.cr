@@ -11,7 +11,7 @@
 #   crystal run -D without_mt examples/dummynet/throttle_jail.cr -- 20 5
 #   (download and upload in Mbit/s; defaults 20 and 5)
 require "socket"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 require "../../src/freebsd/kld"
 
 download_mbit = (ARGV[0]? || "20").to_i

@@ -2,7 +2,7 @@
 # and a Crystal block inside it, then removes it. Must run as root.
 #
 #   crystal run -D without_mt examples/jail/create_and_run.cr
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 jail = FreeBSD::Jail.create("example_#{Process.pid}") do
   path "/"

@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/jail"
+require "../../src/freebsd/jail/all"
 
 # Root-only (CI): snapshots, clones, holds and send/receive.
 describe "FreeBSD::ZFS snapshots (root)" do
