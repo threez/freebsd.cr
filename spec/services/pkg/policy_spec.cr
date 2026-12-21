@@ -33,7 +33,7 @@ describe FreeBSD::Services::Pkg::Policy do
         expect_raises(PApi::Denied) { policy.allow!(op) }
       end
       policy.name_allowed?("curl").should be_false
-      expect_raises(PApi::LimitExceeded) { policy.names!("curl\n") }
+      expect_raises(PApi::LimitExceeded) { policy.names!(["curl"]) }
       expect_raises(PApi::Denied) { policy.repositories!(["FreeBSD"]) }
     end
 
@@ -45,31 +45,31 @@ describe FreeBSD::Services::Pkg::Policy do
 
   describe "#names!" do
     it "accepts allowed names, drops duplicates, keeps the order" do
-      ppolicy.names!("git\ncurl\ngit\n").should eq(["git", "curl"])
-      ppolicy.names!("py311-requests").should eq(["py311-requests"])
+      ppolicy.names!(["git", "curl", "git"]).should eq(["git", "curl"])
+      ppolicy.names!(["py311-requests"]).should eq(["py311-requests"])
     end
 
     it "refuses names that are not on the list" do
-      expect_raises(PApi::Denied) { ppolicy.names!("curl\nwget\n") }.reason.should eq("name")
-      expect_raises(PApi::Denied) { ppolicy.names!("py311-requests2") }
+      expect_raises(PApi::Denied) { ppolicy.names!(["curl", "wget"]) }.reason.should eq("name")
+      expect_raises(PApi::Denied) { ppolicy.names!(["py311-requests2"]) }
     end
 
     it "refuses invalid names before the list is consulted" do
       ["-curl", ".curl", "cur l", "curl;id", "cu/rl", "curl@x", "../curl", "cu*", "cu?rl", "cu\0rl", "curl\r", "a" * 300, "ｃurl"].each do |bad|
         policy = ppolicy(["*"])
-        expect_raises(PApi::Invalid) { policy.names!("#{bad}\n") }.reason.should eq("name")
+        expect_raises(PApi::Invalid) { policy.names!([bad]) }.reason.should eq("name")
       end
     end
 
     it "refuses empty requests and too many packages" do
-      expect_raises(PApi::Invalid) { ppolicy.names!("") }.reason.should eq("no packages")
-      expect_raises(PApi::Invalid) { ppolicy.names!("\n\n") }
-      expect_raises(PApi::LimitExceeded) { ppolicy.names!("curl\ngit\ncurl\ngit\n") }.limit.should eq("packages")
-      ppolicy.names!("curl\ngit\ncurl\n").size.should eq(2) # 3 lines are within the limit
+      expect_raises(PApi::Invalid) { ppolicy.names!([] of String) }.reason.should eq("no packages")
+      expect_raises(PApi::Invalid) { ppolicy.names!([""]) }
+      expect_raises(PApi::LimitExceeded) { ppolicy.names!(["curl", "git", "curl", "git"]) }.limit.should eq("packages")
+      ppolicy.names!(["curl", "git", "curl"]).size.should eq(2) # 3 names are within the limit
     end
 
     it "an allow-list of * allows every valid name" do
-      ppolicy(["*"]).names!("anything-1.2_3+x\n").should eq(["anything-1.2_3+x"])
+      ppolicy(["*"]).names!(["anything-1.2_3+x"]).should eq(["anything-1.2_3+x"])
     end
   end
 
@@ -111,11 +111,5 @@ describe FreeBSD::Services::Pkg::Policy do
         expect_raises(ArgumentError) { FreeBSD::Services::Pkg::Target.new(chroot: path) }
       end
     end
-  end
-
-  it "packs and unpacks the wire list" do
-    FreeBSD::Services::Pkg.pack(["a", "b"]).should eq("a\nb\n")
-    FreeBSD::Services::Pkg.unpack("a\nb\n\n").should eq(["a", "b"])
-    FreeBSD::Services::Pkg.unpack("").should be_empty
   end
 end

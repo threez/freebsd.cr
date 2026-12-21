@@ -26,6 +26,7 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 - `handler.cr` the image descriptor is read through `IO::Sized` (at most the volume size) and must be a file, pipe or socket; the zvol device is opened by the service from the validated name.
 - `handler.cr` mutating requests are serialised by a mutex so the dataset-count check and the create are not interleaved.
 - `handler.cr` libzfs errors are mapped to the declared errors; the message goes to stderr only.
+- `api.cr` the refusals a client can cause (`Denied`, `LimitExceeded`, `NotFound`, `Exists`, `Busy`) are `benign: true`: they do not spend the edge's `error_budget`/`error_rate` (privsep THREAT SVC-7), so the edge's `rate` and `max_in_flight` are the bound on probing. `Invalid` and `Failed` still count. Lists and maps are typed `Array`/`Hash` values (no text format to parse in either direction).
 
 ## Findings
 

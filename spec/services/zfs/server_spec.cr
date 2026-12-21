@@ -113,29 +113,32 @@ describe FreeBSD::Services::Zfs::Server do
     end
   end
 
-  it_on_capsicum "cuts off a client that keeps asking for denied things (default error rate)" do
+  it_on_capsicum "does not charge refusals to the error budget, but still cuts off a client that sends malformed requests" do
     with_trap_capture do |traps|
+      # Denied is benign: far more than the default error rate allows
       client = zfs_client(ZSvc::Policy.new, FreeBSD::Privsep::Limits.new)
-      denied = 0
+      30.times { expect_raises(ZSvcApi::Denied) { client.destroy("tank/vm/a") } }
+      traps.none?.should be_true
+
+      # Invalid is not: this one is cut off
+      client = zfs_client(configured, FreeBSD::Privsep::Limits.new)
+      invalid = 0
       begin
         30.times do
-          client.destroy("tank/vm/a")
-        rescue ZSvcApi::Denied
-          denied += 1
+          client.destroy("tank/vm/..")
+        rescue ZSvcApi::Invalid
+          invalid += 1
         end
       rescue FreeBSD::Privsep::PeerGoneError
       end
-      denied.should be < 30
+      invalid.should be < 30
       traps.next.reason.should contain("error rate")
     end
   end
 
-  it_on_capsicum "parses the list and pair formats" do
-    entries = ZSvc.parse_list("volume\ttank/vm/a\t1\nfilesystem\ttank/vm\t0\n")
-    entries.map(&.name).should eq(["tank/vm/a", "tank/vm"])
-    entries.map(&.managed).should eq([true, false])
-    ZSvc.parse_pairs("tank/vm/t@golden\ttank/vm/a\ntank/vm/t@golden\ttank/vm/b\n")
-      .should eq({"tank/vm/t@golden" => ["tank/vm/a", "tank/vm/b"]})
-    ZSvc.parse_list("").should be_empty
+  it_on_capsicum "carries lists and maps as typed values" do
+    entry = ZSvc::Entry.new("volume", "tank/vm/a", true)
+    codec = FreeBSD::Privsep::Codec
+    codec.decode(codec.encode(entry), ZSvc::Entry).should eq(entry)
   end
 end

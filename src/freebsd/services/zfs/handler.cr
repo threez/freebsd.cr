@@ -2,28 +2,6 @@ require "../../zfs"
 require "./policy"
 
 module FreeBSD::Services::Zfs
-  # One entry of a `list` reply.
-  record Entry, kind : String, name : String, managed : Bool
-
-  # Parses a `list` reply into entries.
-  def self.parse_list(text : String) : Array(Entry)
-    text.each_line.reject(&.empty?).map do |line|
-      kind, name, managed = line.split('\t', 3)
-      Entry.new(kind, name, managed == "1")
-    end.to_a
-  end
-
-  # Parses a `dependents` / `rollback_blockers` reply into snapshot name to
-  # clone names.
-  def self.parse_pairs(text : String) : Hash(String, Array(String))
-    result = {} of String => Array(String)
-    text.each_line.reject(&.empty?).each do |line|
-      snapshot, clone = line.split('\t', 2)
-      (result[snapshot] ||= [] of String) << clone
-    end
-    result
-  end
-
   # The ZFS service: templates, clones and snapshots of volumes below one
   # dataset prefix, with the limits of a `Policy`. It wraps `FreeBSD::ZFS`
   # (`Template`, `Volume#grow_to`, `#dependents`, `#rollback_blockers`); it
@@ -90,7 +68,7 @@ module FreeBSD::Services::Zfs
       nil
     end
 
-    def rollback_blockers(volume : String, snapshot : String) : String
+    def rollback_blockers(volume : String, snapshot : String) : Hash(String, Array(String))
       @policy.allow!(Policy::Op::RollbackBlockers)
       volume = @policy.dataset!(volume)
       snapshot = @policy.snapshot_name!(snapshot)
@@ -133,7 +111,7 @@ module FreeBSD::Services::Zfs
       nil
     end
 
-    def list(prefix : String) : String
+    def list(prefix : String) : Array(Entry)
       @policy.allow!(Policy::Op::List)
       root = @policy.listing_root!(prefix)
       guarded("list", root) do
@@ -141,15 +119,15 @@ module FreeBSD::Services::Zfs
         begin
           datasets.compact_map do |dataset|
             next unless dataset.is_a?(::FreeBSD::ZFS::Volume) || dataset.is_a?(::FreeBSD::ZFS::Filesystem)
-            "#{dataset.kind.to_s.downcase}\t#{dataset.name}\t#{managed?(dataset) ? 1 : 0}\n"
-          end.join
+            Entry.new(dataset.kind.to_s.downcase, dataset.name, managed?(dataset))
+          end
         ensure
           datasets.each(&.close)
         end
       end
     end
 
-    def dependents(volume : String) : String
+    def dependents(volume : String) : Hash(String, Array(String))
       @policy.allow!(Policy::Op::Dependents)
       volume = @policy.dataset!(volume)
       guarded("dependents", volume) do
@@ -228,12 +206,14 @@ module FreeBSD::Services::Zfs
       end
     end
 
-    private def pairs(hash : Hash(String, Array(String))) : String
-      String.build do |io|
-        hash.each do |snapshot, clones|
-          clones.each { |clone| io << snapshot << '\t' << clone << '\n' if @policy.within?(clone) }
-        end
+    # Only clones inside the prefix are reported; snapshots left without one are dropped.
+    private def pairs(hash : Hash(String, Array(String))) : Hash(String, Array(String))
+      result = {} of String => Array(String)
+      hash.each do |snapshot, clones|
+        visible = clones.select { |clone| @policy.within?(clone) }
+        result[snapshot] = visible unless visible.empty?
       end
+      result
     end
 
     # Runs *body* and maps libzfs failures to the declared errors (the

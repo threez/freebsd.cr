@@ -24,18 +24,17 @@ server.enter_target! # once, before serving
 ## API (`FreeBSD::Services::Pkg::Api`)
 
 The generated `Api::Client` is the typed client; `Api::Handler` is what
-`Server` subclasses. Name lists are text, one name per line
-(`Pkg.pack` / `Pkg.unpack`): the nvlist codec has no array type.
+`Server` subclasses. Name lists are `Array(String)`.
 
 | Command | Arguments | Returns | What it does |
 | --- | --- | --- | --- |
-| `ensure_installed` | `names` | names installed (text) | `Pkg.ensure`: installs the missing packages with their dependencies; emits `progress` |
-| `installed` | `names` | the installed subset (text) | local database lookup |
+| `ensure_installed` | `names` | `Array(String)`, the names installed | `Pkg.ensure`: installs the missing packages with their dependencies; emits `progress` |
+| `installed` | `names` | `Array(String)`, the installed subset | local database lookup |
 | `update_catalog` | none | `nil` | refreshes the enabled repositories; emits `progress` |
 
-The brief called the first command `ensure` and the second `installed?`: the
-DSL cannot declare them (`ensure` is a Crystal keyword and the generated
-record names cannot contain `?`).
+The names stay `ensure_installed` and `installed`: `ensure` is a Crystal
+keyword (the generated `Client` and `Handler` define it as a method) and the
+wire op names are `[A-Za-z0-9_.-]`, so a `?` cannot be part of one.
 
 | Event | Fields | Meaning |
 | --- | --- | --- |
@@ -76,19 +75,41 @@ repository configuration, certificates, `/dev` as the scripts need).
 
 ## Starting it
 
-As a process of a `Sandbox.define` graph, or standalone on a Unix socket, as
-for the [ZFS service](../zfs/README.md): build the `Server`, call
-`enter_target!` if a target is set, then serve an `Edge`:
+As a process of a `Sandbox.define` graph (root, `sandbox false`; the factory
+runs in the child, so the target is entered there), no subclass needed:
+
+```crystal
+FreeBSD::Sandbox.define do
+  talks_to :pkg
+  process :pkg do
+    sandbox false # pkg runs scripts, writes /var/db/pkg, fetches
+    serves FreeBSD::Services::Pkg::Api, with: -> {
+      server = FreeBSD::Services::Pkg::Server.new(policy)
+      server.enter_target! # a jail or chroot, if the policy has one
+      server
+    }
+  end
+end
+pkg = FreeBSD::Sandbox.pkg
+pkg.on_progress { |kind, package, _current, _total| puts "#{kind} #{package}" }
+installed = pkg.ensure_installed(["curl", "git"]) # => the names that had to be installed
+```
+
+Standalone, on a Unix socket (`Privsep::Daemon` checks the peer's uid/groups
+and makes the socket safely). libpkg is one process-wide state, so give every
+client the same `Server`:
 
 ```crystal
 server = FreeBSD::Services::Pkg::Server.new(policy)
 server.enter_target!
-a, b = UNIXSocket.pair(Socket::Type::SEQPACKET) # or an accepted SEQPACKET socket
-FreeBSD::Privsep::Edge.new(b, peer: "client", local: "pkg", dispatcher: server).start
-pkg = FreeBSD::Services::Pkg::Api::Client.new(FreeBSD::Privsep::Edge.new(a, peer: "pkg", local: "main").start)
-pkg.on_progress { |kind, package, _current, _total| puts "#{kind} #{package}" }
-installed = FreeBSD::Services::Pkg.unpack(pkg.ensure_installed("curl\ngit\n"))
+FreeBSD::Privsep::Daemon.run(FreeBSD::Services::Pkg::Api, -> { server },
+  socket: "/var/run/pkg-service/pkg.sock", allow_uids: [0], allow_gids: [admin_gid], mode: 0o660)
+pkg = FreeBSD::Services::Pkg::Api::Client.connect("/var/run/pkg-service/pkg.sock", server_uid: 0)
 ```
+
+`Denied`, `LimitExceeded` are `benign: true` (expected refusals do not spend
+the error budget); `Invalid` and `Failed` do. `spec/services/pkg/launch_spec.cr`
+starts both launches with a fake backend.
 
 ## Confinement
 
@@ -107,6 +128,9 @@ privsep `Guard` limits on the edge and `Privsep.harden!`.
 - `spec/services/pkg/server_spec.cr`: the server over an edge pair with a fake
   `Backend`: installs and reports, denies names/repositories/operations/target
   without calling the backend, progress events.
+- `spec/services/pkg/launch_spec.cr`: a fixture binary starts the service as a
+  `Sandbox.define` process (`sandbox false`) and through `Privsep::Daemon`, with a
+  fake `Backend` (no root, no database).
 - `spec/services/pkg/libpkg_spec.cr`: the libpkg backend against the real
   database (read-only). Self-skips unless FreeBSD, root, a readable pkg
   database and `FREEBSD_CR_PKG_SPECS=1` (a fresh CI VM has no lockable

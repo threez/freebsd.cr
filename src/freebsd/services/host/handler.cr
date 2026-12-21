@@ -38,42 +38,40 @@ module FreeBSD::Services::Host
       end
     end
 
-    def swap_devices : Items(::FreeBSD::Host::SwapDevice)
-      guard("swap_devices", Group::Memory) { Items.new(::FreeBSD::Host.swap_devices) }
+    def swap_devices : Array(::FreeBSD::Host::SwapDevice)
+      guard("swap_devices", Group::Memory) { ::FreeBSD::Host.swap_devices }
     end
 
     def cpu_times : ::FreeBSD::Host::CpuTimes
       guard("cpu_times", Group::Cpu) { ::FreeBSD::Host.cpu_times }
     end
 
-    def cpu_times_each : Items(::FreeBSD::Host::CpuTimes)
-      guard("cpu_times_each", Group::Cpu) { Items.new(::FreeBSD::Host.cpu_times_each) }
+    def cpu_times_each : Array(::FreeBSD::Host::CpuTimes)
+      guard("cpu_times_each", Group::Cpu) { ::FreeBSD::Host.cpu_times_each }
     end
 
     def ncpu : Int32
       guard("ncpu", Group::Cpu) { ::FreeBSD::Host.ncpu }
     end
 
-    def load : LoadAverage
-      guard("load", Group::Load) { LoadAverage.from(::FreeBSD::Host.load) }
+    def load : ::FreeBSD::Host::Load
+      guard("load", Group::Load) { ::FreeBSD::Host.load }
     end
 
     def uptime : UInt64
       guard("uptime", Group::Clock) { Math.max(::FreeBSD::Host.uptime.total_nanoseconds, 0.0).to_u64 }
     end
 
-    def boot_time : Timestamp
-      guard("boot_time", Group::Clock) { Timestamp.from(::FreeBSD::Host.boot_time) }
+    def boot_time : Time
+      guard("boot_time", Group::Clock) { ::FreeBSD::Host.boot_time }
     end
 
-    def disks(passthrough : Bool) : Items(DiskCounters)
-      guard("disks", Group::Disks) do
-        Items.new(::FreeBSD::Host.disk_counters(passthrough).map { |counters| DiskCounters.from(counters) })
-      end
+    def disks(passthrough : Bool) : Array(::FreeBSD::Host::DiskCounters)
+      guard("disks", Group::Disks) { ::FreeBSD::Host.disk_counters(passthrough) }
     end
 
-    def memory_zones : Items(::FreeBSD::Host::MemZone)
-      guard("memory_zones", Group::KernelMemory) { Items.new(::FreeBSD::Host.memory_zones) }
+    def memory_zones : Array(::FreeBSD::Host::MemZone)
+      guard("memory_zones", Group::KernelMemory) { ::FreeBSD::Host.memory_zones }
     end
 
     def process_usage(pid : Int32) : ProcessInfo

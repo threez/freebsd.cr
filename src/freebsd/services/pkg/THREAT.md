@@ -24,6 +24,7 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 - `handler.cr` libpkg errors become `Failed(operation)`; the message goes to stderr only. Progress events carry the event kind, package name and counts, never libpkg's free text.
 - `handler.cr` one request at a time (mutex): libpkg state is process-wide.
 - `handler.cr` the target (jail or chroot) is fixed in the `Policy`, entered once with `enter_target!`; until then every request is `Denied("target")`.
+- `api.cr` `Denied` and `LimitExceeded` are `benign: true` (privsep THREAT SVC-7): refusals do not spend the edge's `error_budget`/`error_rate`; `rate` and `max_in_flight` bound probing. `Invalid` and `Failed` still count. Name lists are `Array(String)`, decoded by the privsep codec (at most 65536 elements) and checked against `max_packages` before anything else.
 
 ## Findings
 

@@ -60,18 +60,18 @@ describe FreeBSD::Services::Zfs::Server do
       zget("origin", "#{base}/vm1").should eq("#{base}/tpl@golden")
       File.exists?("/dev/zvol/#{base}/vm1").should be_true
 
-      deps = RSvc.parse_pairs(client.dependents("#{base}/tpl"))
+      deps = client.dependents("#{base}/tpl")
       deps.should eq({"#{base}/tpl@golden" => ["#{base}/vm1"]})
 
       client.snapshot("#{base}/vm1", "before")
       zget("freebsd.cr:managed", "#{base}/vm1@before").should eq("zfs-service")
       client.snapshot("#{base}/vm1", "after")
-      RSvc.parse_pairs(client.rollback_blockers("#{base}/vm1", "before")).should be_empty
+      client.rollback_blockers("#{base}/vm1", "before").should be_empty
 
       client.grow("#{base}/vm1", "24M")
       zget("volsize", "#{base}/vm1").should eq((24 << 20).to_s)
 
-      listing = RSvc.parse_list(client.list(""))
+      listing = client.list("")
       listing.map(&.name).should contain("#{base}/vm1")
       listing.find! { |entry| entry.name == "#{base}/vm1" }.managed.should be_true
 

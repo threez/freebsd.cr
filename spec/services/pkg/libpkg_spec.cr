@@ -25,7 +25,7 @@ describe FreeBSD::Services::Pkg::LibpkgBackend do
     policy = FreeBSD::Services::Pkg::Policy.new(names: ["pkg"], repositories: FreeBSD::Services::Pkg::LibpkgBackend.new.enabled_repositories,
       max_packages: 1, operations: FreeBSD::Services::Pkg::Policy::ALL_OPERATIONS)
     server = FreeBSD::Services::Pkg::Server.new(policy, update: false)
-    server.ensure_installed("pkg\n").should eq("")
-    server.installed("pkg\n").should eq("pkg\n")
+    server.ensure_installed(["pkg"]).should be_empty
+    server.installed(["pkg"]).should eq(["pkg"])
   end
 end
