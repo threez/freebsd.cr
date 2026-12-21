@@ -24,7 +24,8 @@ module FreeBSD::Pkg
     Force = 8
     # Skip pre/post-install scripts (`PKG_ADD_NOSCRIPT`).
     NoScript = 16
-    # Install even if the archive checksum does not match (`PKG_ADD_FORCE_MISSING`).
+    # Install although dependencies are missing (`PKG_ADD_FORCE_MISSING`, `pkg add --accept-missing`).
+    # This does NOT skip or relax checksum or signature verification.
     ForceMissing = 32
     # Do not execute any system commands during installation (`PKG_ADD_NOEXEC`).
     NoExec = 128

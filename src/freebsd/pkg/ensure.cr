@@ -31,13 +31,25 @@ module FreeBSD::Pkg
     Ensure.bootstrap_needed?
   end
 
+  # Environment variables that `bootstrap!` still hands to the stub (the rest
+  # of the environment is dropped): the proxy settings of fetch(3).
+  BOOTSTRAP_ENV_PASSTHROUGH = ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "ftp_proxy", "no_proxy"]
+
   # Installs the real pkg through the base stub (`/usr/sbin/pkg bootstrap -y`).
   # Does nothing and returns `false` if pkg is already installed. This is the
   # one place that runs an external binary: the stub is the only supported
   # way to fetch and verify the first pkg package.
-  def self.bootstrap!(stub : String = PKG_STUB) : Bool
+  #
+  # The stub runs with a cleared environment (a fixed `PATH`, plus the proxy
+  # variables in *env_passthrough*): pkg.conf(5) options such as `REPOS_DIR`,
+  # `PKG_DBDIR` or `SSL_NO_VERIFY_PEER` can be set through environment
+  # variables of the same name, which would let the caller's environment
+  # redirect a root bootstrap to another repository or disable TLS checks.
+  def self.bootstrap!(stub : String = PKG_STUB, env_passthrough : Array(String) = BOOTSTRAP_ENV_PASSTHROUGH) : Bool
     return false unless bootstrap_needed?
-    status = Process.run(stub, ["bootstrap", "-y"], input: Process::Redirect::Close,
+    env = {"PATH" => "/sbin:/bin:/usr/sbin:/usr/bin"}
+    env_passthrough.each { |name| ENV[name]?.try { |value| env[name] = value } }
+    status = Process.run(stub, ["bootstrap", "-y"], env: env, clear_env: true, input: Process::Redirect::Close,
       output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
     raise SystemError.new("pkg bootstrap failed (#{status.exit_code})") unless status.success?
     true

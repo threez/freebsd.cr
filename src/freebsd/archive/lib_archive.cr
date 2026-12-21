@@ -28,7 +28,13 @@
     alias CloseCallback = Proc(Handle, Void*, LibC::Int)
 
     fun archive_read_new : Handle
-    fun archive_read_support_filter_all(a : Handle) : LibC::Int
+    fun archive_read_support_filter_gzip(a : Handle) : LibC::Int
+    fun archive_read_support_filter_bzip2(a : Handle) : LibC::Int
+    fun archive_read_support_filter_xz(a : Handle) : LibC::Int
+    fun archive_read_support_filter_lzma(a : Handle) : LibC::Int
+    fun archive_read_support_filter_zstd(a : Handle) : LibC::Int
+    fun archive_read_support_filter_lz4(a : Handle) : LibC::Int
+    fun archive_read_support_filter_compress(a : Handle) : LibC::Int
     fun archive_read_support_format_all(a : Handle) : LibC::Int
     fun archive_read_support_format_raw(a : Handle) : LibC::Int
     fun archive_read_open(a : Handle, client : Void*, open : Void*, read : ReadCallback, close : CloseCallback) : LibC::Int

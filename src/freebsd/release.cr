@@ -24,6 +24,12 @@
 # TLS to download.freebsd.org is the only authenticity check; verification
 # protects against corruption, not against a compromised mirror or CDN.
 #
+# **Safety:** a redirect from `https` to `http` is refused; bodies are
+# capped (`max_bytes:`); the `.part` file is created exclusively (0600,
+# never through a symlink) and the finished file is verified and unpacked
+# through one descriptor (`Image#download_file`, `Image#extract(checksum:)`).
+# An `http://` mirror gives no authenticity at all.
+#
 # Decompression needs libarchive (`freebsd/archive`).
 module FreeBSD::Release
   # True when running on FreeBSD (decompression uses its libarchive).
@@ -33,5 +39,6 @@ end
 require "../freebsd/archive"
 require "./release/errors"
 require "./release/checksum"
+require "./release/files"
 require "./release/http"
 require "./release/image"

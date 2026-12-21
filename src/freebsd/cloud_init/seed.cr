@@ -65,16 +65,15 @@ module FreeBSD::CloudInit
       io.to_slice
     end
 
-    # Writes the image to *path* (replaced atomically through a temporary
-    # file next to it).
-    def write_file(path : String, *, mtime : Time = Time.utc) : Nil
-      temp = "#{path}.tmp#{Process.pid}"
-      begin
-        File.open(temp, "w") { |file| write(file, mtime: mtime) }
-        File.rename(temp, path)
-      ensure
-        File.delete?(temp)
-      end
+    # Writes the image to *path*: a new file next to it (random name,
+    # `O_EXCL | O_NOFOLLOW`), mode *mode*, synced and renamed over *path*.
+    # The seed holds password hashes, SSH keys and commands, so the default
+    # mode is 0600 (readable only by the owner; pass `0o644` or `0o640` when
+    # a hypervisor running as another user must read it). A symlink or
+    # another non-regular file at *path* raises `FreeBSD::SafeFS::Error`
+    # instead of being written through or replaced.
+    def write_file(path : String, *, mtime : Time = Time.utc, mode : Int32 = 0o600) : Nil
+      SafeFS.write_file(nil, path, to_slice(mtime: mtime), mode: mode)
     end
 
     private def text(value : MetaData | UserData | NetworkConfig | String) : String

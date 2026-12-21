@@ -229,6 +229,7 @@ module FreeBSD::Pkg
     def solve : Nil
       {% if flag?(:freebsd) %}
         rc = LibPkg.pkg_jobs_solve(@handle)
+        EventCallbacks.raise_pending!
         check_rc!(rc, "pkg_jobs_solve")
         @solved = true
       {% else %}
@@ -291,6 +292,7 @@ module FreeBSD::Pkg
       {% if flag?(:freebsd) %}
         raise SystemError.new("pkg_jobs_apply: solve must be called before apply") unless @solved
         rc = LibPkg.pkg_jobs_apply(@handle)
+        EventCallbacks.raise_pending!
         check_rc!(rc, "pkg_jobs_apply")
       {% else %}
         raise UnsupportedPlatformError.new

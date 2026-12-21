@@ -112,7 +112,8 @@ describe FreeBSD::CloudInit::UserData do
     users[1].as_h.has_key?("type").should be_false
     users[1]["password"].as_s.should eq(hash)
     parsed["chpasswd"]["expire"].as_bool.should be_false
-    data.warnings.should be_empty
+    data.warnings.size.should eq(1)
+    data.warnings.first.should contain("clear text")
   end
 
   it "hashes passwords with sha512" do
