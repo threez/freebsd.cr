@@ -54,15 +54,12 @@ module FreeBSD::SafeFS
   end
 
   lib LibSafeFS
-    fun openat(fd : Int32, path : UInt8*, flags : Int32, ...) : Int32
-    fun fstatat(fd : Int32, path : UInt8*, buf : LibC::Stat*, flag : Int32) : Int32
-    fun unlinkat(fd : Int32, path : UInt8*, flag : Int32) : Int32
-    fun renameat(from_fd : Int32, from : UInt8*, to_fd : Int32, to : UInt8*) : Int32
-    fun mkdirat(fd : Int32, path : UInt8*, mode : UInt16) : Int32
-    fun dup(fd : Int32) : Int32
-    fun fchmod(fd : Int32, mode : UInt16) : Int32
-    fun fchmodat(fd : Int32, path : UInt8*, mode : UInt16, flag : Int32) : Int32
-    fun fdopendir(fd : Int32) : LibC::DIR*
+    fun sfs_openat = openat(fd : Int32, path : UInt8*, flags : Int32, ...) : Int32
+    fun sfs_fstatat = fstatat(fd : Int32, path : UInt8*, buf : LibC::Stat*, flag : Int32) : Int32
+    fun sfs_unlinkat = unlinkat(fd : Int32, path : UInt8*, flag : Int32) : Int32
+    fun sfs_renameat = renameat(from_fd : Int32, from : UInt8*, to_fd : Int32, to : UInt8*) : Int32
+    fun sfs_mkdirat = mkdirat(fd : Int32, path : UInt8*, mode : UInt16) : Int32
+    fun sfs_fdopendir = fdopendir(fd : Int32) : LibC::DIR*
   end
 
   O_RDONLY            =     0x0000
@@ -110,7 +107,7 @@ module FreeBSD::SafeFS
     check_string!(path)
     flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC
     flags |= O_NOFOLLOW if nofollow
-    fd = LibSafeFS.openat(AT_FDCWD, path, flags)
+    fd = LibSafeFS.sfs_openat(AT_FDCWD, path, flags)
     raise error("open #{path}") if fd < 0
     fd
   end
@@ -126,7 +123,7 @@ module FreeBSD::SafeFS
   # not closed.
   def self.walk(fd : Int32, parts : Array(String), *, resolve : Resolve = Resolve::NoFollow,
                 create : Bool = false, mode : Int32 = 0o755, owner : {Int, Int}? = nil) : Int32
-    current = LibSafeFS.dup(fd)
+    current = LibSafeFS.sfs_openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     raise error("dup") if current < 0
     begin
       parts.each do |part|
@@ -143,7 +140,7 @@ module FreeBSD::SafeFS
     flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC
     flags |= resolve.no_follow? ? O_NOFOLLOW : O_RESOLVE_BENEATH
     2.times do |attempt|
-      opened = LibSafeFS.openat(dir, part, flags)
+      opened = LibSafeFS.sfs_openat(dir, part, flags)
       if opened >= 0
         LibC.close(dir)
         return opened
@@ -166,16 +163,16 @@ module FreeBSD::SafeFS
   # mkdirat(2), then the mode and owner through a descriptor (mkdir applies
   # the umask). Closes *dir* and raises when the directory cannot be made.
   private def self.make_dir(dir : Int32, part : String, flags : Int32, mode : Int32, owner : {Int, Int}?) : Nil
-    if LibSafeFS.mkdirat(dir, part, mode.to_u16) != 0 && !Errno.value.eexist?
+    if LibSafeFS.sfs_mkdirat(dir, part, mode.to_u16) != 0 && !Errno.value.eexist?
       failure = error("mkdir #{part}")
       LibC.close(dir)
       raise failure
     end
     return unless owner
-    fresh = LibSafeFS.openat(dir, part, flags)
+    fresh = LibSafeFS.sfs_openat(dir, part, flags)
     return if fresh < 0
     LibC.fchown(fresh, owner[0].to_u32, owner[1].to_u32)
-    LibSafeFS.fchmod(fresh, mode.to_u16)
+    LibC.fchmod(fresh, LibC::ModeT.new(mode))
     LibC.close(fresh)
   end
 
@@ -225,7 +222,7 @@ module FreeBSD::SafeFS
   # `fstatat(2)` without following the last component. nil when it does not exist.
   def self.lstat(dir : Int32, name : String) : LibC::Stat?
     stat = uninitialized LibC::Stat
-    if LibSafeFS.fstatat(dir, name, pointerof(stat), AT_SYMLINK_NOFOLLOW) != 0
+    if LibSafeFS.sfs_fstatat(dir, name, pointerof(stat), AT_SYMLINK_NOFOLLOW) != 0
       errno = Errno.value
       return if errno.enoent?
       raise error("stat #{name}", errno)
@@ -250,7 +247,7 @@ module FreeBSD::SafeFS
   # nil when it does not exist. `TooLargeError` above *max* bytes.
   def self.read_file(root : String?, path : String, *, max : Int = DEFAULT_MAX_READ, resolve : Resolve = Resolve::NoFollow) : String?
     with_parent(root, path, resolve: resolve) do |dir, name|
-      fd = LibSafeFS.openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+      fd = LibSafeFS.sfs_openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
       if fd < 0
         errno = Errno.value
         next if errno.enoent?
@@ -292,7 +289,7 @@ module FreeBSD::SafeFS
       raise NotRegularError.new("#{name.inspect} is not a regular file") unless regular?(existing)
     end
     tmp = ".#{name}.#{Process.pid}.#{Random::Secure.hex(6)}.tmp"
-    fd = LibSafeFS.openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    fd = LibSafeFS.sfs_openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
     raise error("create #{tmp}") if fd < 0
     begin
       prepare(fd, tmp, mode, owner)
@@ -300,19 +297,19 @@ module FreeBSD::SafeFS
       raise error("fsync #{tmp}") if sync && LibC.fsync(fd) != 0
       LibC.close(fd)
       fd = -1
-      raise error("rename #{tmp}") if LibSafeFS.renameat(dir, tmp, dir, name) != 0
+      raise error("rename #{tmp}") if LibSafeFS.sfs_renameat(dir, tmp, dir, name) != 0
       LibC.fsync(dir) if sync
       tmp = nil
     ensure
       LibC.close(fd) if fd >= 0
-      LibSafeFS.unlinkat(dir, tmp, 0) if tmp
+      LibSafeFS.sfs_unlinkat(dir, tmp, 0) if tmp
     end
   end
 
   # Mode and owner of a new temporary file, through its descriptor. A
   # failing fchown is an error; an owner that is right already is not touched.
   private def self.prepare(fd : Int32, tmp : String, mode : Int32, owner : {Int, Int}?) : Nil
-    raise error("fchmod #{tmp}") if LibSafeFS.fchmod(fd, mode.to_u16) != 0
+    raise error("fchmod #{tmp}") if LibC.fchmod(fd, LibC::ModeT.new(mode)) != 0
     return unless owner
     stat = uninitialized LibC::Stat
     LibC.fstat(fd, pointerof(stat))
@@ -368,15 +365,15 @@ module FreeBSD::SafeFS
 
   private def self.remove_entry(dir : Int32, name : String, stat : LibC::Stat, device : LibC::DevT) : Nil
     unless directory?(stat)
-      raise error("unlink #{name}") if LibSafeFS.unlinkat(dir, name, 0) != 0
+      raise error("unlink #{name}") if LibSafeFS.sfs_unlinkat(dir, name, 0) != 0
       return
     end
     raise Error.new("#{name.inspect} is on another file system") if stat.st_dev != device
-    fd = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    fd = LibSafeFS.sfs_openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     raise error("open #{name}") if fd < 0
     entries = [] of String
     begin
-      handle = LibSafeFS.fdopendir(fd)
+      handle = LibSafeFS.sfs_fdopendir(fd)
       if handle.null?
         LibC.close(fd)
         raise error("fdopendir #{name}")
@@ -390,7 +387,7 @@ module FreeBSD::SafeFS
         LibC.closedir(handle) # closes fd
       end
     end
-    inner = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    inner = LibSafeFS.sfs_openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
     raise error("open #{name}") if inner < 0
     begin
       entries.each do |entry_name|
@@ -400,7 +397,7 @@ module FreeBSD::SafeFS
     ensure
       LibC.close(inner)
     end
-    raise error("rmdir #{name}") if LibSafeFS.unlinkat(dir, name, AT_REMOVEDIR) != 0
+    raise error("rmdir #{name}") if LibSafeFS.sfs_unlinkat(dir, name, AT_REMOVEDIR) != 0
   end
 
   private def self.error(what : String, errno : Errno = Errno.value) : Error
