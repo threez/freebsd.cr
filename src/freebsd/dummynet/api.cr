@@ -437,8 +437,14 @@ module FreeBSD::Dummynet
       fs
     end
 
+    # A kernel name field as a String, bounded by the field size (the kernel
+    # does not promise a terminating NUL).
+    private def self.cstring(name : StaticArray(UInt8, N)) : String forall N
+      String.new(name.to_unsafe, name.index(0_u8) || N)
+    end
+
     private def self.with_socket(op : String, &)
-      fd = LibC.socket(LibC::AF_INET, LibC::SOCK_RAW, LibC::IPPROTO_RAW)
+      fd = LibC.socket(LibC::AF_INET, LibC::SOCK_RAW | LibC::SOCK_CLOEXEC, LibC::IPPROTO_RAW)
       raise Error.from_errno(op) if fd < 0
       begin
         yield fd
@@ -580,7 +586,7 @@ module FreeBSD::Dummynet
     private def self.aqm(fs : LibDummynet::DnFs) : Aqm?
       return if fs.flags & LibDummynet::DN_IS_AQM == 0
       ep = extra("aqm of #{fs.fs_nr}", LibDummynet::DN_AQM_PARAMS, fs.fs_nr) || return
-      case String.new(ep.name.to_unsafe).downcase
+      case cstring(ep.name).downcase
       when Codel::NAME then Codel.from_par(ep.par)
       when Pie::NAME   then Pie.from_par(ep.par)
       end
@@ -636,7 +642,7 @@ module FreeBSD::Dummynet
       groups(reply).compact_map do |group|
         sch = group.sch || next
         link = group.link
-        type = String.new(sch.name.to_unsafe)
+        type = cstring(sch.name)
         Scheduler.new(sch.sched_nr.to_i32, type, mask?(sch.flags, sch.sched_mask), sch.buckets, sch.oid.id,
           link.bandwidth, link.delay.milliseconds, link.burst, group.queues, scheduler_params(sch, type), group.flows)
       end

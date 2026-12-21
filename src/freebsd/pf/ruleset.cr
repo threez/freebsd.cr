@@ -28,6 +28,7 @@ module FreeBSD::PF
 
   # Loads a `Definition` built earlier.
   def self.load(definition : Definition, anchor : String = "") : Definition
+    check_anchor!(anchor, allow_empty: true)
     definition.validate!
     Transaction.new.run(anchor, definition)
     definition
@@ -36,7 +37,15 @@ module FreeBSD::PF
   # Removes all rules of `anchor` (and its inline anchors' rules stay
   # until they are flushed themselves). With `tables: true` the anchor's
   # tables go as well.
-  def self.flush(anchor : String = "", tables : Bool = false) : Nil
+  #
+  # The anchor is required, and `""` (the main rule set, i.e. the whole
+  # firewall) is refused unless you say `main: true`, so an empty variable
+  # cannot flush everything by accident.
+  def self.flush(anchor : String, tables : Bool = false, main : Bool = false) : Nil
+    if anchor.empty? && !main
+      raise InvalidError.new("anchor", "PF.flush of the main rule set (anchor \"\") needs main: true")
+    end
+    check_anchor!(anchor, allow_empty: main)
     Transaction.new.run(anchor, Definition.new)
     if tables
       Table.all(anchor).each(&.destroy)
@@ -46,6 +55,7 @@ module FreeBSD::PF
   # The rules of `anchor`, in evaluation order (scrub, nat, binat, rdr, then
   # filter rules), with their counters. `ruleset:` reads only one rule set.
   def self.rules(anchor : String = "", ruleset : Ruleset? = nil, clear_counters : Bool = false) : Array(Rule)
+    check_anchor!(anchor, allow_empty: true)
     sets = ruleset ? [ruleset] : [Ruleset::Scrub, Ruleset::Nat, Ruleset::Binat, Ruleset::Rdr, Ruleset::Filter]
     rules = [] of Rule
     sets.each { |set| rules.concat(read_ruleset(anchor, set, clear_counters)) }
@@ -55,6 +65,7 @@ module FreeBSD::PF
   # The anchors directly below `anchor` (names, not paths). Raises
   # `NotFoundError` if `anchor` does not exist.
   def self.anchors(anchor : String = "") : Array(String)
+    check_anchor!(anchor, allow_empty: true)
     request = LibPF::PfiocRuleset.new
     copy_name(request.path.to_unsafe, LibPF::MAXPATHLEN, anchor, "anchor")
     errno = ioctl("DIOCGETRULESETS", IOC::DIOCGETRULESETS, pointerof(request), {Errno::ENOENT, Errno::EINVAL})
@@ -182,7 +193,15 @@ module FreeBSD::PF
         plan.each { |(path, d)| fill(path, d) }
         PF.ioctl("DIOCXCOMMIT", IOC::DIOCXCOMMIT, trans_pointer)
       rescue ex
-        PF.ioctl("DIOCXROLLBACK", IOC::DIOCXROLLBACK, trans_pointer, Errno.values) rescue nil
+        # The original failure is what the caller needs; a failed rollback
+        # (the inactive set stays allocated until the next DIOCXBEGIN) is
+        # recorded in `Error#rollback_errno` instead of being dropped.
+        begin
+          rollback_errno = PF.ioctl("DIOCXROLLBACK", IOC::DIOCXROLLBACK, trans_pointer, Errno.values)
+        rescue error
+          rollback_errno = error.as?(Error).try(&.errno) || Errno::EIO
+        end
+        ex.rollback_errno = rollback_errno if rollback_errno && ex.is_a?(Error)
         raise ex
       end
     end
@@ -230,8 +249,8 @@ module FreeBSD::PF
       input = NVList::Builder.new
       begin
         input.number("ticket", ticket(K::PF_RULESET_ETH, path).to_u64)
-        input.string("anchor", path)
-        input.string("anchor_call", rule.anchor_call || "")
+        PF.nv_string(input, "anchor", path)
+        PF.nv_string(input, "anchor_call", rule.anchor_call || "")
         rule.to_nv(input)
         PF.nv_ioctl("DIOCADDETHRULE", IOC::DIOCADDETHRULE, input)
       rescue ex : Error

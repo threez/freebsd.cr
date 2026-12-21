@@ -6,6 +6,9 @@ module FreeBSD::PF
     getter op : String
     # The errno the kernel returned, if any.
     getter errno : Errno?
+    # Set when a transaction failed and rolling it back failed too (the
+    # inactive rule set stays allocated until the next `DIOCXBEGIN`).
+    property rollback_errno : Errno?
 
     def initialize(@op : String, message : String, @errno : Errno? = nil)
       super(message)

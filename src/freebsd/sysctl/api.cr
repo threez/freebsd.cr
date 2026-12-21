@@ -245,7 +245,14 @@ module FreeBSD::Sysctl
     return value if value.is_a?(Bytes)
     kind = oid.kind
     if value.is_a?(::String)
-      return value.to_slice if kind.string?
+      if kind.string?
+        # Terminated, like sysctl(8) does: the kernel copies exactly the
+        # bytes it is given, and readers treat the value as a C string.
+        raise InvalidError.new("sysctl", "sysctl #{oid.name}: the value contains a NUL byte") if value.includes?('\0')
+        bytes = Bytes.new(value.bytesize + 1)
+        bytes.copy_from(value.to_unsafe, value.bytesize)
+        return bytes
+      end
       raise InvalidError.new("sysctl", "sysctl #{oid.name} is #{kind_text(kind)}, not a string")
     end
     raise InvalidError.new("sysctl", "sysctl #{oid.name} is #{kind_text(kind)}, not an integer") unless kind.integer?
@@ -341,7 +348,7 @@ module FreeBSD::Sysctl
         size = LibC::SizeT.new(capacity)
         return buffer[0, size] if LibC.sysctl(mib.to_unsafe, mib.size, buffer.to_unsafe.as(Void*), pointerof(size), nil, 0) == 0
         errno = Errno.value
-        raise Error.from_errno("sysctl", name, errno) unless errno.enomem? && capacity < 1 << 30
+        raise Error.from_errno("sysctl", name, errno) unless errno.enomem? && capacity < 1 << 29
         capacity *= 2
       end
     {% else %}

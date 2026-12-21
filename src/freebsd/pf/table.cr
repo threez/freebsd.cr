@@ -361,14 +361,16 @@ module FreeBSD::PF
     # :nodoc:
     def self.fetch_into(op : String, request : UInt64, io : LibPF::PfiocTable, type : T.class) : Array(T) forall T
       capacity = 64
+      round = 0
       loop do
+        round += 1
         buffer = Slice(T).new(capacity) { T.new }
         io.buffer = buffer.to_unsafe.as(Void*)
         io.esize = sizeof(T)
         io.size = capacity
         PF.ioctl(op, request, pointerof(io))
         if io.size > capacity
-          capacity = io.size + 16
+          capacity = PF.grow_capacity(op, io.size, sizeof(T), round)
           next
         end
         return buffer[0, io.size].to_a
