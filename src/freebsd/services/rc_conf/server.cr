@@ -1,0 +1,172 @@
+require "./api"
+require "../../rc"
+require "../../capsicum"
+
+module FreeBSD::Services::RcConf
+  # Rights of the `/etc` descriptors of a handler that may write: what
+  # `RC::Conf.set` needs below it (open, read, create and rename a temporary
+  # file, chmod/chown it, fsync, create `rc.conf.d`, clean the temporary file
+  # up on a failure). Not given: `fexecve`, `mmap`, `ftruncate`, `symlinkat`,
+  # `linkat`, `futimes`, `fchflags`.
+  WRITE_RIGHTS = [
+    (1_u64 << 57) | 0x0000000000000001_u64,                            # read
+    (1_u64 << 57) | 0x0000000000000002_u64,                            # write
+    (1_u64 << 57) | 0x000000000000000c_u64,                            # seek
+    (1_u64 << 57) | 0x0000000000000040_u64,                            # create
+    (1_u64 << 57) | 0x0000000000000100_u64,                            # fsync
+    (1_u64 << 57) | 0x0000000000000400_u64,                            # lookup
+    (1_u64 << 57) | 0x0000000000002000_u64,                            # fchmod
+    (1_u64 << 57) | 0x0000000000004000_u64,                            # fchown
+    (1_u64 << 57) | 0x0000000000080000_u64,                            # fstat
+    (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000000800000_u64), # mkdirat
+    (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000010000000_u64), # unlinkat
+    (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000004000000_u64), # renameat source
+    (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000040000000000_u64), # renameat target
+  ]
+
+  # Rights of a handler that only reads.
+  READ_RIGHTS = [
+    (1_u64 << 57) | 0x0000000000000001_u64, # read
+    (1_u64 << 57) | 0x0000000000000400_u64, # lookup
+    (1_u64 << 57) | 0x0000000000080000_u64, # fstat
+  ]
+
+  # Matches names and paths against the allow-lists: an exact string, or a
+  # pattern in which `*` stands for any run of letters, digits and `_` (variable
+  # names) or of any character but `/` (files). An empty list allows nothing.
+  module Allow
+    def self.names?(list : Array(String), value : String) : Bool
+      list.any? { |pattern| match?(pattern, value, "[A-Za-z0-9_]*") }
+    end
+
+    def self.files?(list : Array(String), value : String) : Bool
+      list.any? { |pattern| match?(pattern, value, "[^/]*") }
+    end
+
+    private def self.match?(pattern : String, value : String, wild : String) : Bool
+      return pattern == value unless pattern.includes?('*')
+      source = pattern.split('*', remove_empty: false).map { |part| Regex.escape(part) }.join(wild)
+      Regex.new("\\A#{source}\\z").matches?(value)
+    end
+  end
+
+  # The handler of `Api`. Allows nothing until configured:
+  #
+  # - *variables*: the variable names it may read, set and delete, exact or
+  #   with `*` (`"sshd_enable"`, `"*_enable"`, `"ifconfig_*"`).
+  # - *files*: the files it may read, set and delete in, exact or with `*`
+  #   inside one path component (`"/etc/rc.conf"`, `"/etc/rc.conf.d/*"`).
+  #   `set`/`delete` with `service:` are the file `/etc/rc.conf.d/<service>`
+  #   and need that path listed.
+  # - *write*: `set` and `delete` (default false; a read-only handler also
+  #   gets descriptors that can only read).
+  # - *max_value*: the longest value `set` accepts.
+  #
+  # *etc* is a directory descriptor of the target's `/etc` and *local_etc*
+  # one of its `/usr/local/etc` (optional). The handler works on its own
+  # duplicates, limited to `READ_RIGHTS` or `WRITE_RIGHTS`: the caller's
+  # descriptors are not changed and not closed. Nothing outside the two
+  # directories is reachable, a symlink is never followed.
+  class Server < Api::Handler
+    DEFAULT_MAX_VALUE = 4096
+
+    @roots : ::FreeBSD::RC::Conf::Roots
+    @etc : Int32
+    @local_etc : Int32?
+
+    def initialize(etc : IO::FileDescriptor, local_etc : IO::FileDescriptor? = nil, *,
+                   @variables : Array(String) = [] of String, @files : Array(String) = [] of String,
+                   @write : Bool = false, @max_value : Int32 = DEFAULT_MAX_VALUE)
+      rights = ::FreeBSD::Capsicum::Capability::Rights.new.add_raw(@write ? WRITE_RIGHTS : READ_RIGHTS)
+      @etc = own(etc, rights)
+      @local_etc = local_etc.try { |dir| own(dir, rights) }
+      @roots = ::FreeBSD::RC::Conf::Roots.new(@etc, @local_etc)
+    end
+
+    # Closes the descriptors the handler holds.
+    def close : Nil
+      LibC.close(@etc)
+      @local_etc.try { |dir| LibC.close(dir) }
+    end
+
+    def get(name : String, file : String?) : String?
+      path = check_file(file || ::FreeBSD::RC::Conf::DEFAULT_FILE)
+      check_variable(name)
+      guarded { ::FreeBSD::RC::Conf.get(name, path, @roots) }
+    end
+
+    def set(name : String, value : String, file : String?, service : String?) : Bool
+      deny!("write", "set") unless @write
+      path = target(file, service)
+      check_variable(name)
+      raise Api::Invalid.new(reason: "value is longer than #{@max_value} bytes") if value.bytesize > @max_value
+      guarded { ::FreeBSD::RC::Conf.set(name, value, path, @roots, service) }
+    end
+
+    def delete(name : String, file : String?, service : String?) : Bool
+      deny!("write", "delete") unless @write
+      path = target(file, service)
+      check_variable(name)
+      guarded { ::FreeBSD::RC::Conf.delete(name, path, @roots, service) }
+    end
+
+    def enabled(service : String) : Bool
+      guarded do
+        check_variable(::FreeBSD::RC::Conf.rcvar(service))
+        ::FreeBSD::RC::Conf.enabled?(service, @roots)
+      end
+    end
+
+    def load(service : String?) : Variables
+      vars = guarded { ::FreeBSD::RC::Conf.load(@roots, service) }
+      Variables.new(vars.select { |name, _| Allow.names?(@variables, name) })
+    end
+
+    private def deny!(what : String, name : String) : NoReturn
+      raise Api::Denied.new(what: what, name: name)
+    end
+
+    private def check_variable(name : String) : Nil
+      deny!("variable", name) unless Allow.names?(@variables, name)
+    end
+
+    # The normalized absolute path of *file*, when the allow-list has it.
+    private def check_file(file : String) : String
+      path = guarded { "/" + ::FreeBSD::SafeFS.components(file).join('/') }
+      deny!("file", path) unless Allow.files?(@files, path)
+      path
+    end
+
+    # The file of a `set`/`delete`: with *service* `/etc/rc.conf.d/<service>`.
+    private def target(file : String?, service : String?) : String
+      if service
+        guarded { ::FreeBSD::RC::Conf.check_service(service) }
+        check_file(::File.join("/etc", ::FreeBSD::RC::Conf::CONF_D, service))
+      else
+        check_file(file || ::FreeBSD::RC::Conf::DEFAULT_FILE)
+      end
+    end
+
+    private def guarded(& : -> T) : T forall T
+      yield
+    rescue ex : ::FreeBSD::RC::InvalidNameError | ::FreeBSD::SafeFS::PathError
+      raise Api::Invalid.new(reason: ex.message || "invalid name")
+    rescue ex : ::FreeBSD::SafeFS::Error
+      raise Api::Failed.new(reason: ex.message || "file system error")
+    end
+
+    # A limited duplicate of the directory *io*.
+    private def own(io : IO::FileDescriptor, rights : ::FreeBSD::Capsicum::Capability::Rights) : Int32
+      stat = uninitialized LibC::Stat
+      raise ArgumentError.new("not a directory descriptor") if LibC.fstat(io.fd, pointerof(stat)) != 0 || !::FreeBSD::SafeFS.directory?(stat)
+      copy = ::FreeBSD::Privsep.dup_fd(io.fd)
+      begin
+        rights.apply_to(copy)
+      rescue ex
+        LibC.close(copy)
+        raise ex
+      end
+      copy
+    end
+  end
+end
