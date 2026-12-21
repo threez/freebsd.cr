@@ -97,7 +97,7 @@ Partly fixed or accepted findings; the reason is in the module file that holds t
 | SYS-6 | low | accepted | [procctl](src/freebsd/procctl/THREAT.md) | still possible when a program holds `Process` objects for children of the reaper and also calls `reap`/`terminate_all`/`supervise`. |
 | FS-13 | info | partly-fixed | [zfs](src/freebsd/zfs/THREAT.md) | in multi-threaded builds an unclosed handle leaks until process exit. |
 | JAIL-16 | info | accepted | [jail](src/freebsd/jail/THREAT.md) | jid reuse needs a wraparound; descriptor handles (`Jail.open`) remain the recommended long-lived form. |
-| PF-10 | info | partly-fixed | [sysctl](src/freebsd/sysctl/THREAT.md) | any writable OID can still be set by a root caller. The NUL terminator is new on the wire for string OIDs: root specs for string OIDs were not run here and should be run in the VM. |
+| PF-10 | info | partly-fixed | [sysctl](src/freebsd/sysctl/THREAT.md) | any writable OID can still be set by a root caller. The NUL terminator is new on the wire for string OIDs; the root specs for string OIDs run in CI as root on FreeBSD 15.2 and pass (since 15.1.43). |
 | PKG-18 | info | accepted | [cloud_init](src/freebsd/cloud_init/THREAT.md) | an untrusted value in these fields is root code execution in the guest; by design. |
 | SBX-16 | info | partly-fixed | this file | `:mmap_x` alone now also grants mmap and seek (as the C macro does). A compromised body can still log under any ident/facility through `Service::Syslog` (no limit API in libcap_syslog) and helper exception messages still reach the client verbatim (documente... |
 | SYS-14 | info | accepted | [inotify](src/freebsd/inotify/THREAT.md) | the check-then-use race on `event.path` remains for callers that act on it. |
