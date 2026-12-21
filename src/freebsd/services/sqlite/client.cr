@@ -82,10 +82,9 @@ module FreeBSD::Services::Sqlite
     end
 
     # Client over a `SOCK_SEQPACKET` socket (for example the one a launcher
-    # hands over), with an edge whose error budget fits a database client
-    # (constraint violations are ordinary replies, not misbehaviour).
+    # hands over).
     def self.connect(socket : UNIXSocket, *, peer : String = "db", local : String = ::FreeBSD::Privsep.process_name,
-                     limits : ::FreeBSD::Privsep::Limits = ::FreeBSD::Privsep::Limits.new(error_budget: 1_000_000, error_rate: 1000)) : Client
+                     limits : ::FreeBSD::Privsep::Limits = ::FreeBSD::Privsep::Limits.new) : Client
       edge = ::FreeBSD::Privsep::Edge.new(socket, peer: peer, local: local, limits: limits).start
       new(Api::Client.new(edge))
     end

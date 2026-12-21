@@ -103,9 +103,9 @@ describe "FreeBSD::Services::Sqlite" do
       tmp = File.tempname("sqlite_svc", "")
       Dir.mkdir(tmp)
       dir = FreeBSD::Capsicum.register_sqlite_dir(tmp)
-      server = SqSvc::Server.new(SqSvc::Config.new(dir, "app.db"))
+      core = SqSvc::Core.new(SqSvc::Config.new(dir, "app.db"))
       begin
-        db, _edge = SqliteSpecSupport.connect(server)
+        db, _edge = SqliteSpecSupport.connect(SqSvc::Server.new(core))
         client = SqSvc::Client.new(db.api)
         expect_raises(SqApi::NotFound) { client.rows("anything") }
         expect_raises(SqApi::Denied) { client.exec("SELECT 1") }
@@ -115,7 +115,7 @@ describe "FreeBSD::Services::Sqlite" do
         expect_raises(SqApi::Denied) { client.user_version }
         client.close
       ensure
-        server.close
+        core.close
         FreeBSD::Capsicum.unregister_directory(dir)
         dir.close
         FileUtils.rm_rf(tmp)
@@ -465,11 +465,13 @@ describe "FreeBSD::Services::Sqlite" do
   end
 
   describe "hardening" do
-    it_on_capsicum "does not let a second Server instance attach to two edges" do
+    it_on_capsicum "does not let one session serve two edges" do
       SqliteSpecSupport.with_env do |env, _db|
         a, b = UNIXSocket.pair(Socket::Type::SEQPACKET)
+        session = SqSvc::Server.new(env.server.core)
+        FreeBSD::Privsep::Edge.new(UNIXSocket.pair(Socket::Type::SEQPACKET).last, peer: "app", local: "db", dispatcher: session).start
         expect_raises(SqSvc::Error) do
-          FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: env.server).start
+          FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: session).start
         end
         a.close
       end

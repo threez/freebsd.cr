@@ -22,12 +22,12 @@ config.statements = {
 }
 
 FreeBSD::Capsicum.sandbox!
-server = Svc::Server.new(config)   # opens the database, switches it to WAL
-server.apply_migrations(["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, author TEXT)"])
+core = Svc::Core.new(config)       # opens the database, switches it to WAL
+core.apply_migrations(["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL, author TEXT)"])
 
-# serve one client per Server (see "Sessions")
+# one session (Server) per client edge (see "Sessions")
 a, b = UNIXSocket.pair(Socket::Type::SEQPACKET)
-FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: server).start
+FreeBSD::Privsep::Edge.new(b, peer: "app", local: "db", dispatcher: Svc::Server.new(core)).start
 
 # client side
 db = Svc::Client.connect(a, peer: "db", local: "app")
@@ -98,9 +98,11 @@ text or parameter values):
 | `BadRequest(reason)` | wrong parameter count, unknown parameter, unknown mode, no transaction |
 | `SqlError(code, detail)` | anything else; `detail` (SQLite's message) only with `expose_errors` |
 
-> Every handler error counts against the edge's `error_budget` (default 100,
-> 10 per second): a client that is expected to hit constraint errors needs a
-> larger budget on its edge. `Client.connect` sets one.
+> `Constraint`, `Busy` and `TimedOut` are declared `benign: true`: ordinary
+> replies of a database client, they do not spend the edge's `error_budget`
+> (rate and in-flight limits still apply). `Denied`, `NotFound`, `TooLarge`,
+> `BadRequest`, `ReadOnly` and `SqlError` still count, so a client that probes
+> is trapped.
 
 ## Client wrapper
 
@@ -117,18 +119,29 @@ text or parameter values):
 - `user_version`, `checkpoint(:passive)`, `optimize`, `integrity_check`.
 - `Row`: `row["col"]`, `row[0]`, `string`, `int`, `float`, `bytes`, `to_h`.
 
-## Sessions: one `Server` per client
+## Sessions: one `Server` per client edge
 
-The privsep dispatcher does not tell a handler which edge a call came from.
-A `Server` instance is therefore the identity of one client: its transaction,
-its cursors. Attach it to **one** edge (a second raises) and make the next
-client's with `server.new_session`, which shares the connections. When the
-edge closes, the session rolls back and closes its cursors.
+A `Server` is one client's **session**: its transaction and its cursors. The
+connections live in a shared `Core`. Privsep builds one handler per client
+edge (per-edge factory, see the privsep README, "One handler per client"), so
+sessions never see each other's transaction or cursors, and when an edge
+closes (client exit or crash, trap, close) the session is rolled back, its
+cursors closed and the write lock released (`on_edge_closed`). A call still
+running when its edge closes cannot take a lock afterwards. The number of
+sessions is the number of edges (a daemon's `max_clients`, the declared
+graph).
 
-Inside `Sandbox.define`, `serves Api, with: Handler` creates one handler for
-all edges of the process; until `Privsep` hands handlers the calling edge, use
-the service with one client per process (`talks_to` one peer) or run it as a
-standalone daemon that accepts connections and calls `new_session`.
+`Service` ties it together: it opens the database **once, when first needed**
+(the first edge, so after `cap_enter` and with the directory descriptor of
+the `sqlite` directive), runs the migrations, and hands every edge a session:
+
+```crystal
+service = Svc::Service.new(migrations: ["CREATE TABLE ..."]) { config }
+service.handler(edge)   # a Server for that edge
+service.factory         # Proc(Edge, Server), for Privsep::Daemon
+```
+
+One `Server` on two edges is refused (it would share a session).
 
 ## Connections: one writer, a few readers
 
@@ -221,18 +234,40 @@ A root-owned service additionally drops privileges with `user`, as any
 
 ## How to start it
 
-The in-process / socketpair form is covered by the specs; the two forms below
-are the intended wiring and are not exercised by a spec yet.
+Both forms are exercised by `spec/services/sqlite_launch_spec.cr`.
 
-- **As a process of a graph** (`Sandbox.define`):
-  `sqlite "db", "/var/db/notes"` opens and registers the directory; inside
-  `process :db do … end` declare `serves Svc::Api, with: NotesDb` where
-  `NotesDb < Svc::Server` has an argument-less `initialize` that builds the
-  `Config` from `FreeBSD::Sandbox.db` (the directory) and calls `super`.
-  `Handler.new` runs after `cap_enter`.
-- **Standalone**: open the directory, `sandbox!`, `Server.new(config)`, then
-  for every accepted connection
-  `Privsep::Edge.new(sock, peer:, local: "db", dispatcher: server.new_session).start`.
+- **As a process of a graph** (`Sandbox.define`; fixture
+  `spec/services/fixtures/sqlite_graph.cr`):
+
+  ```crystal
+  SERVICE = Svc::Service.new(migrations: [...]) do
+    config = Svc::Config.new(FreeBSD::Sandbox::Processes::Db.dir, "notes.db")
+    config.statements = {...}
+    config
+  end
+
+  FreeBSD::Sandbox.define do
+    talks_to :db
+    process :db do
+      sqlite "dir", "/var/db/notes"      # opens the directory (WAL rights), registers it, installs the VFS
+      serves Svc::Api, with: ->(edge : FreeBSD::Privsep::Edge) { SERVICE.handler(edge) }
+    end
+  end
+
+  notes = Svc::Client.new(FreeBSD::Sandbox.db)
+  ```
+
+  The process enters capability mode; the database opens when its first edge
+  is built, a session per client process (`talks_to :db` in several
+  processes each get their own).
+- **Standalone daemon** (`Privsep::Daemon`): open the directory
+  (`Capsicum.register_sqlite_dir`), build the `Service`, `service.open`
+  (fails at startup, not at the first client), then
+  `Daemon.run(Svc::Api, service.factory, socket: "/var/db/notes/db.sock",
+  allow_uids: [...], max_clients: 16)`. Each accepted client gets its own
+  session. The spec runs the daemon in a `pdfork`ed process that entered
+  capability mode after the socket was bound; `Svc::Client.new(Svc::Api::Client.connect(path))`
+  is the client.
 
 Run migrations before serving: `server.apply_migrations([sql1, sql2, …])`
 runs each script once, in order, in a transaction that also sets
@@ -261,7 +296,8 @@ runs, nothing else is served. `statement_timeout` is what bounds that.
   signatures for one symbol; this keeps both usable in one program).
 - `connection.cr` — a hardened connection, the authorizer, statements, error mapping.
 - `core.cr` — writer, reader pool, write lock, WAL guard, migrations, janitor.
-- `handler.cr` — `Server`: sessions, transactions, cursors, maintenance.
+- `handler.cr` — `Server`: one session per edge: transactions, cursors, maintenance.
+- `service.cr` — `Service`: the shared database, a session per edge.
 - `client.cr` — `Client`, `Row`.
 
 ## Security

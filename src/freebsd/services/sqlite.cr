@@ -15,7 +15,8 @@
 # config = FreeBSD::Services::Sqlite::Config.new(dir, "app.db")
 # config.statements["notes"] = FreeBSD::Services::Sqlite::Statement.read("SELECT id, body FROM notes")
 # FreeBSD::Capsicum.sandbox!
-# server = FreeBSD::Services::Sqlite::Server.new(config)
+# service = FreeBSD::Services::Sqlite::Service.new { config }
+# # per client edge: ->(edge : FreeBSD::Privsep::Edge) { service.handler(edge) }
 # ```
 #
 # See the README for the protocol, the confinement and how to start it.
@@ -31,4 +32,5 @@ require "./sqlite/native"
 require "./sqlite/connection"
 require "./sqlite/core"
 require "./sqlite/handler"
+require "./sqlite/service"
 require "./sqlite/client"

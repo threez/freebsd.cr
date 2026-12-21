@@ -4,7 +4,7 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-5 findings: 4 fixed, 1 partly-fixed. Plus the risks of the wire, daemon and privileged-process controls added in 15.2 (SVC-1 to SVC-9, below).
+5 findings: 4 fixed, 1 partly-fixed. Plus the risks of the wire, daemon and privileged-process controls added in 15.2 (SVC-1 to SVC-10, below).
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
@@ -162,3 +162,9 @@ The wire format is now libnv's own (one packed nvlist per message, reserved `_` 
 - Severity: info
 - Status: mitigated
 - Impact: `_op` and `_process` come from the peer and appear in logs and trap reasons; they are restricted to `[A-Za-z0-9_.-]`, at most 64 bytes, before any use (other values are a violation whose reason does not repeat them).
+
+### SVC-10 Per-edge handlers: state per client, released on close
+- Severity: low
+- Status: mitigated
+- Impact: a stateful service (a database session) needs one handler per client edge. A per-edge factory (`serves Api, with: ->(edge : Privsep::Edge) { ... }`, or the same proc given to `Daemon`) builds one handler per edge, and `Dispatcher#on_edge_closed` lets it roll back or release what the client held. The number of live handlers is the number of live edges: `max_clients` for a daemon (a client over the cap is refused before the factory runs), the declared edges for a graph, so a client cannot make the service allocate sessions without bound. A client that disconnects in the middle of an operation gets `on_edge_closed` while its call may still be running: a handler must make the hook idempotent and a late call after it must not take resources again (the SQLite service marks the session ended and refuses). `Edge#credentials` is the kernel's record taken at `connect` (see SVC-5); for a graph socket pair it is the creator's (main), so a graph peer is identified by `Edge#peer`, which the handshake checks against the declared name. A factory that raises drops that client (daemon) or stops the process at start (graph).
+- Test: spec/privsep/per_edge_spec.cr (own state per edge, close and trap callbacks exactly once, no callback for an unstarted edge, daemon cap and slot reuse, graph fixture).

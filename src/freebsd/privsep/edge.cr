@@ -2,6 +2,7 @@ require "./wire"
 require "./guard"
 require "./codec"
 require "./runtime"
+require "./peer"
 
 module FreeBSD::Privsep
   # What a `Dispatcher` returns for one call: a `Reply` or an `Error` message
@@ -26,12 +27,35 @@ module FreeBSD::Privsep
 
     # :nodoc:
     def attach(edge : Edge) : Nil
-      @edges << edge unless @edges.includes?(edge)
+      return if @edges.includes?(edge)
+      @edges << edge
+      on_edge_opened(edge)
     end
 
     # :nodoc:
     def detach(edge : Edge) : Nil
-      @edges.delete(edge)
+      return unless @edges.delete(edge)
+      begin
+        on_edge_closed(edge)
+      rescue ex
+        STDERR.puts "privsep: on_edge_closed raised #{ex.class}"
+      end
+    end
+
+    # Called when `edge` starts being served by this handler (before its
+    # first call is dispatched). Override to set up per-client state. With a
+    # per-edge factory (`serves Api, with: ->(edge : Privsep::Edge) { ... }`,
+    # `Daemon.run(Api, ->(edge : Privsep::Edge) { ... })`) this is the one
+    # edge the handler was built for.
+    protected def on_edge_opened(edge : Edge) : Nil
+    end
+
+    # Called once when `edge` is gone: the peer disconnected or died, the edge
+    # trapped, or it was closed. Override to roll back or release whatever the
+    # handler held for that client (a transaction, a lock, a session). Runs
+    # even when calls of that edge are still finishing; an exception is
+    # logged and swallowed. Never called for an edge that was not started.
+    protected def on_edge_closed(edge : Edge) : Nil
     end
 
     # Edges currently connected to this handler (one per client).
@@ -102,6 +126,7 @@ module FreeBSD::Privsep
     @trap_action : Proc(TrapEvent, Nil)?
     @gone_action : Proc(TrapEvent, Nil)?
     @close_handlers = [] of Proc(Nil)
+    @credentials : PeerCredentials? = nil
     # Replies dispatched but not yet written to the socket.
     @unsent = 0
 
@@ -177,6 +202,20 @@ module FreeBSD::Privsep
 
     def closed? : Bool
       @closed
+    end
+
+    # The kernel's record of the process on the other end of the socket
+    # (uid, groups, pid; `LOCAL_PEERCRED`), taken at `connect(2)`. Nil when
+    # the socket has none (not a Unix socket). For a `Sandbox.define` graph
+    # edge these are the credentials of the process that created the socket
+    # pair (the main process), so identify a graph peer by `#peer`, a daemon
+    # client by `credentials`.
+    def credentials : PeerCredentials?
+      @credentials ||= begin
+        Privsep.peer_credentials(@wire.socket)
+      rescue Error | IO::Error
+        nil
+      end
     end
 
     # Calls currently being served for the peer.

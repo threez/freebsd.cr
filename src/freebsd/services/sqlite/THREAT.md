@@ -8,14 +8,14 @@ What the service protects: the database file and everything else the host has, f
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
-| SQL-1 | medium | fixed | The privsep dispatcher does not name the calling edge, so one handler shared by several edges would share one transaction and its cursors between clients |
+| SQL-1 | medium | fixed | One handler shared by several edges would share one transaction and its cursors between clients |
 | SQL-2 | medium | residual | Every SQLite call blocks the whole single-threaded service process; a slow statement stalls all clients until the time limit |
 | SQL-3 | medium | fixed | The authorizer reports no action for `VACUUM`, so an allow-list built on actions let it through |
 | SQL-4 | low | fixed | A function denied by the authorizer fails with a generic error code, not `SQLITE_AUTH`, and surfaced as `SqlError` |
 | SQL-5 | medium | fixed | A reader outside the service (or a service cursor) that never ends keeps SQLite from resetting the WAL, which then grows without bound |
 | SQL-6 | low | residual | In capability mode SQLite cannot open `/dev/urandom`: `random()`/`randomblob()` are predictable |
 | SQL-7 | low | residual | A statement whose statement journal outgrows SQLite's 64 KiB in-memory limit needs a temp file and fails in capability mode |
-| SQL-8 | low | residual | Handler errors (constraint violations, busy) count against the privsep `error_budget`; a client that hits them often is trapped like a misbehaving one |
+| SQL-8 | low | fixed | Constraint and busy errors counted against the privsep `error_budget`, trapping honest clients |
 | SQL-9 | low | fixed | Oversize counts in a request would reach the allocator before any cap applied |
 
 ## Threat model
@@ -52,8 +52,9 @@ Out of scope: a compromised service process (it is the confined one: Capsicum li
 ### SQL-1 One handler for several edges shares a session
 - Severity: medium
 - Status: fixed
-- `Privsep::Dispatcher#dispatch` receives the op, payload and fds, not the edge. A single `Handler` serving two edges (what `Sandbox.define` does with `serves`) cannot tell the clients apart, so a transaction or cursor opened by one would be visible to the other.
-- Fix: a `Server` is one session, attached to one edge (`attach` raises for a second edge); more clients get `new_session`, which shares only the connections. The disconnect hook (`detach`) ends the session. Open: graph-level support (the edge passed to the handler) belongs in privsep.
+- With one handler for all edges the calls of two clients cannot be told apart, so a transaction or cursor opened by one would be visible to (and committable by) the other.
+- Fix: privsep builds one `Server` (a session) per edge through a per-edge factory (`Service#handler`, `Service#factory`; privsep SVC-10); the connections are shared in `Core`. `on_edge_closed` ends the session: transaction rolled back, cursors closed, write lock released. A call that was waiting for the write lock when its edge closed finds the session ended and gives the lock back. A `Server` attached to a second edge raises. Sessions are bounded by the number of edges (`max_clients`, declared graph).
+- Test: spec/services/sqlite_launch_spec.cr (graph with two client processes, daemon with a disconnecting client), spec/services/sqlite_spec.cr "does not let one session serve two edges".
 
 ### SQL-2 A slow statement stalls every client
 - Severity: medium
@@ -90,10 +91,12 @@ Out of scope: a compromised service process (it is the confined one: Capsicum li
 - Status: residual
 - A single statement that changes many rows can need a statement journal larger than the in-memory limit; spilling opens a temp file, which fails in capability mode (`SqlError`, the statement is rolled back). `temp_store=MEMORY` covers sorters, temp tables and indices but not this. Not exercised by the specs. Mitigation: row caps and statement design; the failure is closed (nothing is half-written).
 
-### SQL-8 Constraint errors count against the edge's error budget
+### SQL-8 Constraint errors counted against the edge's error budget
 - Severity: low
-- Status: residual
-- Privsep traps an edge whose peer causes more than `error_budget` handler errors (default 100, 10 per second). A constraint violation or `Busy` is an ordinary reply for a database client. `Client.connect` uses a large budget; an edge built by hand needs one too, otherwise an honest client gets trapped (which in a graph kills the process group). The budget is also the only flood control for error replies.
+- Status: fixed
+- Privsep traps an edge whose peer causes more than `error_budget` handler errors (default 100, 10 per second). A constraint violation, `Busy` or an expired transaction is an ordinary reply for a database client; counting it trapped honest clients (in a graph that kills the process group), and the old workaround was a huge budget on every edge, which also removed the flood control for real misuse.
+- Fix: `Constraint`, `Busy` and `TimedOut` are declared `benign: true` and are free; `Denied`, `NotFound`, `TooLarge`, `BadRequest`, `ReadOnly` and `SqlError` still count, so probing is still trapped. Residual (privsep SVC-7): a client can cause benign errors as fast as the edge's `rate` and `max_in_flight` allow, each costing a statement attempt (bounded by `statement_timeout`, `busy_timeout`): set a `rate` on the edge. `Client.connect` no longer needs a raised budget.
+- Test: spec/services/sqlite_launch_spec.cr (300 busy replies on a default-limit edge, the edge survives).
 
 ### SQL-9 Counts in requests
 - Severity: low
