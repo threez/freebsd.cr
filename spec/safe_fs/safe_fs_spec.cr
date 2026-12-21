@@ -70,6 +70,26 @@ describe FreeBSD::SafeFS do
     end
   end
 
+  it "opens a file once, without following the last component or leaving the root" do
+    with_dirs do |root, outside|
+      File.write(File.join(root, "a"), "data")
+      File.symlink(File.join(outside, "secret"), File.join(root, "link"))
+      File.symlink(outside, File.join(root, "dir"))
+      file = S.open_beneath(root, "a")
+      begin
+        file.gets_to_end.should eq("data")
+      ensure
+        file.close
+      end
+      expect_raises(S::SymlinkError) { S.open_beneath(root, "link") }
+      expect_raises(S::SymlinkError) { S.open_beneath(root, "dir/secret") }
+      expect_raises(S::PathError) { S.open_beneath(root, "../outside/secret") }
+      Dir.mkdir(File.join(root, "sub"))
+      directory = S.open_beneath(root, "sub", S::O_DIRECTORY)
+      directory.close
+    end
+  end
+
   it "removes a tree without following links out of it" do
     with_dirs do |root, outside|
       Dir.mkdir_p(File.join(root, "home/u/sub"))

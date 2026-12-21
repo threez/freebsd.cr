@@ -249,6 +249,35 @@ module FreeBSD::SafeFS
     (stat.st_mode & LibC::S_IFMT) == LibC::S_IFLNK
   end
 
+  # Opens *path* below *root* (or at *path*) once, without following a symlink
+  # in the last component, and returns the descriptor. This is the way to use
+  # path-based calls on a tree you do not trust: open here, then hand the
+  # descriptor to the descriptor forms of `ACL`, `ExtAttr`, `FileFlags`,
+  # `Mount`, `File.info` and so on, so the object checked is the object used
+  # (the path is not resolved again per call). *flags* are open(2) flags
+  # (`O_RDONLY` by default; add `O_DIRECTORY` for a directory). The caller
+  # closes the result.
+  #
+  # ```
+  # file = FreeBSD::SafeFS.open_beneath("/mnt/guest", "etc/passwd")
+  # begin
+  #   FreeBSD::ACL.get(file)
+  # ensure
+  #   file.close
+  # end
+  # ```
+  def self.open_beneath(root : String?, path : String, flags : Int32 = O_RDONLY, *, resolve : Resolve = Resolve::NoFollow) : IO::FileDescriptor
+    with_parent(root, path, resolve: resolve) do |dir, name|
+      fd = LibSafeFS.openat(dir, name, flags | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC)
+      if fd < 0
+        errno = Errno.value
+        raise SymlinkError.new("#{path.inspect} is a symlink", errno) if symlink_errno?(errno)
+        raise error("open #{path}", errno)
+      end
+      IO::FileDescriptor.new(fd, blocking: true)
+    end
+  end
+
   # Reads a regular file below *root* (or at *path*) without following a
   # symlink in the last component and without blocking on a FIFO or device.
   # nil when it does not exist. `TooLargeError` above *max* bytes.

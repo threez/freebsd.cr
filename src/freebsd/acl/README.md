@@ -109,6 +109,22 @@ wrap `acl_is_trivial_np`, `acl_equiv_mode_np`, `acl_strip_np` and
 
 [acl(3)]: https://man.freebsd.org/acl/3
 
+## Untrusted trees
+
+The path forms resolve the path again on every call, so a symlink swapped in between two calls
+changes what they act on. For a tree you do not trust (a mounted guest disk, a jail root, a
+directory other users can write to) open the file once, confined below the root and without
+following a symlink, and use the descriptor form:
+
+```crystal
+file = FreeBSD::SafeFS.open_beneath("/mnt/guest", "etc/rc.conf")
+begin
+  FreeBSD::ACL.get(file)
+ensure
+  file.close
+end
+```
+
 ## Security
 
 Threats considered, the controls in place and the review findings for this module: [THREAT.md](THREAT.md).
