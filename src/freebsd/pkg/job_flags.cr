@@ -29,7 +29,8 @@ module FreeBSD::Pkg
     UpgradesOnly = 128
     # Download archives without installing them (`PKG_FLAG_SKIP_INSTALL`).
     SkipInstall = 256
-    # Install packages even if their checksum does not match the repository (`PKG_FLAG_FORCE_MISSING`).
+    # Proceed although some requirements are missing from the repositories (`PKG_FLAG_FORCE_MISSING`).
+    # This does NOT skip or relax checksum or signature verification.
     ForceMissing = 512
     # Prefer IPv4 for network connections (`PKG_FLAG_USE_IPV4`).
     UseIpv4 = 2048

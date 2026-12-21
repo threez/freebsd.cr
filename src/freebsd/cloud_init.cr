@@ -37,6 +37,8 @@ end
 require "yaml"
 require "log"
 require "../freebsd/archive"
+require "./safe_fs"
+require "./atomic_file"
 require "./cloud_init/errors"
 require "./cloud_init/lib_crypt"
 require "./cloud_init/crypt"

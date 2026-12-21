@@ -109,7 +109,9 @@ describe "FreeBSD::Unbound::Control (fake server)" do
   it "raises ConnectionError when nothing listens" do
     path = File.join(Dir.tempdir, "crunbound-none-#{Process.pid}.ctl")
     expect_raises(U::ConnectionError, /cannot reach unbound/) { U::Control.new(path).status }
-    expect_raises(U::ConnectionError) { U::Control.new("127.0.0.1@1", 1.second).status }
+    expect_raises(U::ConnectionError) { U::Control.new("127.0.0.1@1", 1.second, insecure: true).status }
+    # A TCP control address without TLS is refused before any connection.
+    expect_raises(U::InvalidError, /TLS context/) { U::Control.new("127.0.0.1@1", 1.second).status }
     expect_raises(U::InvalidError) { U::Control.new("nonsense").status }
   end
 end

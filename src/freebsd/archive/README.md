@@ -30,7 +30,14 @@ end
 `Entry` is a copy (path, type, size, permission bits, mtime, uid/gid,
 uname/gname, symlink target). Unread data is skipped on `next_entry`.
 Formats and compressions are auto-detected; the data is streamed in 64 KiB
-blocks.
+blocks. The compressions are the ones built into libarchive (gzip, bzip2, xz,
+lzma, zstd, lz4, compress); the filters that run `lrzip`, `grzip` or `lzop`
+through `PATH` are not enabled, because the input may be untrusted.
+
+Entry fields are exactly what the archive says: `path` can be absolute or
+contain `..`, `symlink_target` can point anywhere and `mode` keeps the
+setuid/setgid/sticky bits. Nothing here extracts to disk; a consumer that
+does must sanitise them. An out-of-range `mtime` is clamped to years 1..9999.
 
 ### Decompressing a single stream
 

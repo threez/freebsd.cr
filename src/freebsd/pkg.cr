@@ -71,10 +71,18 @@ module FreeBSD::Pkg
   #
   # *conffile* and *repodir* may be `nil` to use the system defaults
   # (`/usr/local/etc/pkg.conf` and `/usr/local/etc/pkg/repos/`).
+  #
+  # **Environment:** libpkg lets environment variables of the same name
+  # override pkg.conf options (`REPOS_DIR`, `PKG_DBDIR`, `PKG_CACHEDIR`,
+  # `PKG_PLUGINS_DIR`, `SSL_NO_VERIFY_PEER`, `SSL_NO_VERIFY_HOSTNAME`, ...).
+  # A root process whose environment is not trusted passes
+  # `sanitize_env: true`, which removes the variables in `UNSAFE_ENV` from
+  # this process before libpkg reads its configuration.
   def self.init(conffile : String? = nil,
                 repodir : String? = nil,
-                flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None, &) : Nil
-    init!(conffile, repodir, flags)
+                flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None,
+                sanitize_env : Bool = false, &) : Nil
+    init!(conffile, repodir, flags, sanitize_env)
     begin
       yield
     ensure
@@ -82,10 +90,20 @@ module FreeBSD::Pkg
     end
   end
 
+  # Environment variables libpkg reads as configuration overrides that can
+  # redirect or weaken a root package operation (removed by `sanitize_env`).
+  UNSAFE_ENV = [
+    "REPOS_DIR", "PKG_DBDIR", "PKG_CACHEDIR", "PKG_ROOTDIR", "PKG_PLUGINS_DIR", "PKG_ENV",
+    "SSL_NO_VERIFY_PEER", "SSL_NO_VERIFY_HOSTNAME", "SSL_CA_CERT_FILE", "SSL_CLIENT_CERT_FILE", "SSL_CLIENT_KEY_FILE",
+  ]
+
   # Initializes libpkg without a block. The caller must call `.shutdown`.
+  # See `.init` for *sanitize_env*.
   def self.init!(conffile : String? = nil,
                  repodir : String? = nil,
-                 flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None) : Nil
+                 flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None,
+                 sanitize_env : Bool = false) : Nil
+    UNSAFE_ENV.each { |name| ENV.delete(name) } if sanitize_env
     {% if flag?(:freebsd) %}
       rc = LibPkg.pkg_ini(conffile, repodir, LibPkg::PkgInitFlags.new(InitFlags.from(flags).value))
       raise Error.from_pkg(rc, "pkg_ini") unless rc == LibPkg::PkgErrorT::Ok.value

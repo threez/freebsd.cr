@@ -53,6 +53,20 @@ path = image.download("/var/cache/images", progress: progress)
   request; a server that answers 200 restarts the file, 416 with a matching
   `Content-Range` means the part was complete.
 - `verify: false` skips the checksum; `checksum:` takes a digest you pinned.
+  The CHECKSUM file comes from the same mirror and is unsigned: verification
+  catches corruption, not a hostile mirror. Use `https://` mirrors only; an
+  `http://` mirror gives no authenticity at all.
+- A redirect from `https` to `http` raises `DownloadError`.
+- Bodies are capped: CHECKSUM files at 1 MiB, downloads at 16 GiB
+  (`max_bytes:`); `deadline:` bounds the total time (`timeout:` is per read).
+- The `.part` file is created exclusively with mode 0600 and never through a
+  symlink. An existing part is resumed only when it is a regular file owned
+  by the current user that nobody else can write; anything else is replaced.
+  A 206 whose `Content-Range` does not start at the resume offset is an error.
+- The finished file is checksummed through the descriptor it was written
+  with, before it is renamed into place. `image.download_file(dir)` returns
+  that verified descriptor (read-only); `Image.decompress(fd, destination)`
+  unpacks it without opening the name again. The directory is created 0700.
 - `image.size` is a HEAD request for the compressed size.
 
 `Http.get`, `Http.get_string`, `Http.content_length` and `Http.download`
@@ -76,6 +90,12 @@ Snapshot CHECKSUM files list images with a build stamp
 image.extract(path, "/dev/zvol/zroot/vm0")   # file or device path (opened "w", fsync'ed)
 image.extract(path, io) { |written| ... }    # any IO, block gets bytes written
 ```
+
+`extract` opens the source without following a symlink (it must be a regular
+file) and creates a destination path with mode 0600, also without following a
+symlink; `follow_symlinks: true` lifts both. `extract(path, dest, checksum:)`
+hashes the opened source and then unpacks that same descriptor, so the file
+cannot be swapped between check and use.
 
 The xz stream is decoded by libarchive (`freebsd/archive`) in 256 KiB blocks.
 The destination must be at least as large as the raw image (a file, or a

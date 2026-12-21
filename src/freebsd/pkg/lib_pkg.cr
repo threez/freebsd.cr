@@ -435,77 +435,83 @@
     # Event callback
     # -------------------------------------------------------------------
 
-    # pkg_event_t discriminant values (two ranges: 0-36 normal, 65536+ error)
+    # pkg_event_t, in the order of the C enum in pkg.h (pkg 2.9: sequential
+    # from 0, informational events first, then the errors). The values are
+    # compared with the installed `<pkg.h>` by spec/pkg/layout_spec.cr; a
+    # libpkg that inserts or reorders events needs this list regenerated.
     enum PkgEventT : Int32
-      InstallBegin              =     0
-      InstallFinished           =     1
-      DeinstallBegin            =     2
-      DeinstallFinished         =     3
-      UpgradeBegin              =     4
-      UpgradeFinished           =     5
-      ExtractBegin              =     6
-      ExtractFinished           =     7
-      DeleteFilesBegin          =     8
-      DeleteFilesFinished       =     9
-      AddDepsBegin              =    10
-      AddDepsFinished           =    11
-      Fetching                  =    12
-      FetchBegin                =    13
-      FetchFinished             =    14
-      UpdateAdd                 =    15
-      UpdateRemove              =    16
-      IntegritycheckBegin       =    17
-      IntegritycheckFinished    =    18
-      IntegritycheckConflict    =    19
-      NewpkgVersion             =    20
-      Notice                    =    21
-      Debug                     =    22
-      IncrementalUpdateBegin    =    23
-      IncrementalUpdate         =    24
-      QueryYesno                =    25
-      QuerySelect               =    26
-      SandboxCall               =    27
-      SandboxGetString          =    28
-      ProgressStart             =    29
-      ProgressTick              =    30
-      Backup                    =    31
-      Restore                   =    32
-      FileMetaOk                =    33
-      DirMetaOk                 =    34
-      Error                     =    35
-      Errno                     =    36
-      ArchiveCompUnsup          = 65536
-      AlreadyInstalled          = 65537
-      FailedCksum               = 65538
-      CreateDbError             = 65539
-      Locked                    = 65540
-      Required                  = 65541
-      MissingDep                = 65542
-      NoRemoteDb                = 65543
-      NoLocalDb                 = 65544
-      FileMismatch              = 65545
-      DeveloperMode             = 65546
-      PluginErrno               = 65547
-      PluginError               = 65548
-      PluginInfo                = 65549
-      NotFound                  = 65550
-      NewAction                 = 65551
-      Message                   = 65552
-      DirMissing                = 65553
-      FileMissing               = 65554
-      CleanupCallbackRegister   = 65555
-      CleanupCallbackUnregister = 65556
-      Conflicts                 = 65557
-      TriggersBegin             = 65558
-      Trigger                   = 65559
-      TriggersFinished          = 65560
-      PkgErrno                  = 65561
-      FileMetaMismatch          = 65562
-      DirMetaMismatch           = 65563
+      InstallBegin              =  0
+      InstallFinished           =  1
+      DeinstallBegin            =  2
+      DeinstallFinished         =  3
+      UpgradeBegin              =  4
+      UpgradeFinished           =  5
+      ExtractBegin              =  6
+      ExtractFinished           =  7
+      DeleteFilesBegin          =  8
+      DeleteFilesFinished       =  9
+      AddDepsBegin              = 10
+      AddDepsFinished           = 11
+      Fetching                  = 12
+      FetchBegin                = 13
+      FetchFinished             = 14
+      PkgFetchBegin             = 15
+      UpdateAdd                 = 16
+      UpdateRemove              = 17
+      IntegritycheckBegin       = 18
+      IntegritycheckFinished    = 19
+      IntegritycheckConflict    = 20
+      NewpkgVersion             = 21
+      Notice                    = 22
+      Debug                     = 23
+      IncrementalUpdateBegin    = 24
+      IncrementalUpdate         = 25
+      QueryYesno                = 26
+      QuerySelect               = 27
+      SandboxCall               = 28
+      SandboxGetString          = 29
+      ProgressStart             = 30
+      ProgressTick              = 31
+      Backup                    = 32
+      Restore                   = 33
+      FileMetaOk                = 34
+      DirMetaOk                 = 35
+      Error                     = 36
+      Errno                     = 37
+      ArchiveCompUnsup          = 38
+      AlreadyInstalled          = 39
+      FailedCksum               = 40
+      CreateDbError             = 41
+      Locked                    = 42
+      Required                  = 43
+      MissingDep                = 44
+      NoRemoteDb                = 45
+      NoLocalDb                 = 46
+      FileMismatch              = 47
+      DeveloperMode             = 48
+      PluginErrno               = 49
+      PluginError               = 50
+      PluginInfo                = 51
+      NotFound                  = 52
+      NewAction                 = 53
+      Message                   = 54
+      DirMissing                = 55
+      FileMissing               = 56
+      CleanupCallbackRegister   = 57
+      CleanupCallbackUnregister = 58
+      Conflicts                 = 59
+      TriggersBegin             = 60
+      Trigger                   = 61
+      TriggersFinished          = 62
+      PkgErrno                  = 63
+      FileMetaMismatch          = 64
+      DirMetaMismatch           = 65
+      RcScript                  = 66
     end
 
     # struct pkg_event: type discriminant at offset 0 (4 bytes), union payload at offset 8.
-    # We model only the type field; payload is accessed via pointer arithmetic in Crystal.
+    # We model only the type field; the payload is read at the offsets of
+    # `FreeBSD::Pkg::Event::Offsets` (checked against pkg.h by the layout spec).
     struct PkgEvent
       type : PkgEventT
     end

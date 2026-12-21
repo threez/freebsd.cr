@@ -290,11 +290,20 @@ module FreeBSD::CloudInit
         if (plain = user.passwd) && !Crypt.hash?(plain)
           list << "user #{user.name}: passwd is not a crypt hash and would be stored verbatim; use plain_text_passwd or Crypt.sha512"
         end
+        if user.plain_text_passwd
+          list << "user #{user.name}: plain_text_passwd is stored in clear text in the seed; use Crypt.sha512 and passwd instead"
+        end
       end
       chpasswd.try &.users.each do |user|
         if user.type != "text" && !Crypt.hash?(user.password) && user.password != "RANDOM"
           list << "chpasswd user #{user.name}: not a hash and not type text, it would be stored verbatim"
         end
+        if user.type == "text" && !Crypt.hash?(user.password) && user.password != "RANDOM"
+          list << "chpasswd user #{user.name}: the password (type text) is stored in clear text in the seed; use Crypt.sha512"
+        end
+      end
+      unless ssh_keys.empty?
+        list << "ssh_keys: private host keys are stored in the seed, readable by everything in the guest that can read the medium; detach the seed after first boot"
       end
     end
 
