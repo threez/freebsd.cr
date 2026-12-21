@@ -7,10 +7,12 @@ module FreeBSD::RC
   # script decides.
   #
   # With `jail:` the script runs inside that jail (`Jail::Handle#run`) and
-  # files are looked up under the jail's path; with `root:` alone it runs
-  # under `chroot(8)`, which is *not* a confinement for a root process:
-  # never run scripts of an untrusted tree that way, use `jail:`. Both need root. Scripts get the environment
-  # `service` gives them (`PATH`, `HOME=/`, `TERM`).
+  # files are looked up under the jail's path; with `root:` alone it would
+  # run under `chroot(8)`, which is *not* a confinement for a root process,
+  # so running it raises `UntrustedRootError` unless *trusted_root* is true
+  # (a tree whose scripts you would run on the host anyway). Reading
+  # (`exists?`, `enabled?`) is never affected. Both need root. Scripts get
+  # the environment `service` gives them (`PATH`, `HOME=/`, `TERM`).
   #
   # ```
   # cron = FreeBSD::RC::Service.new("cron")
@@ -48,8 +50,10 @@ module FreeBSD::RC
     getter name : String
     getter root : String
     getter jail : Jail::Handle?
+    # Whether scripts of a non-host `root:` may run under chroot on the host.
+    getter? trusted_root : Bool
 
-    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil)
+    def initialize(@name : String, root : String? = nil, @jail : Jail::Handle? = nil, *, @trusted_root : Bool = false)
       Conf.check_service(@name)
       @root = root || @jail.try(&.path) || "/"
     end
@@ -119,6 +123,9 @@ module FreeBSD::RC
     def execute(action : String, args : Array(String) = [] of String) : Result
       raise InvalidNameError.new("invalid rc action: #{action.inspect}") unless ACTION_RE.matches?(action)
       path = script || raise NotFoundError.new(@name)
+      if @jail.nil? && @root != "/" && !@trusted_root
+        raise UntrustedRootError.new(@name, @root)
+      end
       argv = [action] + args
       stdout = IO::Memory.new
       stderr = IO::Memory.new

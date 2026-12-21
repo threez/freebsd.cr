@@ -167,6 +167,59 @@ end
       end
     end
 
+    describe "rollback of a failed add_user (CORE-10)" do
+      it "removes the home, the account and the private group when the skeleton cannot be copied" do
+        with_users_root do |db, dir|
+          skel = File.join(dir, "usr/share/skel")
+          deep = File.join([skel] + (1..FreeBSD::Users::SkelCopy::MAX_DEPTH + 3).map { |i| "d#{i}" })
+          Dir.mkdir_p(deep)
+          File.write(File.join(skel, "dot.profile"), "# ok\n")
+          uid, _ = sec_ids
+          expect_raises(SecU::InvalidError, /nested deeper/) do
+            db.add_user("alice", uid: uid, create_home: true)
+          end
+          Dir.exists?(File.join(dir, "home/alice")).should be_false
+          db.user?("alice").should be_nil
+          db.group?("alice").should be_nil
+          # an add_user without the hostile skeleton works afterwards
+          FileUtils.rm_rf(File.join(skel, "d1"))
+          db.add_user("alice", uid: uid, create_home: true).uid.should eq(uid)
+          Dir.exists?(File.join(dir, "home/alice")).should be_true
+        end
+      end
+
+      it "leaves a clean home when the skeleton has unreadable files and symlink loops" do
+        with_users_root do |db, dir|
+          skel = File.join(dir, "usr/share/skel")
+          Dir.mkdir_p(skel)
+          File.write(File.join(skel, "dot.secret"), "x")
+          File.chmod(File.join(skel, "dot.secret"), 0o000)
+          File.symlink("dot.loop", File.join(skel, "dot.loop"))
+          File.write(File.join(skel, "dot.ok"), "ok\n")
+          uid, gid = sec_ids
+          begin
+            db.add_user("alice", uid: uid, gid: gid, create_group: false, create_home: true)
+            home = File.join(dir, "home/alice")
+            File.read(File.join(home, ".ok")).should eq("ok\n")
+            File.symlink?(File.join(home, ".loop")).should be_false
+          ensure
+            File.chmod(File.join(skel, "dot.secret"), 0o600)
+          end
+        end
+      end
+
+      it "never removes a home that existed before" do
+        with_users_root do |db, dir|
+          home = File.join(dir, "home/alice")
+          Dir.mkdir_p(home)
+          File.write(File.join(home, "mine"), "keep")
+          uid, gid = sec_ids
+          db.add_user("alice", uid: uid, gid: gid, create_group: false, create_home: true)
+          File.read(File.join(home, "mine")).should eq("keep")
+        end
+      end
+    end
+
     describe "passwords and ids (CORE-9)" do
       it "refuses a password that is not a hash, '*' or '*LOCKED*...'" do
         with_users_root do |db, _|
