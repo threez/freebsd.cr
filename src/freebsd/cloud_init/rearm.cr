@@ -98,7 +98,7 @@ module FreeBSD::CloudInit
     end
     begin
       names = [] of String
-      listing = SafeFS::LibSafeFS.dup(dir)
+      listing = SafeFS.reopen_dir(dir)
       raise SafeFS::Error.new("dup: #{Errno.value.message}", Errno.value) if listing < 0
       handle = SafeFS::LibSafeFS.fdopendir(listing)
       if handle.null?

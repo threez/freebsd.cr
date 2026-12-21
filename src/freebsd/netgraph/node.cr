@@ -83,8 +83,8 @@ module FreeBSD::Netgraph
         if remaining <= 0
           raise SystemError.new(op, "#{op}: #{path}: no reply within #{@reply_timeout}", Errno::ETIMEDOUT)
         end
-        poll = LibNetgraph::Pollfd.new(fd: @control, events: POLLIN.to_i16, revents: 0_i16)
-        ready = LibNetgraph.poll(pointerof(poll), 1, Math.min(remaining, Int32::MAX))
+        poll = FiberPoll::LibPoll::PollFd.new(fd: @control, events: POLLIN.to_i16, revents: 0_i16)
+        ready = FiberPoll::LibPoll.poll(pointerof(poll), 1_u32, Math.min(remaining, Int32::MAX))
         if ready < 0
           next if Errno.value.eintr?
           raise Error.from_errno(op, Errno.value, path)
