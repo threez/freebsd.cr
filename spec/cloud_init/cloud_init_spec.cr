@@ -100,6 +100,7 @@ describe FreeBSD::CloudInit::UserData do
 
   it "keeps hashed passwords and picks type text for plain chpasswd passwords" do
     data = CI::UserData.new
+    data.allow_plaintext_passwords = true
     hash = "$6$salt$abcdefghijklmnopqrstuv"
     data.chpasswd = CI::Chpasswd.new([
       CI::ChpasswdUser.new("root", "hunter2"),
@@ -127,6 +128,7 @@ describe FreeBSD::CloudInit::UserData do
 
   it "warns about keys nuageinit ignores and verbatim passwords" do
     data = CI::UserData.new
+    data.allow_plaintext_passwords = true
     data.extra["apt"] = YAML::Any.new("x")
     data.extra["runcmd_typo"] = YAML::Any.new("y")
     data.hostname = "a"

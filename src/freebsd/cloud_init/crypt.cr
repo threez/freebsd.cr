@@ -41,12 +41,19 @@ module FreeBSD
       {% if flag?(:freebsd) %}
         raise Error.new("password contains a NUL byte") if password.includes?('\0')
         data = LibCrypt::CryptData.new
-        result = LibCrypt.crypt_r(password, setting, pointerof(data))
-        raise Error.new("crypt failed for setting #{setting.split('$')[0..1].join('$')}$...") if result.null?
-        hash = String.new(result)
-        # crypt(3) reports a bad setting with a string starting with '*'.
-        raise Error.new("crypt rejected the setting") if hash.starts_with?('*')
-        hash
+        begin
+          result = LibCrypt.crypt_r(password, setting, pointerof(data))
+          raise Error.new("crypt failed for setting #{setting.split('$')[0..1].join('$')}$...") if result.null?
+          hash = String.new(result)
+          # crypt(3) reports a bad setting with a string starting with '*'.
+          raise Error.new("crypt rejected the setting") if hash.starts_with?('*')
+          hash
+        ensure
+          # crypt(3) leaves intermediate state (derived from the password) in
+          # its work buffer. The *password* String itself is immutable and
+          # shared in Crystal and cannot be wiped.
+          LibCrypt.explicit_bzero(pointerof(data).as(Void*), LibC::SizeT.new(sizeof(LibCrypt::CryptData)))
+        end
       {% else %}
         raise Error.new("FreeBSD::Crypt requires FreeBSD")
       {% end %}

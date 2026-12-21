@@ -1,4 +1,5 @@
 require "./edge"
+require "./fields"
 
 module FreeBSD::Privsep
   # :nodoc:
@@ -6,7 +7,7 @@ module FreeBSD::Privsep
   # is the n-th `error` declared in the service, whose fields travel packed
   # in `fields`.
   record ErrorPayload, code : UInt32, remote_class : String, message : String, fields : Bytes? do
-    include ::FreeBSD::NVList::Serializable
+    include ::FreeBSD::Privsep::Fields
   end
 
   # Declare a privsep API. Generates, inside module `Name`:
@@ -30,7 +31,10 @@ module FreeBSD::Privsep
   # - `event name(arg : Type, …)` — one-way notification, server → client.
   # - `error Name, field : Type, …` — a typed error the handler may raise and
   #   the client re-raises as the same class. Only its *fields* cross the
-  #   wire (never a free-form message).
+  #   wire (never a free-form message). `error Name, …, benign: true` marks an
+  #   expected refusal (allow-list denial, not found): answering it does not
+  #   count against the peer's `error_budget`/`error_rate` (rate and in-flight
+  #   limits still apply). Undeclared exceptions always count.
   # - `expose_errors` — send the message of *undeclared* exceptions to the
   #   client (default: `"internal error"`, so messages cannot leak secrets).
   #
@@ -83,6 +87,7 @@ module FreeBSD::Privsep
         {% mname = sig.is_a?(Call) ? sig.name.id : sig.id %}
         {% for p in params %}
           {% p.raise "rpc #{mname}: arguments must be typed (`name : Type`)" unless p.is_a?(TypeDeclaration) %}
+          {% p.raise "rpc #{mname}: argument #{p.var} may not start with an underscore (the `_…` keys of a message are reserved)" if p.var.stringify.starts_with?("_") %}
         {% end %}
         {% returns = nil %}
         {% timeout = nil %}
@@ -106,11 +111,11 @@ module FreeBSD::Privsep
             {% end %}
           {% end %}
         {% end %}
-        {% returns_fd = returns && returns.resolve <= ::IO::FileDescriptor %}
+        {% returns_fd = returns && returns.stringify.ends_with?("IO::FileDescriptor") %}
         {% rights.raise "rpc #{mname}: rights: requires returns: IO::FileDescriptor" if rights && !returns_fd %}
         {% unless allow_secret %}
           {% for t in params.map(&.type) + (returns ? [returns] : [] of Nil) %}
-            {% if t.resolve <= ::FreeBSD::Privsep::Secret %}
+            {% if t.stringify.ends_with?("Privsep::Secret") %}
               {% e.raise "rpc #{mname}: Privsep::Secret crosses the wire only with `allow_secret: true`" %}
             {% end %}
           {% end %}
@@ -122,11 +127,18 @@ module FreeBSD::Privsep
         {% mname = sig.is_a?(Call) ? sig.name.id : sig.id %}
         {% for p in params %}
           {% p.raise "event #{mname}: arguments must be typed (`name : Type`)" unless p.is_a?(TypeDeclaration) %}
+          {% p.raise "event #{mname}: argument #{p.var} may not start with an underscore (the `_…` keys of a message are reserved)" if p.var.stringify.starts_with?("_") %}
         {% end %}
         {% events << {mname, params} %}
       {% elsif e.name == "error" %}
         {% e.raise "error: expected `error Name, field : Type, …`" unless e.args[0].is_a?(Path) %}
-        {% errors << {e.args[0], e.args[1..-1]} %}
+        {% benign = false %}
+        {% if e.named_args %}
+          {% for na in e.named_args %}
+            {% if na.name == "benign" %}{% benign = na.value %}{% else %}{% na.raise "error #{e.args[0]}: unknown option #{na.name}" %}{% end %}
+          {% end %}
+        {% end %}
+        {% errors << {e.args[0], e.args[1..-1], benign} %}
       {% elsif e.name == "expose_errors" %}
         {% expose = e.args.empty? || e.args[0] %}
       {% else %}
@@ -144,23 +156,23 @@ module FreeBSD::Privsep
 
       {% for rpc in rpcs %}
         {% mname = rpc[0]; params = rpc[1]; returns = rpc[2] %}
-        {% data_params = params.reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+        {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
         # :nodoc:
         record {{ mname.camelcase }}Request{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
-          include ::FreeBSD::NVList::Serializable
+          include ::FreeBSD::Privsep::Fields
         end
 
         # :nodoc:
         record {{ mname.camelcase }}Response{% if returns && !rpc[3] %}, value : {{ returns }}{% end %} do
-          include ::FreeBSD::NVList::Serializable
+          include ::FreeBSD::Privsep::Fields
         end
       {% end %}
 
       {% for ev in events %}
-        {% data_params = ev[1].reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+        {% data_params = ev[1].reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
         # :nodoc:
         record {{ ev[0].camelcase }}Event{% for p in data_params %}, {{ p.var }} : {{ p.type }}{% end %} do
-          include ::FreeBSD::NVList::Serializable
+          include ::FreeBSD::Privsep::Fields
         end
       {% end %}
 
@@ -169,7 +181,7 @@ module FreeBSD::Privsep
         class {{ err[0] }} < ::FreeBSD::Privsep::RemoteError
           # :nodoc:
           record Fields{% for f in err[1] %}, {{ f.var }} : {{ f.type }}{% end %} do
-            include ::FreeBSD::NVList::Serializable
+            include ::FreeBSD::Privsep::Fields
           end
 
           {% for f in err[1] %}
@@ -210,6 +222,20 @@ module FreeBSD::Privsep
       end
 
       # :nodoc:
+      # Whether `ex` is a declared error marked `benign: true`: an expected
+      # refusal that does not spend the peer's error budget.
+      def self.__benign?(ex : Exception) : Bool
+        case ex
+        {% for err in errors %}
+          {% if err[2] %}
+            when {{ err[0] }} then true
+          {% end %}
+        {% end %}
+        else false
+        end
+      end
+
+      # :nodoc:
       # Encode an exception raised by a handler as an `Error` frame payload.
       def self.__encode_error(ex : Exception) : Bytes
         payload = case ex
@@ -242,21 +268,27 @@ module FreeBSD::Privsep
 
         {% for rpc, i in rpcs %}
           {% mname = rpc[0]; params = rpc[1]; returns = rpc[2]; returns_fd = rpc[3] %}
-          {% data_params = params.reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
-          {% fd_params = params.select { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+          {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
+          {% fd_params = params.select { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
           def {{ mname }}({% for p in params %}{{ p.var }} : {{ p.type }}, {% end %}) : {{ returns || Nil }}
             __fds = [] of Int32
             {% for p in fd_params %}
               __fds << ::FreeBSD::Privsep.dup_fd({{ p.var }}.fd)
             {% end %}
             __req = {{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
-            __frame = @edge.call({{ i + 1 }}_u32, ::FreeBSD::Privsep::Codec.encode(__req), __fds,
-              {% if rpc[4] %}{{ rpc[4] }}{% else %}nil{% end %})
+            __payload = ::FreeBSD::Privsep::Codec.encode(__req)
+            __frame = begin
+              @edge.call({{ mname.stringify }}, __payload, __fds,
+                {% if rpc[4] %}{{ rpc[4] }}{% else %}nil{% end %},
+                [{% for p in fd_params %}{{ p.var.stringify }}, {% end %}] of String)
+            ensure
+              ::FreeBSD::Privsep.wipe(__payload) # the request may carry a Secret
+            end
             begin
               if __frame.kind.error?
                 __frame.close_fds if __frame.fds.size > 0
                 raise ::FreeBSD::Privsep::ProtocolError.new("fds attached to an error reply") unless __frame.fds.empty?
-                raise ::{{ name }}.__decode_error(__frame.payload)
+                raise {{ name }}.__decode_error(__frame.payload)
               end
               {% if returns_fd %}
                 if __frame.fds.size != 1
@@ -279,6 +311,8 @@ module FreeBSD::Privsep
               {% end %}
             rescue __ex : ::FreeBSD::Privsep::ProtocolError
               @edge.protocol_violation!(__ex.message || "bad reply")
+            ensure
+              ::FreeBSD::Privsep.wipe(__frame.payload) # the reply may carry a Secret
             end
           end
         {% end %}
@@ -291,17 +325,30 @@ module FreeBSD::Privsep
           end
         {% end %}
 
+        # Connect to a service run by `Privsep::Daemon` (or any program that
+        # speaks the libnv wire protocol on a `SOCK_SEQPACKET` Unix socket) at
+        # `path`, and start the edge. `server_uid` refuses a daemon that does
+        # not run as that user (checked with `LOCAL_PEERCRED` before any
+        # message is sent). `limits` must match the daemon's.
+        def self.connect(path : String, *, limits : ::FreeBSD::Privsep::Limits = ::FreeBSD::Privsep::Limits.new,
+                         local : String = "client", server_uid : Int? = nil) : self
+          edge = ::FreeBSD::Privsep::Daemon.connect(path, limits: limits, local: local, server_uid: server_uid)
+          client = new(edge)
+          edge.start
+          client
+        end
+
         # Close the underlying edge.
         def close : Nil
           @edge.close
         end
 
-        private def __dispatch_event(op : UInt32, payload : Bytes, fds : Array(Int32)) : Nil
+        private def __dispatch_event(op : String, payload : Bytes, fds : Array(Int32)) : Nil
           case op
           {% for ev, i in events %}
-            {% data_params = ev[1].reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+            {% data_params = ev[1].reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
             {% nfds = ev[1].size - data_params.size %}
-            when {{ i + 1 }}
+            when {{ ev[0].stringify }}
               if fds.size != {{ nfds }}
                 fds.each { |handle| LibC.close(handle) }
                 raise ::FreeBSD::Privsep::ProtocolError.new("event {{ ev[0] }}: expected {{ nfds }} fds, got #{fds.size}")
@@ -314,16 +361,16 @@ module FreeBSD::Privsep
               end
               {% fdi = 0 %}
               if __cb = @on_{{ ev[0] }}
-                {% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                {% for p in ev[1] %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
                   __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
                   {% fdi += 1 %}
                 {% end %}{% end %}
                 {% fdi = 0 %}
                 begin
-                  __cb.call({% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__ev.{{ p.var }}{% end %}, {% end %})
+                  __cb.call({% for p in ev[1] %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__ev.{{ p.var }}{% end %}, {% end %})
                 ensure
                   {% fdi = 0 %}
-                  {% for p in ev[1] %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                  {% for p in ev[1] %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
                     __fd{{ fdi }}.close rescue nil
                     {% fdi += 1 %}
                   {% end %}{% end %}
@@ -334,7 +381,7 @@ module FreeBSD::Privsep
           {% end %}
           else
             fds.each { |handle| LibC.close(handle) }
-            raise ::FreeBSD::Privsep::ProtocolError.new("unknown event #{op}")
+            raise ::FreeBSD::Privsep::ProtocolError.new("unknown event #{op.inspect}")
           end
         end
       end
@@ -350,25 +397,29 @@ module FreeBSD::Privsep
         {% end %}
 
         {% for ev, i in events %}
-          {% data_params = ev[1].reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
-          {% fd_params = ev[1].select { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+          {% data_params = ev[1].reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
+          {% fd_params = ev[1].select { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
           # Send the `{{ ev[0] }}` event to every connected client.
           def emit_{{ ev[0] }}({% for p in ev[1] %}{{ p.var }} : {{ p.type }}, {% end %}) : Nil
             __fds = [{% for p in fd_params %}::FreeBSD::Privsep.dup_fd({{ p.var }}.fd), {% end %}] of Int32
-            broadcast({{ i + 1 }}_u32,
-              ::FreeBSD::Privsep::Codec.encode({{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})),
-              __fds)
+            __payload = ::FreeBSD::Privsep::Codec.encode({{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %}))
+            begin
+              broadcast({{ ev[0].stringify }}, __payload, __fds,
+                [{% for p in fd_params %}{{ p.var.stringify }}, {% end %}] of String)
+            ensure
+              ::FreeBSD::Privsep.wipe(__payload)
+            end
           end
         {% end %}
 
         # :nodoc:
-        def dispatch(op : UInt32, payload : Bytes, fds : Array(Int32)) : ::FreeBSD::Privsep::Outcome
+        def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : ::FreeBSD::Privsep::Outcome
           case op
           {% for rpc, i in rpcs %}
             {% mname = rpc[0]; params = rpc[1]; returns = rpc[2]; returns_fd = rpc[3] %}
-            {% data_params = params.reject { |param| param.type.resolve <= ::IO::FileDescriptor } %}
+            {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
             {% nfds = params.size - data_params.size %}
-            when {{ i + 1 }}
+            when {{ mname.stringify }}
               if fds.size != {{ nfds }}
                 fds.each { |handle| LibC.close(handle) }
                 raise ::FreeBSD::Privsep::ProtocolError.new("{{ mname }}: expected {{ nfds }} fds, got #{fds.size}")
@@ -380,13 +431,13 @@ module FreeBSD::Privsep
                 raise __ex
               end
               {% fdi = 0 %}
-              {% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+              {% for p in params %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
                 __fd{{ fdi }} = IO::FileDescriptor.new(handle: fds[{{ fdi }}])
                 {% fdi += 1 %}
               {% end %}{% end %}
               {% fdi = 0 %}
               begin
-                __result = {{ mname }}({% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__req.{{ p.var }}{% end %}, {% end %})
+                __result = {{ mname }}({% for p in params %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}__fd{{ fdi }}{% fdi += 1 %}{% else %}__req.{{ p.var }}{% end %}, {% end %})
                 {% if returns_fd %}
                   __out = ::FreeBSD::Privsep.dup_fd(__result.fd)
                   __result.close rescue nil # the peer gets the dup; do not leave this one to the GC
@@ -399,7 +450,7 @@ module FreeBSD::Privsep
                     end
                   {% end %}
                   ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Reply,
-                    ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new), [__out])
+                    ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new), [__out], ["value"])
                 {% elsif returns %}
                   ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Reply,
                     ::FreeBSD::Privsep::Codec.encode({{ mname.camelcase }}Response.new(value: __result)))
@@ -410,13 +461,14 @@ module FreeBSD::Privsep
               rescue __ex
                 # Anything the handler raises is the handler's failure, never
                 # a protocol violation by the peer: answer with an Error frame.
-                ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Error, ::{{ name }}.__encode_error(__ex))
+                ::FreeBSD::Privsep::Outcome.new(::FreeBSD::Privsep::FrameKind::Error, {{ name }}.__encode_error(__ex),
+                  benign: {{ name }}.__benign?(__ex))
               ensure
                 # Descriptors received with the request are closed when the
                 # handler returns (dup them to keep one): waiting for the GC
                 # would let a client exhaust the server's descriptor table.
                 {% fdi = 0 %}
-                {% for p in params %}{% if p.type.resolve <= ::IO::FileDescriptor %}
+                {% for p in params %}{% if p.type.stringify.ends_with?("IO::FileDescriptor") %}
                   __fd{{ fdi }}.close rescue nil
                   {% fdi += 1 %}
                 {% end %}{% end %}
@@ -424,7 +476,7 @@ module FreeBSD::Privsep
           {% end %}
           else
             fds.each { |handle| LibC.close(handle) }
-            raise ::FreeBSD::Privsep::ProtocolError.new("unknown op #{op}")
+            raise ::FreeBSD::Privsep::ProtocolError.new("unknown op #{op.inspect}")
           end
         end
       end

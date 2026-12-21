@@ -180,15 +180,14 @@ module FreeBSD::Users
         delete_group(name) if gid.nil? && create_group && group?(name).try(&.gid) == new_gid
         raise ex
       end
-      made_home = false
       begin
         member_of.each { |member_group| add_member(member_group, name) }
-        made_home = make_home(record) if create_home
+        # make_home removes a home it made itself when a later step fails.
+        make_home(record) if create_home
       rescue ex
-        # Undo the partial account: user, memberships, private group, home.
+        # Undo the partial account: user, memberships, private group.
         begin
           delete_user(name, delete_group: gid.nil? && create_group)
-          remove_home(record) if made_home
         rescue
         end
         raise ex
@@ -226,7 +225,19 @@ module FreeBSD::Users
         {old, result}
       end
       updated = result || raise Error.new("update_user", "internal: no result")
-      rename_member(name, updated.name) if updated.name != name
+      if updated.name != name
+        begin
+          rename_member(name, updated.name)
+        rescue ex
+          # Put the old name back (and the members already renamed) so a
+          # failed rename does not leave the account and the groups apart.
+          begin
+            update_user(updated.name, new_name: name)
+          rescue
+          end
+          raise ex
+        end
+      end
       updated
     end
 
@@ -397,7 +408,9 @@ module FreeBSD::Users
 
     # Makes the home below the root with descriptors (`SafeFS`), owned by the
     # user from the first moment, and copies the skeleton without following
-    # symlinks. Returns true when a directory was made.
+    # symlinks. Returns true when a directory was made. When a step after the
+    # directory was made fails (owner, skeleton), the directory is removed
+    # again (never a home that existed before) and the error is raised.
     private def make_home(user : User) : Bool
       make_home_unwrapped(user)
     rescue ex : SafeFS::Error
@@ -422,6 +435,14 @@ module FreeBSD::Users
         begin
           check_owner(home, user)
           copy_skel(root_fd, home, user)
+        rescue ex
+          # The directory was made by this call (nothing was there before):
+          # do not leave it half filled. Never reached for an existing home.
+          begin
+            SafeFS.remove_tree(@root, user.home, resolve: @resolve)
+          rescue SafeFS::Error
+          end
+          raise ex
         ensure
           LibC.close(home)
         end

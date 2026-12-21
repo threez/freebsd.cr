@@ -7,6 +7,11 @@ module FreeBSD::Unbound
   class InvalidError < Error
   end
 
+  # `Config#option` was given an option that loads files or code, changes
+  # the process identity or weakens DNSSEC, without `unsafe: true`.
+  class UnsafeOptionError < InvalidError
+  end
+
   # The control socket could not be reached (not running, no permission,
   # wrong path, TLS failure).
   class ConnectionError < Error

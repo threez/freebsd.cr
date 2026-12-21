@@ -4,12 +4,12 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-5 findings: 2 partly-fixed, 2 fixed, 1 accepted.
+5 findings: 3 fixed, 1 partly-fixed, 1 accepted.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | JAIL-5 | medium | partly-fixed | Jailed child (and bhyve) inherit every non-CLOEXEC fd of the parent; libvmmapi's fds are such |
-| JAIL-6 | medium | partly-fixed | Jailed process stays in the caller's session with the caller's controlling terminal (TIOCSTI), host groups and environment |
+| JAIL-6 | medium | fixed | Jailed process stays in the caller's session with the caller's controlling terminal (TIOCSTI), host groups and environment |
 | JAIL-10 | low | fixed | `Spec#host_mounts` joins the mount point without normalising `..` |
 | JAIL-12 | low | fixed | Throttle pipe numbers are chosen without a lock |
 | JAIL-16 | info | accepted | Jail handles by jid are reused across removal (spawn/remove/update by number) |
@@ -52,7 +52,7 @@ Findings recorded under another module that touch this one:
 
 ### JAIL-6 Jailed process stays in the caller's session with the caller's controlling terminal (TIOCSTI), host groups and environment
 - Severity: medium (low if stdio is never inherited)
-- Status: partly-fixed
+- Status: fixed
 - Where: jail/process.cr:85-131 (no `setsid`), oci/runtime.cr:84-86 (default `Inherit` stdio), 278 and 287-297 (the non-root path ignores `input/output/error` and always inherits), 270-274 (root path does not `setgroups`), jail/process.cr:311 (`ENV.to_h` merged unless `clear_env`).
 - Class: privilege and sandboxing
 - Attacker / precondition: code running in a jail started from an interactive terminal (the OCI `start` default, or `Jail#spawn(output: :inherit)`).
@@ -60,9 +60,9 @@ Findings recorded under another module that touch this one:
 - Evidence: `Launcher.launch` does `jail_attach`, `chdir`, dup2 and `execve` only. `Runtime#launch` (non-root) calls `handle.fork(chdir:, daemon:)` without passing any stdio.
 - Fix: call `setsid()` in the child before `exec` (and `setgroups` with an explicit list for the root path), honour `input/output/error` in the non-root path, and default `clear_env` to true or document it prominently.
 - Control: `Handle#spawn/run/fork` call `setsid(2)` in the child by default (`new_session: true`), so the command has no controlling terminal; `groups:` replaces supplementary groups (OCI's root path passes `[]`); OCI's non-root path now honours `input/output/error` (Close -> /dev/null in the jail, FileDescriptor -> dup2, Inherit unchanged); doc comments state that `clear_env: false` hands over the whole environment.
-- Test: spec/jail/security_spec.cr "session and groups (JAIL-6, root)" (root only, not run here); `Runtime.redirect_stdio` is not covered unprivileged.
-- Residual risk / behaviour change: the default `clear_env` stays false (compatibility); callers running untrusted code must pass `clear_env: true`. `new_session: true` is the new default: interactive shells started with `Inherit` lose job control/Ctrl-C delivery unless `new_session: false`. Pipes/IO streams are not supported for `OCI start` (as before).
-
+  Update (15.2.0): `Handle#spawn`, `#run` and `#fork` (src/freebsd/jail/process.cr) default to `clear_env: true`. The command gets a minimal environment: `PATH` (`Handle::DEFAULT_PATH`), `HOME=/` and `TERM` (the caller's if it matches a plain terminal-name pattern, else `dumb`), plus the caller's `env:`. The command lookup falls back to `DEFAULT_PATH`, never to the host's PATH. `fork` gained `env:` and `clear_env:` and replaces the child's `ENV` before running the block. Opt out with `clear_env: false`.
+- Test: spec/jail/security_spec.cr "session and groups (JAIL-6, root)" (root only, not run here); `Runtime.redirect_stdio` is not covered unprivileged.; update (15.2.0): spec/jail/process_spec.cr "gives the command a minimal environment by default (JAIL-6)" and "gives a forked block a minimal environment unless clear_env: false (JAIL-6)" (root only, self-skip; not run here, compile-checked)
+- Residual risk / behaviour change (15.2.0): BREAKING: commands run by `spawn/run/fork` no longer inherit the caller's environment (no LANG, SSH_AUTH_SOCK, proxy vars, ...); pass `env:` or `clear_env: false`. An explicit `clear_env: true` now also yields `HOME=/` and `TERM`/`PATH` where the caller did not give them (previously an empty base; affects OCI runtime and rc service only by adding HOME/TERM/PATH when the plan lacks them). `clear_env: false` still leaks everything.
 ### JAIL-10 `Spec#host_mounts` joins the mount point without normalising `..`
 - Severity: low (library API; OCI cleans paths first)
 - Status: fixed

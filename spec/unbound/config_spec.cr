@@ -120,6 +120,24 @@ describe "FreeBSD::Unbound::Config" do
     expect_raises(U::InvalidError) { U::StubZone.new("x.example", ["1.2.3.4\nfoo"]) }
   end
 
+  it "refuses options that load files or code unless unsafe: true" do
+    %w[include include-toplevel module-config python-script dynlib-file chroot directory username
+      pidfile logfile auto-trust-anchor-file trust-anchor-file control-interface control-use-cert
+      server-key-file tls-service-key domain-insecure val-permissive-mode dnstap-socket-path].each do |name|
+      config = U::Config.new
+      expect_raises(U::UnsafeOptionError) { config.option(name, "x") }
+      config.options.should be_empty
+      config.option(name, "x", unsafe: true)
+      config.render.should contain("    #{name}: x\n")
+    end
+  end
+
+  it "still accepts ordinary options" do
+    config = U::Config.new
+    config.option("do-ip6", false).option("cache-min-ttl", 30).option("private-address", "10.0.0.0/8")
+    config.options.size.should eq(3)
+  end
+
   it "writes only when changed" do
     dir = File.tempname("crunbound_conf")
     Dir.mkdir_p(dir)

@@ -332,8 +332,12 @@ startup raises; with no block at all it is a compile error. Pass
 `unrestricted: true` to accept the whole sysctl tree (read **and write**) or the
 whole user/group database. `fileargs` limits every descriptor it hands out to
 read-only rights (`rights:` to choose, `unlimited_rights: true` for the old
-all-rights fds) and follows symlinks in declared paths, so add
-`LibC::O_NOFOLLOW` to `flags:` for paths under a directory others can write to.
+all-rights fds) and opens declared paths with `O_NOFOLLOW`: a symlink in the
+last component fails instead of being followed, so a planted link cannot
+redirect an open. Pass `follow_symlinks: true` (to `register_fileargs`,
+`install_fileargs!`, `FileArgs.create`) for paths that are legitimately links
+and not writable by others, for example `/etc/localtime`; it applies to every
+path of that declaration, so declare links in a service of their own.
 `Helper` servers refuse requests above `max_op` (256 bytes) and `max_payload`
 (1 MiB, `server.max_payload = ...` to raise it) before allocating, and a helper
 does not inherit the sockets or process descriptors of the other helpers.
@@ -348,8 +352,13 @@ A compromised sandboxed caller cannot choose its identity: for every
 user range 32768..65535 are accepted by default (so the sandbox cannot write
 kernel events such as login); narrow it further with
 `register_audit_helper(events: [MyApp::AUE_X, ...])`. The `text`, `address`
-and `terminal` fields are still the client's own claims: the audit trail
-proves *which process* wrote a record, not that its text is true. Requests
+and `terminal` fields are still the client's own claims, but they are marked:
+every record starts with a helper-written text token
+(`audit-helper: client-pid=<pid> (kernel); ...`, the pid taken from the
+kernel) and every client `text` token is prefixed with `sandbox-client: `, so
+a text token without that prefix was not written by the client and a client
+cannot impersonate helper-written text. The audit trail proves *which process*
+wrote a record, not that its text is true. Requests
 are limited to 64 tokens and the helper bounds every field before it calls
 libbsm.
 
@@ -471,7 +480,13 @@ File.read("/etc/passwd")           # raises File::Error (undeclared)
 ```
 
 Paths are matched *exactly* as declared (no symlink resolution, no `..`
-normalization). `info?(follow_symlinks: true)` is downgraded to `lstat` because
+normalization), and a declared path that is a symlink is not opened (the
+helper uses `O_NOFOLLOW`) unless the declaration has `follow_symlinks: true`:
+
+```crystal
+FreeBSD::Casper.install_fileargs!(["/etc/localtime"], flags: LibC::O_RDONLY, follow_symlinks: true)
+```
+ `info?(follow_symlinks: true)` is downgraded to `lstat` because
 fileargs only exposes `lstat` — observable difference only if the declared path
 is itself a symlink. `Dir.glob`, `Dir.entries`, and similar directory operations
 are *not* hooked (fileargs is single-path).

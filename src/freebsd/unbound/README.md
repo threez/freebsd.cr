@@ -93,12 +93,26 @@ address. A TCP address **without** a context raises `InvalidError`: the
 protocol is unauthenticated and in clear text then, so it needs an explicit
 `insecure: true`.
 
-`Config#option(name, value)` checks only the shape of the name: options that
-load files or code (`include`, `chroot`, `python-script`, `module-config`,
-`*-file`) render too, so never pass an option name from untrusted input.
+`Config#option(name, value)` refuses options that load files or code, change
+the process identity or weaken DNSSEC with `UnsafeOptionError`: `include`,
+`include-toplevel`, `module-config`, `python-script`, `dynlib-file`, `chroot`,
+`directory`, `username`, `pidfile`, `logfile`, `root-hints`, `trust-anchor`,
+`domain-insecure`, `val-permissive-mode`, the `control-*`, `tls-service-*`,
+`dnstap-*`, `cachedb-*`, `redis-*` families and anything ending in `-file`,
+`-path`, `-pem` or `-key`. Pass `unsafe: true` (`config.option("chroot", "",
+unsafe: true)`) only for names and values written in your program. The typed
+builders (`interface`, `access_control`, zones) are unchanged.
 
 Replies starting with `error` raise `CommandError`; an unreachable socket
 raises `ConnectionError`.
+
+For a process in capability mode, which cannot open paths:
+`Control.at(dir_fd, "local_unbound.ctl")` connects with `connectat(2)`
+relative to a directory descriptor (rights `CAP_LOOKUP | CAP_CONNECTAT`)
+opened before `cap_enter`; `Control.connected(socket)` serves one command on a
+socket that was connected earlier (unbound closes after each answer);
+`Control.new(connector)` takes any proc that returns a connected `IO`. See
+[services/unbound](../services/unbound/README.md).
 
 ## Errors
 

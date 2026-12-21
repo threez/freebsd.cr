@@ -124,7 +124,7 @@ describe FreeBSD::FileFlags do
       end
     end
 
-    it "does not follow a symlink with follow: false" do
+    it "does not follow a symlink by default, only with follow: true (FS-7)" do
       {% unless flag?(:freebsd) %}
         pending!("FreeBSD only")
       {% end %}
@@ -136,16 +136,23 @@ describe FreeBSD::FileFlags do
         rescue FF::NotSupportedError
           pending!("no flags here")
         end
-        got(link).should eq(Flag::NoDump)
-        got(link, follow: false).should eq(Flag::None)
+        got(link, follow: true).should eq(Flag::NoDump)
+        got(link).should eq(Flag::None)
+        # the read-modify-write helpers do not reach the target either
         begin
-          FF.set(link, Flag::UserImmutable, follow: false)
+          FF.add(link, Flag::UserArchive)
+        rescue FF::Error
+          # lchflags is not supported on symlinks here
+        end
+        got(path).should eq(Flag::NoDump)
+        begin
+          FF.set(link, Flag::UserImmutable)
         rescue FF::NotSupportedError
           pending!("lchflags is not supported on symlinks here (ZFS)")
         end
-        got(link, follow: false).should eq(Flag::UserImmutable)
+        got(link).should eq(Flag::UserImmutable)
         got(path).should eq(Flag::NoDump)
-        FF.set(link, Flag::None, follow: false)
+        FF.set(link, Flag::None)
       end
     end
 

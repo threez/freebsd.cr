@@ -136,10 +136,11 @@ module FreeBSD::Net
         io << "#<FreeBSD::Net::Ovpn::KeyDirection (secret)>"
       end
 
-      # Zeroes the key material.
+      # Zeroes the key material (`explicit_bzero`). The struct holds its own
+      # copy of what you passed to `new`: wipe your source buffers too.
       def wipe : Nil
-        @key.fill(0_u8)
-        @nonce_tail.fill(0_u8)
+        WireGuard.wipe(@key)
+        WireGuard.wipe(@nonce_tail)
       end
     end
 
@@ -315,6 +316,7 @@ module FreeBSD::Net
     private def self.direction_nvlist(builder : NVList::Builder, cipher : Cipher, direction : KeyDirection) : Nil
       builder.string("cipher", cipher.wire_name)
       return if cipher.none?
+      # libnv copies the binaries; its copy is zeroed by `NV.wipe` after the call.
       builder.binary("key", direction.key)
       builder.binary("iv", direction.nonce_tail)
     end

@@ -47,5 +47,6 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 - Evidence: `read` (api.cr:482-486) zero-fills before copying, so a short reply is safe. A full-size unterminated name is not bounded.
 - Fix: use `String.new(ptr, LibC.strnlen(ptr, 16))`. This is the same pattern as `PF.read_name`.
 - Control: `Dummynet.cstring` (dummynet/api.cr) reads a name field bounded by the field size (`index(0) || N`); used for `ep.name` and `sch.name`. The unaligned header read was not changed (harmless on x86/arm64).
-- Test: none (private; needs a hostile kernel reply)
+  Update (15.2.0): already fixed (Dummynet.cstring); re-verified, no further improvement possible.
+- Test: none (private; needs a hostile kernel reply); update (15.2.0): none
 - Residual risk / behaviour change: none.

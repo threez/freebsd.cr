@@ -180,8 +180,27 @@ module FreeBSD::Sandbox
   #   (phase 2a, see above) no matter where `bind` appears in the block — a
   #   `net`/`connect_dns` policy is never permissive enough to allow this bind
   #   once installed.
+  # - `close_inherited` / `close_inherited keep: [fd, ...]` / `close_inherited false`
+  #   — on by default: right before `cap_enter` close the descriptors the process inherited from its
+  #   parent (non-close-on-exec fds above stderr that existed at process start,
+  #   before the runtime or any helper ran; see `Capsicum.close_inherited`),
+  #   except those in `keep`. With `close_inherited false` every inherited fd
+  #   keeps its full rights inside the sandbox. This library's own descriptors (Casper
+  #   channels, helper sockets, privsep sockets) are created later and are
+  #   never touched.
   # - `harden` / `harden false` — `Privsep.harden!` (no ptrace attach, no
   #   core dumps) before the privilege drop. Default: on in every `process`.
+  # - `sandbox false` — **do not enter capability mode.** The process runs all
+  #   its other directives (resources, Casper services, `harden`, `user`, the
+  #   edges) but never calls `cap_enter`, so it keeps access to the global
+  #   namespaces: files by path, `exec`, `/dev/zfs`, new sockets. Meant for a
+  #   service process that cannot work in capability mode (it must `exec`
+  #   `zfs`/`pf`, open `/dev/zfs`, create paths). Without a `user` directive
+  #   the process also keeps the uid it was started with (root, for a daemon
+  #   started by rc). This is the security-relevant choice of a graph, so it
+  #   is loud: a line on stderr when the process starts, and a note in
+  #   `privsep/THREAT.md`. Compensate with `user`, `jail`, `harden` and the
+  #   edge limits. `sandbox` / `sandbox true` is the default.
   # - `jail name do … end` — create jail `name` with the `FreeBSD::Jail` DSL
   #   (owning descriptor: it is removed when the process exits) and move the
   #   process into it after its resources are open, before harden / privdrop /
@@ -196,7 +215,14 @@ module FreeBSD::Sandbox
   #   three below). Its resource accessors live in
   #   `FreeBSD::Sandbox::Processes::<Name>`.
   # - `serves Api, with: Handler` — the `Privsep.service` API the process
-  #   (or main) serves; `Handler.new` runs after `cap_enter`.
+  #   (or main) serves; `Handler.new` runs after `cap_enter`. A configured
+  #   handler: `with: Handler, args: {key: value}` (`Handler.new(**args)`) or
+  #   `with: -> { Handler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }`
+  #   (a factory proc, evaluated at the same point, after the process's
+  #   `open`/`directory` resources exist). A factory that takes the edge,
+  #   `with: ->(edge : FreeBSD::Privsep::Edge) { Handler.new(edge) }`, is
+  #   called once per client edge and gives every client its own handler
+  #   (the handler's `on_edge_closed` runs when that edge is gone).
   # - `talks_to :peer, …, limits: {…}` — an edge to `peer`, generating the typed
   #   client `FreeBSD::Sandbox.<peer>`. Limits: `Privsep::Limits`.
   #
@@ -264,7 +290,10 @@ module FreeBSD::Sandbox
             {% handler = nil %}
             {% if d.named_args %}{% for na in d.named_args %}{% if na.name == "with" %}{% handler = na.value %}{% end %}{% end %}{% end %}
             {% d.raise "serves: expected `serves Api, with: HandlerClass`" unless d.args.size == 1 && handler %}
-            {% serves[owner] = {d.args[0], handler} %}
+            {% hargs = nil %}
+            {% if d.named_args %}{% for na in d.named_args %}{% if na.name == "args" %}{% hargs = na.value %}{% elsif na.name != "with" %}{% na.raise "serves: unknown option #{na.name}" %}{% end %}{% end %}{% end %}
+            {% d.raise "serves: `args:` is only valid with a handler class (`with: Handler, args: {…}`)" if hargs && handler.is_a?(ProcLiteral) %}
+            {% serves[owner] = {d.args[0], handler, hargs} %}
           {% elsif d.name == "talks_to" %}
             {% lim = nil %}
             {% if d.named_args %}
@@ -462,6 +491,15 @@ module FreeBSD::Sandbox
         {% end %}
       {% end %}
 
+      # --- Phase 1b: inherited-descriptor snapshot ---------------------------
+      # Defined after every helper override, so it is the outermost frame and
+      # runs first: the recorded list is exactly what the parent process
+      # handed over (the `close_inherited` directive sweeps only those).
+      def Crystal.main_user_code(argc : Int32, argv : UInt8**)
+        ::FreeBSD::Capsicum.snapshot_inherited!
+        previous_def
+      end
+
       # --- Phase 2: post-runtime setup, privdrop, sandbox ------------------
       # One guard for the whole block: a pdfork helper child must not run any
       # of this (it owns no Casper channel; cap_init there deadlocks).
@@ -491,7 +529,10 @@ module FreeBSD::Sandbox
         {% ordered_directives = bind_directives + other_directives %}
         {% privdrop = nil %}
         {% harden = is_child %}
+        {% sandbox_on = true %}
         {% jail_dir = nil %}
+        {% close_dir = nil %}
+        {% close_off = false %}
         {% for expr in ordered_directives %}
           {% if expr.is_a?(Call) %}
             {% if expr.name == "user" %}
@@ -503,6 +544,17 @@ module FreeBSD::Sandbox
               {% jail_dir = expr %}
             {% elsif expr.name == "harden" %}
               {% harden = expr.args.empty? || expr.args[0] %}
+            {% elsif expr.name == "sandbox" %}
+              {% expr.raise "sandbox: expected `sandbox`, `sandbox true` or `sandbox false`" if expr.args.size > 1 || expr.named_args || (expr.args.size == 1 && !expr.args[0].is_a?(BoolLiteral)) %}
+              {% sandbox_on = expr.args.empty? || expr.args[0] %}
+            {% elsif expr.name == "close_inherited" %}
+              {% if expr.args.size == 1 && expr.args[0].is_a?(BoolLiteral) && !expr.named_args %}
+                {% close_off = !expr.args[0] %}
+              {% else %}
+                {% expr.raise "close_inherited: expected `close_inherited`, `close_inherited keep: [fd, ...]` or `close_inherited false`" unless expr.args.empty? %}
+                {% if expr.named_args %}{% for na in expr.named_args %}{% na.raise "close_inherited: unknown option #{na.name}" unless na.name == "keep" %}{% end %}{% end %}
+                {% close_dir = expr %}
+              {% end %}
             {% elsif expr.name == "net" %}
               FreeBSD::Casper.register_net({{ expr.args[0] }}) {{ expr.block }}
             {% elsif expr.name == "connect_dns" %}
@@ -593,12 +645,41 @@ module FreeBSD::Sandbox
             {% if privdrop.named_args %}{% for na in privdrop.named_args %}{{ na.name }}: {{ na.value }}, {% end %}{% end %}
           ).drop!
         {% end %}
-        FreeBSD::Capsicum.sandbox!
+        {% unless close_off %}
+          # Sweep of the descriptors the process inherited at start (snapshot
+          # taken before the runtime or any helper existed): on by default,
+          # `close_inherited false` turns it off, `close_inherited keep: [...]`
+          # spares some.
+          ::FreeBSD::Capsicum.close_inherited(
+            keep: {% if close_dir && close_dir.named_args %}{{ close_dir.named_args[0].value }}{% else %}[] of Int32{% end %},
+            only: ::FreeBSD::Capsicum.inherited_snapshot || [] of ::FreeBSD::Capsicum::Descriptor)
+        {% end %}
+        {% if sandbox_on %}
+          FreeBSD::Capsicum.sandbox!
+        {% else %}
+          # `sandbox false`: stay out of capability mode, loudly.
+          ::FreeBSD::Sandbox.__announce_unsandboxed({{ sname }})
+        {% end %}
 
         {% if graph %}
           # --- Phase 3: privsep edges (sandboxed) ----------------------------
           {% if serves[sname] %}
-            __privsep_handler = {{ serves[sname][1] }}.new
+            {% h = serves[sname][1] %}
+            {% per_edge = h.is_a?(ProcLiteral) && h.args.size == 1 %}
+            {% if per_edge %}
+              # `with: ->(edge : Privsep::Edge) { Handler.new(edge) }`: one
+              # handler per edge, built below when the edge exists (after
+              # cap_enter, resources open).
+            {% elsif h.is_a?(ProcLiteral) %}
+              # `with: -> { Handler.new(…) }`: the factory runs here, after
+              # cap_enter (or without it for `sandbox false`); resources of
+              # `open`/`directory` directives are reachable from it.
+              __privsep_handler = ({{ h }}).call
+            {% elsif serves[sname][2] %}
+              __privsep_handler = {{ h }}.new(**{{ serves[sname][2] }})
+            {% else %}
+              __privsep_handler = {{ h }}.new
+            {% end %}
           {% end %}
           __privsep_edges = [] of ::FreeBSD::Privsep::Edge
           __privsep_control = [] of ::FreeBSD::Privsep::Edge
@@ -613,7 +694,11 @@ module FreeBSD::Sandbox
                 peer: {{ other }}, local: {{ sname }},
                 limits: ::FreeBSD::Privsep::Limits.new({% if pair[2] %}**{{ pair[2] }}{% end %}))
               {% if o_calls %}
-                __privsep_edge.serve(__privsep_handler)
+                {% if per_edge %}
+                  __privsep_edge.serve(({{ serves[sname][1] }}).call(__privsep_edge))
+                {% else %}
+                  __privsep_edge.serve(__privsep_handler)
+                {% end %}
               {% end %}
               {% if s_calls %}
                 ::FreeBSD::Sandbox.__set_peer_{{ other.id }}({{ serves[other][0] }}::Client.new(__privsep_edge))
@@ -647,6 +732,14 @@ module FreeBSD::Sandbox
         {% end %}
       end
     {% end %}
+  end
+
+  # :nodoc:
+  # `sandbox false`: say so on stderr, with the uid the process runs as.
+  def self.__announce_unsandboxed(process : String) : Nil
+    uid = LibC.getuid
+    STDERR.puts "sandbox[#{process}]: PRIVILEGED PROCESS: capability mode is OFF (`sandbox false`), uid #{uid}#{uid == 0 ? " (root)" : ""}"
+    STDERR.flush
   end
 
   # The real user id the process is running as — after the `user` privilege

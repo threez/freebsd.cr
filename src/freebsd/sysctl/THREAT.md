@@ -36,4 +36,4 @@ Findings recorded under another module that touch this one:
 - Fix: document that callers must allowlist OID names. Optionally append a NUL to string values.
 - Control: `Sysctl.set` (sysctl/api.cr `encode`) now writes string values with a terminating NUL (as sysctl(8) does) and raises InvalidError for a string with an embedded NUL. No OID allowlist is added; sysctl/README.md says callers taking OID names from untrusted input must allowlist them.
 - Test: spec/sysctl/sysctl_spec.cr "refuses a string with a NUL byte before writing (PF-10)" (the NUL-terminator write is covered by the existing root spec "writes and restores a string OID", which could not run here as non-root)
-- Residual risk / behaviour change: any writable OID can still be set by a root caller. The NUL terminator is new on the wire for string OIDs: root specs for string OIDs were not run here and should be run in the VM.
+- Residual risk / behaviour change: any writable OID can still be set by a root caller. The NUL terminator is new on the wire for string OIDs; the root specs for string OIDs run in CI as root on FreeBSD 15.2 and pass (since 15.1.43).

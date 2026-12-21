@@ -22,9 +22,16 @@ FF.get("/etc/passwd")                       # => Flag[...]; to_s is "schg" etc.
 FF.add("/data/keep", :user_immutable)       # chflags uchg
 FF.modify("/data/keep", "nouchg,nodump")    # chflags syntax, on the current flags
 FF.set("/data/keep", FF::Flag::None)        # exactly these flags (chflags 0)
-FF.get("/data/link", follow: false)         # the symlink itself (lchflags)
+FF.get("/data/link")                        # the symlink itself (lstat / lchflags)
+FF.get("/data/link", follow: true)          # what the link points at (stat)
 File.open("/data/keep") { |f| FF.add(f, :no_dump) }  # fchflags
 ```
+
+A path is **not** followed through a symlink in its last component by
+default (`follow: false`: `lstat`/`lchflags`, and `O_NOFOLLOW` for the
+read-modify-write of `add`, `remove`, `modify`, `change`), so a planted link
+cannot redirect a flag change; pass `follow: true` to act on the target of
+a link you trust.
 
 ## Flags
 
@@ -80,6 +87,22 @@ octal number that replaces them.
 [chflags(2)]: https://man.freebsd.org/chflags/2
 [strtofflags(3)]: https://man.freebsd.org/strtofflags/3
 [fflagstostr(3)]: https://man.freebsd.org/fflagstostr/3
+
+## Untrusted trees
+
+The path forms resolve the path again on every call, so a symlink swapped in between two calls
+changes what they act on. For a tree you do not trust (a mounted guest disk, a jail root, a
+directory other users can write to) open the file once, confined below the root and without
+following a symlink, and use the descriptor form:
+
+```crystal
+file = FreeBSD::SafeFS.open_beneath("/mnt/guest", "etc/rc.conf")
+begin
+  FreeBSD::FileFlags.get(file)
+ensure
+  file.close
+end
+```
 
 ## Security
 

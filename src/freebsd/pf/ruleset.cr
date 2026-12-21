@@ -181,6 +181,11 @@ module FreeBSD::PF
     @elements = [] of LibPF::PfiocTransE
 
     def run(anchor : String, definition : Definition) : Nil
+      # The tickets belong to the descriptor that began the transaction.
+      PF.with_device { run_on_device(anchor, definition) }
+    end
+
+    private def run_on_device(anchor : String, definition : Definition) : Nil
       plan = [] of {String, Definition}
       collect(anchor, definition, plan)
       plan.each do |(path, d)|

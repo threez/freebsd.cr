@@ -64,6 +64,9 @@ module FreeBSD::Pkg
   # exact package names. *on_event* (optional) receives every libpkg event
   # (fetch progress, install begin/finish, errors) while it runs.
   #
+  # The environment is sanitised by default (`sanitize_env: false` opts out,
+  # *env_passthrough* names variables to keep): see `Pkg.init`.
+  #
   # Needs root. Note that a program linked against libpkg cannot start
   # before pkg is installed, so bootstrap from a helper process in that case.
   #
@@ -72,20 +75,24 @@ module FreeBSD::Pkg
   #   puts ev.package.try(&.name) if ev.kind.install_begin?
   # end
   # ```
-  def self.ensure(names : Array(String), update : Bool = true, &on_event : Event ->) : Array(String)
-    ensure_impl(names, update, on_event)
+  def self.ensure(names : Array(String), update : Bool = true,
+                  sanitize_env : Bool = true, env_passthrough : Array(String) = [] of String,
+                  &on_event : Event ->) : Array(String)
+    ensure_impl(names, update, on_event, sanitize_env, env_passthrough)
   end
 
   # :ditto:
-  def self.ensure(names : Array(String), update : Bool = true) : Array(String)
-    ensure_impl(names, update, nil)
+  def self.ensure(names : Array(String), update : Bool = true,
+                  sanitize_env : Bool = true, env_passthrough : Array(String) = [] of String) : Array(String)
+    ensure_impl(names, update, nil, sanitize_env, env_passthrough)
   end
 
-  private def self.ensure_impl(names : Array(String), update : Bool, on_event : (Event ->)?) : Array(String)
+  private def self.ensure_impl(names : Array(String), update : Bool, on_event : (Event ->)?,
+                               sanitize_env : Bool, env_passthrough : Array(String)) : Array(String)
     {% if flag?(:freebsd) %}
       bootstrap!
       installed = [] of String
-      init do
+      init(sanitize_env: sanitize_env, env_passthrough: env_passthrough) do
         EventCallbacks.register(&on_event) if on_event
         Database.open(Database::Type::MaybeRemote) do |db|
           if update

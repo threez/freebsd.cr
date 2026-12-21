@@ -4,7 +4,7 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-5 findings: 4 fixed, 1 partly-fixed.
+5 findings: 4 fixed, 1 partly-fixed. Plus the risks of the wire, daemon and privileged-process controls added in 15.2 (SVC-1 to SVC-10, below).
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
@@ -71,9 +71,9 @@ Findings recorded under another module that touch this one:
 - Evidence: code as cited; the buffered-read behaviour was checked in the installed Crystal stdlib.
 - Fix: check `minherit`/`madvise` results and raise (or expose `protected?`); read with `IO::FileDescriptor#unbuffered_read` or `read_buffering = false`; wipe `@rbuf`, the pack buffer and decoded `Bytes` for `allow_secret` rpcs; update the doc comment.
 - Control: `Secret.new(size, require_lock: false)` (privsep/secret.cr) now checks `madvise(MADV_NOCORE)` and `minherit(INHERIT_NONE)` and, on failure, unmaps and raises (and raises on a failed `mlock` only with `require_lock: true`). `Secret.read` switches a buffered IO's `read_buffering` off for the read (restored after) so short reads do not pass through the File's heap buffer. For `allow_secret` rpcs the wire receive buffer is wiped after every frame, the send frame buffer after every send, and the nvlist pack buffer before it is freed (privsep/wire.cr, codec.cr).
-- Test: spec/privsep/sbx_hardening_spec.cr "reads a Secret from a File without using the file's heap buffer" (content correct, buffering restored). The failure paths of madvise/minherit were not forced.
-- Residual risk / behaviour change: heap copies remain: the `Frame` payload `.dup` and decoded `Bytes` on the receive side, the `Codec.encode` result `Bytes`, and anything the File had already buffered before `Secret.read` (pass a fresh IO). `mlock` stays best effort by default (`locked?`).
-
+  Update (15.2.0): `Privsep.wipe(bytes)` (privsep/runtime.cr, `explicit_bzero`, which the compiler cannot elide) now zeroes the remaining Bytes copies of a secret-carrying payload: the received frame payload (`.dup` in Wire#parse_frame) after the dispatch/reply send in the server fiber (also when dispatch raises) and after an event handler returns (privsep/edge.cr); the reply's outcome payload after it is sent (edge.cr); on the client the encoded request (`Codec.encode` result) after the call and the reply frame payload after decoding, and the encoded event payload after broadcast (privsep/service.cr). The wire receive/send buffers, the nvlist pack buffer and the decoded `Bytes` in `Secret.new(pull)` were already wiped. `Secret.read` keeps switching a buffered IO's read buffering off (reading via `LibC.read` on the descriptor was not done: `unbuffered_read` is private and a direct read would need its own event-loop handling for pipes/sockets).
+- Test: spec/privsep/sbx_hardening_spec.cr "reads a Secret from a File without using the file's heap buffer" (content correct, buffering restored). The failure paths of madvise/minherit were not forced.; update (15.2.0): spec/privsep/sbx_hardening_spec.cr "Privsep.wipe zeroes a writable slice and leaves a read-only one", "privsep payload wiping wipes the received request payload after the dispatch"; existing "reads a Secret from a File without using the file's heap buffer".
+- Residual risk / behaviour change (15.2.0): still unwipeable: Crystal Strings, bytes a File had already buffered before `Secret.read` (pass a fresh IO), libnv's internal unpacked nvlist (`nvlist_destroy` frees without zeroing), the nvlist Builder's own internal copy in `Codec.encode`, and payloads wiped only on the paths above (a payload on a dropped/trapped frame is not). `Wire#receive`'s payload slice is now zeroed after the call/event completes: a dispatcher or event handler must not keep the `payload` Bytes beyond the call (it was always documented as a copy for the call, but a handler holding it would now see zeros). Wiping applies to every frame, not only allow_secret rpcs.
 ### SBX-13 Strings chosen by a child flow unsanitised into main's stderr and the audit record
 - Severity: low
 - Status: fixed
@@ -99,3 +99,72 @@ Findings recorded under another module that touch this one:
 - Control: generated rpc dispatch (privsep/service.cr) keeps the `IO::FileDescriptor` it builds for each fd argument and closes it in an `ensure` after the handler returns (also for event callbacks); an fd the handler returns is closed right after it was `dup`ed for the peer.
 - Test: spec/privsep/sbx_hardening_spec.cr "closes descriptors it received, and the one a handler returned". Descriptor exhaustion under GC pressure itself was not reproduced.
 - Residual risk / behaviour change: a handler that keeps a received fd beyond the call, or returns a cached descriptor it still uses, must `dup` it (documented in privsep/README.md).
+
+## Wire, daemon and privileged-process controls (15.2)
+
+The wire format is now libnv's own (one packed nvlist per message, reserved `_` keys, descriptors as nvlist descriptors); a standalone `Daemon` serves a service on a Unix socket; a `process` can opt out of capability mode with `sandbox false`. New controls:
+
+- src/freebsd/privsep/wire.cr `Wire#receive` never allocates from a field of the peer: the buffer comes from `max_frame`; the 19-byte libnv header is checked (magic, version, flags, byte order, `descriptors <= max_fds`, size within `max_frame`) before more is read; exactly `size` bytes and the announced descriptors are read, nothing beyond. libnv's `nvlist_recv` is not used. The message is then unpacked by libnv (types, bounds, duplicate keys) and the reserved keys are checked against a per-kind table (no unknown `_` key, no missing or extra one).
+- Descriptors: `descriptors` must equal the descriptors received and the top-level descriptor pairs, which must be numbered in order; descriptors attached to data, more or fewer than announced, EOF while waiting for them, and descriptors in nested nvlists are violations, and every received descriptor is closed first.
+- src/freebsd/privsep/daemon.cr peer credentials (`LOCAL_PEERCRED`) are checked against `allow_uids`/`allow_gids` before an edge or handler exists; the socket directory is checked (root's or ours, not group/other writable, opened `O_NOFOLLOW`); `bindat`/`connectat` resolve only the bare name; stale sockets are removed only if they are sockets of root or ours that nobody answers on; only the daemon's own inode is removed on stop; one edge, guard and limits per client; a client's trap closes that client only.
+- `Privsep::Allow` is narrow-only and fails closed when empty; a limit can never be widened through its API.
+- Benign declared errors (`error X, benign: true`) are opt-in per error; undeclared exceptions always count against the budget.
+
+### SVC-1 `sandbox false`: a graph process without capability mode
+- Severity: medium (by design; a decision, not a defect)
+- Status: documented
+- Where: src/freebsd/sandbox/define.cr (`sandbox` directive, `__announce_unsandboxed`)
+- Attacker / precondition: a compromised input parser that can reach the privileged process's API, or a bug in the privileged process.
+- Impact: the process keeps global namespaces (files by path, exec, `/dev/*`, new sockets) and, without `user`, root. A compromise of it is a compromise of what it can reach; Capsicum no longer limits it.
+- Control: Capsicum'd processes stay the default; `sandbox false` is explicit per process, prints a line on stderr at start, keeps `harden`, the inherited-descriptor sweep, `user`/`jail` and every edge guard (rate, in-flight, error budget, traps). Guidance in the README: narrow named operations only, validate inside the handler, keep untrusted-input parsing in another, sandboxed process.
+- Test: spec/privsep/privileged_spec.cr (capmode false, announcement, sandboxed sibling unchanged).
+- Residual risk: a privileged service is only as safe as its handler; nothing enforces what it does with its privileges.
+
+### SVC-2 Parser differential between the descriptor scan and libnv
+- Severity: low
+- Status: mitigated
+- Where: src/freebsd/privsep/wire.cr `detach_descriptors`
+- Impact: when a message carries descriptors, the receiver walks the top-level pairs itself to turn descriptor pairs into number pairs (libnv's `nvlist_unpack` cannot take descriptors). A mismatch between that walk and libnv's own parse could let a peer hide or invent a descriptor pair. The walk reads only inside the received buffer, is iterative with a depth limit of 32, rewrites one type byte per descriptor pair, and the result is parsed again by libnv; the number of descriptor pairs, their order and the descriptors received must all agree, otherwise it is a violation. A mismatch can therefore only produce a message libnv rejects or one with a different value in the peer's own argument.
+- Residual risk: no fuzzing was done beyond the specs (nested descriptors, counts, truncation).
+
+### SVC-3 Little-endian only
+- Severity: info
+- Status: documented
+- Impact: messages with the big-endian flag are refused. A C client on a big-endian host cannot talk to a service. FreeBSD hosts running Crystal are little-endian.
+
+### SVC-4 Daemon socket creation depends on the umask for its mode
+- Severity: low
+- Status: mitigated
+- Where: src/freebsd/privsep/daemon.cr `bind_socket`
+- Impact: the mode of a socket is set through the process umask around `bindat` (there is no `fchmod` on a socket before bind); in a multi-threaded program another thread creating a file in that instant gets the stricter umask, and one doing `umask` itself could widen the socket. The mode is checked after creation (`InsecureDirectoryError` and the socket is removed if it is not exactly the requested mode). Libraries here are built `-D without_mt` for forking.
+
+### SVC-5 Peer identity is the uid at `connect` time
+- Severity: low
+- Status: documented
+- Impact: `LOCAL_PEERCRED` reports the credentials the peer had when it connected; a client that connects as an allowed user and then `exec`s a setuid program, or hands the connected descriptor to another process, keeps the access. Allowed clients are trusted with that descriptor. The daemon's own handler must still treat arguments as untrusted.
+
+### SVC-6 A daemon client can occupy a slot
+- Severity: low
+- Status: partly mitigated
+- Impact: `max_clients` caps concurrent clients, so an allowed client that connects and idles can use slots up to the cap and starve others (no idle timeout, no per-uid cap). Per-client `Limits` bound each client's calls; connection count per uid is not limited.
+
+### SVC-7 Benign errors are free
+- Severity: low
+- Status: documented
+- Impact: a client can make a handler raise a benign declared error as often as the rate limit and `max_in_flight` allow without tripping the error budget. A service that does expensive work before refusing should mark nothing benign or set `rate`.
+
+### SVC-8 Array and hash sizes
+- Severity: low
+- Status: mitigated
+- Impact: a decoded `Array`/`Hash` is bounded by `max_frame` (the message is) and by `Codec::MAX_ITEMS` (65536), not by `Limits`; a record of many small nested items still costs memory proportional to the message. The cap is global rather than per edge.
+
+### SVC-9 Operation names are attacker text
+- Severity: info
+- Status: mitigated
+- Impact: `_op` and `_process` come from the peer and appear in logs and trap reasons; they are restricted to `[A-Za-z0-9_.-]`, at most 64 bytes, before any use (other values are a violation whose reason does not repeat them).
+
+### SVC-10 Per-edge handlers: state per client, released on close
+- Severity: low
+- Status: mitigated
+- Impact: a stateful service (a database session) needs one handler per client edge. A per-edge factory (`serves Api, with: ->(edge : Privsep::Edge) { ... }`, or the same proc given to `Daemon`) builds one handler per edge, and `Dispatcher#on_edge_closed` lets it roll back or release what the client held. The number of live handlers is the number of live edges: `max_clients` for a daemon (a client over the cap is refused before the factory runs), the declared edges for a graph, so a client cannot make the service allocate sessions without bound. A client that disconnects in the middle of an operation gets `on_edge_closed` while its call may still be running: a handler must make the hook idempotent and a late call after it must not take resources again (the SQLite service marks the session ended and refuses). `Edge#credentials` is the kernel's record taken at `connect` (see SVC-5); for a graph socket pair it is the creator's (main), so a graph peer is identified by `Edge#peer`, which the handshake checks against the declared name. A factory that raises drops that client (daemon) or stops the process at start (graph).
+- Test: spec/privsep/per_edge_spec.cr (own state per edge, close and trap callbacks exactly once, no callback for an unstarted edge, daemon cap and slot reuse, graph fixture).

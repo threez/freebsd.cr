@@ -73,8 +73,14 @@ module FreeBSD::Unbound
     # unless it already holds exactly this. True when the file changed, so
     # the caller knows whether a reload is due.
     def persist(path : String, mode : (Int32 | File::Permissions)? = nil) : Bool
+      AtomicFile.write_if_changed(path, config_text, mode)
+    end
+
+    # The text of the conf.d file `persist` writes: the managed-file header
+    # and a `server:` clause holding `render`.
+    def config_text : String
       body = render.each_line(chomp: false).map { |line| "    #{line}" }.join
-      AtomicFile.write_if_changed(path, "#{Config::HEADER}server:\n#{body}", mode)
+      "#{Config::HEADER}server:\n#{body}"
     end
 
     # Pushes the zone to a running server: `local_zone`, then all records.

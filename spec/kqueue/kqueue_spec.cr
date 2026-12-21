@@ -235,7 +235,7 @@ describe "FreeBSD::Kqueue#watch_vnode(path) hardening (SYS-8, SYS-9)" do
     end
   end
 
-  it "does not follow a symlink with follow: false and refuses NUL" do
+  it "does not follow a symlink by default, only with follow: true, and refuses NUL" do
     on_freebsd do
       dir = File.tempname("crkq_link")
       Dir.mkdir_p(dir)
@@ -243,7 +243,9 @@ describe "FreeBSD::Kqueue#watch_vnode(path) hardening (SYS-8, SYS-9)" do
       begin
         File.write(File.join(dir, "t"), "x")
         File.symlink(File.join(dir, "t"), File.join(dir, "l"))
+        expect_raises(K::Error) { kq.watch_vnode(File.join(dir, "l")) }
         expect_raises(K::Error) { kq.watch_vnode(File.join(dir, "l"), follow: false) }
+        kq.watch_vnode(File.join(dir, "l"), follow: true).should be > 0
         expect_raises(K::InvalidError) { kq.watch_vnode("#{dir}/t\0x") }
       ensure
         kq.close

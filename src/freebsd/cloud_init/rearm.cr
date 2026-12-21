@@ -37,82 +37,77 @@ module FreeBSD::CloudInit
     unless root.byte_index(0_u8).nil? && File.directory?(root)
       raise ValidationError.new("root #{root.inspect} is not a directory")
     end
+    root_fd = SafeFS.open_dir(root)
+    begin
+      rearm_at(root_fd, host_keys: host_keys, authorized_keys: authorized_keys, clean_cache: clean_cache, hostid: hostid)
+    ensure
+      LibC.close(root_fd)
+    end
+  end
+
+  # `rearm` on a root given as an open directory descriptor (the descriptor
+  # is not closed). Everything is done through it with `openat(2)` and
+  # `unlinkat(2)`, so a process in Capsicum capability mode can do it with a
+  # descriptor whose rights are limited to what a rearm needs (see
+  # `REARM_RIGHTS` in `FreeBSD::Services::CloudInit`).
+  def self.rearm_at(root_fd : Int32, *, host_keys : Bool = true, authorized_keys : Bool = true,
+                    clean_cache : Bool = true, hostid : Bool = false) : RearmResult
     removed_keys = [] of String
     removed_authorized = [] of String
     removed_cache = [] of String
 
     if host_keys
-      each_child(root, "etc/ssh") do |name, directory|
+      each_child(root_fd, "etc/ssh") do |name, directory|
         next if directory || !name.starts_with?("ssh_host_")
-        removed_keys << remove(root, "etc/ssh/#{name}")
+        removed_keys << remove(root_fd, "etc/ssh/#{name}")
       end
     end
 
     if authorized_keys
       homes = ["root"]
-      each_child(root, "home") do |name, directory|
+      each_child(root_fd, "home") do |name, directory|
         # Real directories and symlinks (checked by the walk below); a
         # plain file in /home is not a home.
         homes << "home/#{name}" if directory.nil? || directory
       end
       homes.each do |home|
         path = "#{home}/.ssh/authorized_keys"
-        removed_authorized << "/#{path}" if remove?(root, path)
+        removed_authorized << "/#{path}" if remove?(root_fd, path)
       end
     end
 
     if clean_cache
-      each_child(root, "var/cache/nuageinit") do |name, _directory|
-        removed_cache << remove(root, "var/cache/nuageinit/#{name}")
+      each_child(root_fd, "var/cache/nuageinit") do |name, _directory|
+        removed_cache << remove(root_fd, "var/cache/nuageinit/#{name}")
       end
     end
 
     if hostid
-      ["etc/hostid", "etc/hostid_saved"].each { |name| remove?(root, name) }
+      ["etc/hostid", "etc/hostid_saved"].each { |name| remove?(root_fd, name) }
     end
 
-    SafeFS.write_file(root, "firstboot", "", mode: 0o644, resolve: SafeFS::Resolve::Beneath)
+    SafeFS.write_file_at(root_fd, "firstboot", "", mode: 0o644, resolve: SafeFS::Resolve::Beneath)
     RearmResult.new(true, removed_keys, removed_authorized, removed_cache, hostid)
   end
 
-  # Yields the entries of the directory *path* below *root* (nothing when it
-  # does not exist) with whether each is a directory: true, false, or nil
+  # Yields the entries of the directory *path* below *root_fd* (nothing when
+  # it does not exist) with whether each is a directory: true, false, or nil
   # for a symlink. The directory is opened through the safe walk, so a
   # symlink on the way raises `SafeFS::SymlinkError`.
-  private def self.each_child(root : String, path : String, & : String, Bool? ->) : Nil
-    names = child_names(root, path) || return
+  private def self.each_child(root_fd : Int32, path : String, & : String, Bool? ->) : Nil
+    names = child_names(root_fd, path) || return
     names.each { |name, directory| yield name, directory }
   end
 
-  private def self.child_names(root : String, path : String) : Array({String, Bool?})?
-    root_fd = SafeFS.open_dir(root)
-    begin
-      dir = begin
-        SafeFS.walk(root_fd, SafeFS.components(path), resolve: SafeFS::Resolve::Beneath)
-      rescue ex : SafeFS::Error
-        return if missing?(ex)
-        raise ex
-      end
-    ensure
-      LibC.close(root_fd)
+  private def self.child_names(root_fd : Int32, path : String) : Array({String, Bool?})?
+    dir = begin
+      SafeFS.walk(root_fd, SafeFS.components(path), resolve: SafeFS::Resolve::Beneath)
+    rescue ex : SafeFS::Error
+      return if missing?(ex)
+      raise ex
     end
     begin
-      names = [] of String
-      listing = SafeFS.reopen_dir(dir)
-      raise SafeFS::Error.new("dup: #{Errno.value.message}", Errno.value) if listing < 0
-      handle = SafeFS::LibSafeFS.fdopendir(listing)
-      if handle.null?
-        LibC.close(listing)
-        raise SafeFS::Error.new("fdopendir #{path}: #{Errno.value.message}", Errno.value)
-      end
-      begin
-        while entry = LibC.readdir(handle)
-          name = String.new(entry.value.d_name.to_unsafe)
-          names << name unless name == "." || name == ".."
-        end
-      ensure
-        LibC.closedir(handle)
-      end
+      names = SafeFS.list_at(dir)
       names.map do |child|
         stat = SafeFS.lstat(dir, child)
         kind = if stat.nil?
@@ -134,17 +129,17 @@ module FreeBSD::CloudInit
     !error.is_a?(SafeFS::SymlinkError) && (error.errno.try(&.enoent?) || false)
   end
 
-  # Removes *path* below *root* (a file, symlink or directory; symlinks are
-  # unlinked, never followed). false when it is not there.
-  private def self.remove?(root : String, path : String) : Bool
-    SafeFS.remove_tree(root, path, resolve: SafeFS::Resolve::Beneath)
+  # Removes *path* below *root_fd* (a file, symlink or directory; symlinks
+  # are unlinked, never followed). false when it is not there.
+  private def self.remove?(root_fd : Int32, path : String) : Bool
+    SafeFS.remove_tree_at(root_fd, path, resolve: SafeFS::Resolve::Beneath)
   rescue ex : SafeFS::Error
     raise ex unless missing?(ex)
     false
   end
 
-  private def self.remove(root : String, path : String) : String
-    remove?(root, path)
+  private def self.remove(root_fd : Int32, path : String) : String
+    remove?(root_fd, path)
     "/#{path}"
   end
 end

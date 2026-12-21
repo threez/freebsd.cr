@@ -60,6 +60,25 @@ one-way per process; once entered there is no going back.
 `FreeBSD::Capsicum.sandboxed?` returns `true` when the current process is
 already in capability mode.
 
+## Inherited descriptors
+
+`cap_enter` leaves every already-open descriptor fully usable. Audit what the
+process holds, and optionally close what a parent leaked:
+
+```crystal
+FreeBSD::Capsicum.open_descriptors.each { |d| puts d } # fd, type, path, cloexec
+FreeBSD::Capsicum.close_inherited(keep: [3])           # => closed fd numbers
+FreeBSD::Capsicum.sandbox!(close_inherited: true, keep: [3])
+```
+
+`close_inherited` closes descriptors above stderr that lack `FD_CLOEXEC` and
+are not in `keep`. Crystal opens its own descriptors close-on-exec, so those
+are untouched; the library's own non-CLOEXEC ones (Casper channels, helper
+sockets, process descriptors) would be closed too, so list them in `keep` or
+use `Sandbox.define`'s `close_inherited` directive, which sweeps only the
+descriptors present at process start (`only: Capsicum.inherited_snapshot`).
+Opt-in: nothing is closed unless asked.
+
 ## Restrict rights on a file descriptor
 
 ```crystal

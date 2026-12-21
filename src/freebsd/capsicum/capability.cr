@@ -10,8 +10,18 @@ module FreeBSD::Capsicum
   end
 
   # Enter capability mode. One-way; never returns to an unsandboxed state.
-  def self.sandbox! : Nil
+  #
+  # `cap_enter` does not restrict descriptors that already exist: every
+  # inherited fd keeps its rights. With *close_inherited* the inheritable
+  # descriptors above stderr (see `close_inherited`) are closed right before
+  # `cap_enter`, except those in *keep*. Opt-in; with a bare `true` this also
+  # closes this library's own non-close-on-exec descriptors (Casper channels,
+  # helper sockets), so list them in *keep* or use the `close_inherited`
+  # directive of `Sandbox.define`, which only closes what was inherited at
+  # process start.
+  def self.sandbox!(*, close_inherited : Bool = false, keep : Enumerable(Int32) = [] of Int32) : Nil
     {% if flag?(:freebsd) || flag?(:dragonfly) %}
+      self.close_inherited(keep: keep) if close_inherited
       if LibCapsicum.cap_enter != 0
         raise Error.from_errno("cap_enter")
       end
@@ -75,6 +85,10 @@ module FreeBSD::Capsicum
       Connectat = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000010000000000_u64)
       Symlinkat = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000008000000_u64)
       Unlinkat  = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000010000000_u64)
+      # `renameat(2)` needs the source right on the directory of the old name
+      # and the target right on the directory of the new one.
+      RenameatSource = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000000004000000_u64)
+      RenameatTarget = (1_u64 << 57) | (0x0000000000000400_u64 | 0x0000040000000000_u64)
 
       # Index 1 rights (bits per <sys/capsicum.h>).
       Event        = (1_u64 << 58) | 0x0000000000000020_u64

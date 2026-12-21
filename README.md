@@ -49,6 +49,7 @@ require "freebsd/procctl"   # procctl(2) controls and the reaper
 require "freebsd/kenv"      # kenv(2) kernel environment, loader.conf editing
 require "freebsd/users"     # users, groups and login classes without pw(8)
 require "freebsd/oci"       # OCI runtime-spec bundles as jails
+require "freebsd/services"  # service processes with an nvlist-only API (archive, zfs, pkg, sqlite, ...)
 ```
 
 Mix and match only what your application needs.
@@ -249,6 +250,14 @@ Mix and match only what your application needs.
   typed warnings for what cannot be applied, and `create`/`start`/`kill`/
   `delete`/`state` with the state kept in JSON files.
 
+- **`freebsd/services`** — the risky parts of the library as separate processes with an nvlist-only API,
+  like libcasper's `system.*` services: archive parsing and decompression (sandboxed, no privileges),
+  release downloads, cloud-init seeds and `rearm`, rc.conf editing, rc services, host statistics,
+  local-unbound control, ZFS templates and clones, package installation and a SQLite database (WAL mode,
+  sandboxed). Every service denies everything until its handler is given allow-lists, speaks libnv
+  messages that any C client can use, and runs either from `Sandbox.define` or as a daemon on a Unix
+  socket. See `src/freebsd/services/<name>/README.md`.
+
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
   Event types are mapped directly from [OCSF] class UIDs (`bsm = ocsf_uid + 40000`),
@@ -351,6 +360,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/kenv`](src/freebsd/kenv/README.md)
 - [`freebsd/users`](src/freebsd/users/README.md)
 - [`freebsd/oci`](src/freebsd/oci/README.md)
+- [`freebsd/services`](src/freebsd/services.cr) (per-service READMEs under `src/freebsd/services/`)
 
 ## Security
 
@@ -370,8 +380,8 @@ crystal spec
 ```
 
 On non-FreeBSD hosts most specs are marked `pending`. To exercise the real
-bindings, run the suite on a FreeBSD 14/15 host or VM (FreeBSD 15 is used in
-development; FreeBSD 14 is also supported).
+bindings, run the suite on a FreeBSD 15.2 host or VM (CI runs on 15.2; the
+version number of the shard tracks the FreeBSD release).
 
 ### Make tasks
 

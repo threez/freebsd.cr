@@ -4,14 +4,14 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-5 findings: 4 fixed, 1 partly-fixed.
+5 findings: 5 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | PKG-9 | medium | fixed | `Pkg::Event::Kind` (`PkgEventT`) does not match pkg.h of the installed libpkg |
 | PKG-10 | medium | fixed | `Pkg::Event` payload accessors do not check the kind and several offsets are wrong |
 | PKG-11 | low | fixed | Exceptions from the user's event callback unwind through libpkg frames |
-| PKG-12 | low | partly-fixed | `Pkg.bootstrap!` and `Pkg.init` inherit the caller's environment; libpkg lets the environment override configuration |
+| PKG-12 | low | fixed | `Pkg.bootstrap!` and `Pkg.init` inherit the caller's environment; libpkg lets the environment override configuration |
 | PKG-13 | info | fixed | Documentation of `ForceMissing` flags is wrong in a security-relevant way |
 
 ## Also affected
@@ -71,7 +71,7 @@ Findings recorded under another module that touch this one:
 
 ### PKG-12 `Pkg.bootstrap!` and `Pkg.init` inherit the caller's environment; libpkg lets the environment override configuration
 - Severity: low
-- Status: partly-fixed
+- Status: fixed
 - Where: pkg/ensure.cr:40-41 (`Process.run` without `env:`/`clear_env:`), pkg.cr:76-82 (`pkg_ini` reads the same environment).
 - Class: process execution / privilege (environment inheritance).
 - Attacker / precondition: the calling process runs as root with an environment an attacker influences (sudo with `env_keep`, a service started by a less-trusted parent).
@@ -79,9 +79,9 @@ Findings recorded under another module that touch this one:
 - Evidence: man pkg.conf (line 623: "An environment variable with the same name as the option ... overrides"). No env sanitising anywhere in pkg/ or pkg.cr.
 - Fix: for `bootstrap!`, run with `clear_env: true` and a fixed `PATH`/`ASSUME_ALWAYS_YES`. For `Pkg.init`, document it, or add an option that unsets the `SSL_NO_VERIFY_*`, `REPOS_DIR`, `PKG_*` variables before `pkg_ini`.
 - Control: `Pkg.bootstrap!` (pkg/ensure.cr) runs the stub with `clear_env: true`, a fixed `PATH` and only the proxy variables in `BOOTSTRAP_ENV_PASSTHROUGH` (parameter `env_passthrough`). `Pkg.init`/`init!` (pkg.cr) take `sanitize_env: false`; with `true` they delete the variables in `Pkg::UNSAFE_ENV` (REPOS_DIR, PKG_DBDIR, PKG_CACHEDIR, PKG_ROOTDIR, PKG_PLUGINS_DIR, PKG_ENV, SSL_NO_VERIFY_*, SSL_*_FILE) from the process before `pkg_ini`; docs on both explain the override.
-- Test: none (needs a bootstrap or a process-wide environment change; the `bootstrap_needed?` decision specs are unchanged).
-- Residual risk / behaviour change: `bootstrap!` no longer passes e.g. `SSL_CERT_FILE`/custom variables to the stub (add them via `env_passthrough`). `Pkg.init` is opt-in (default keeps the environment) so a root caller with an untrusted environment must pass `sanitize_env: true`; `Pkg.ensure` does not expose the option.
-
+  Update (15.2.0): `Pkg.init`/`init!` (src/freebsd/pkg.cr) now default to `sanitize_env: true`: `Pkg.sanitize_env!` deletes from the process every variable with prefix `PKG_` or `SSL_` and those in `Pkg::UNSAFE_ENV` (REPOS_DIR, PACKAGESITE, ASSUME_ALWAYS_YES, ABI, ALTABI, OSVERSION, IGNORE_OSVERSION, REPO_AUTOUPDATE, HANDLE_RC_SCRIPTS, ...) before `pkg_ini`. Proxy variables (HTTP_PROXY etc.) are never touched. Named allow-list `env_passthrough: [...]` keeps listed variables; opt out with `sanitize_env: false`. `Pkg.ensure` (pkg/ensure.cr) takes the same two parameters and passes them to `init`; `bootstrap!` already ran with a cleared environment.
+- Test: none (needs a bootstrap or a process-wide environment change; the `bootstrap_needed?` decision specs are unchanged).; update (15.2.0): spec/pkg/ensure_spec.cr "Pkg.sanitize_env! removes libpkg override variables, keeps proxies and the allow-list"
+- Residual risk / behaviour change (15.2.0): BREAKING: `Pkg.init`, `Pkg.init!` and `Pkg.ensure` now delete PKG_*, SSL_* (incl. SSL_CERT_FILE-style custom CA settings) and pkg.conf-override variables from the process environment by default (global, persists after init). Callers relying on e.g. PKG_DBDIR/PKG_CACHEDIR/REPOS_DIR/SSL_CA_CERT_FILE from the environment must pass `env_passthrough: [...]` or `sanitize_env: false`. Env deletion is process-wide, not restored.
 ### PKG-13 Documentation of `ForceMissing` flags is wrong in a security-relevant way
 - Severity: info
 - Status: fixed

@@ -441,14 +441,25 @@ module FreeBSD::Net
   # Cloners whose kernel module is not called `if_<kind>`.
   CLONE_MODULES = {"pfsync" => "pfsync", "openvpn" => "if_ovpn"}
 
+  # The interface kinds `Net.create` accepts by default: the cloners FreeBSD
+  # ships (`ifconfig -C`) plus the library's own `:ovpn` alias. Any other
+  # kind needs `unknown_kind: true`, because the kind names the kernel
+  # module `if_<kind>` that gets loaded.
+  KNOWN_KINDS = %w[bridge tap tun epair lo vlan gif gre wg vxlan pfsync ovpn openvpn
+    lagg disc edsc stf enc me ipsec vmnet pflog]
+
   # :nodoc:
   # Creates a cloned interface of `kind` ("bridge", "tap", "epair", …),
   # loading its kernel module first like ifconfig(8) does. Returns the
   # name the kernel chose. `kind` selects the kernel module `if_<kind>` to
-  # load: do not pass untrusted strings (only the shape is checked).
-  def self.clone(kind : String, vlan : {UInt16, UInt32}? = nil) : String
+  # load, so it must be one of `KNOWN_KINDS` (`InvalidError` otherwise)
+  # unless `unknown_kind: true`; even then only the shape is checked.
+  def self.clone(kind : String, vlan : {UInt16, UInt32}? = nil, unknown_kind : Bool = false) : String
     unless kind =~ /\A[a-z][a-z0-9_]*\z/ && kind.bytesize < LibNet::IFNAMSIZ
       raise InvalidError.new("create", "invalid interface kind #{kind.inspect}")
+    end
+    unless unknown_kind || KNOWN_KINDS.includes?(kind)
+      raise InvalidError.new("create", "unknown interface kind #{kind.inspect} (not loading if_#{kind}); pass unknown_kind: true to allow it")
     end
     {% if flag?(:freebsd) %}
       # Not every kind has a module (some are built in), and without root

@@ -49,10 +49,16 @@ tap.destroy
 ## Creating interfaces
 
 `Net.create(kind) { … }` creates a cloned interface of `kind`: `:bridge`,
-`:tap`, `:tun`, `:lo`, `:gif`, `:vlan`, or anything else ifconfig can
-create. It loads the driver's kernel module first, as ifconfig does, then
-applies the block's settings. If a setting fails, the new interface is
-destroyed again.
+`:tap`, `:tun`, `:lo`, `:gif`, `:vlan`, or another kind of
+`Net::KNOWN_KINDS` (bridge tap tun epair lo vlan gif gre wg vxlan pfsync
+ovpn openvpn lagg disc edsc stf enc me ipsec vmnet pflog). It loads the
+driver's kernel module first, as ifconfig does, then applies the block's
+settings. If a setting fails, the new interface is destroyed again.
+
+The kind names the kernel module `if_<kind>` that gets loaded, so any
+other kind raises `InvalidError` before anything is loaded. Pass
+`unknown_kind: true` to create a cloner that is not in the list (a
+third-party driver); never do that with a string from outside.
 
 ```crystal
 vlan = FreeBSD::Net.create(:vlan, vlan: 42, parent: "em0") { up }
@@ -536,10 +542,17 @@ socket, a second socket is `BusyError` while peers exist; a peer id is
 the kernel keeps 32; `stats.tunnel_bytes.output` and `transport_bytes.output`
 repeat the input counters (if_ovpn.c reads the received counter for both).
 The library wipes the copies it makes while sending keys to the kernel
-(the packed buffer and libnv's own nvlist copy), but the `KeyDirection`
-keeps its own copy of the key (and Crystal strings holding a parsed config
-are never wiped): call `KeyDirection#wipe` as soon as the keys are
-installed, and do not expect the process memory to be free of keys.
+(the packed buffer, libnv's own nvlist copy, the temporary `Key#to_slice`
+copy, the Base64 decode result and the `read_binary` copy of a reply), but
+a `KeyDirection` / `WireGuard::Key` keeps its own copy of the key. Call
+`KeyDirection#wipe`, `WireGuard::Key#wipe` and `WireGuard::Settings#wipe`
+as soon as the keys are installed (wipe your own source buffers too: a
+`Key` is a value and each copy needs its own `wipe`). Crystal Strings (a
+config text, a base64 key, `to_base64`) cannot be wiped reliably:
+`Settings.load` zeroes the file text it read, but the lines and values the
+parser cut from it, and any String you passed in, stay on the heap until
+the GC reuses them. Do not expect the process memory to be free of keys.
+Key text is kept out of exception messages and `inspect`.
 
 The cipher `none` (no encryption, no authentication) is refused unless
 `new_key` gets `allow_none: true`, so a cipher name that comes from a

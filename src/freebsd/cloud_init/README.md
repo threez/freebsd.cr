@@ -78,6 +78,15 @@ can never log in. Older nuageinit releases without `chpasswd.users[].type`
 only accept hashes: use `Crypt.sha512` there. `plain_text_passwd` is hashed by
 the system (`pw usermod -h 0`).
 
+**Clear-text passwords are refused by default.** `UserData#to_yaml` (and so
+`Seed#files`/`write_file`) raises `CloudInit::PlaintextPasswordError` for
+`plain_text_passwd`, a `passwd:` that is no crypt hash (`*`/`!` lock markers
+are fine), and `chpasswd` passwords that are no hash (`RANDOM` is fine). Use
+`Crypt.sha512`/`ChpasswdUser.hashed`, or set
+`user_data.allow_plaintext_passwords = true` to store them anyway. Private
+SSH host keys (`ssh_keys["ed25519_private"]`, ...) raise `PrivateKeyError`
+unless `user_data.allow_private_keys = true`.
+
 ## Re-arming a clone
 
 ```crystal
@@ -102,12 +111,20 @@ through a fresh file. Relative links that stay inside the root (the stock
 
 The seed carries what you give the user-data: password hashes, SSH keys,
 `runcmd`s, and with `plain_text_passwd`, `chpasswd` `type: text` or `ssh_keys`
-clear-text passwords and private host keys (`UserData#warnings` and the log
-say so). Everything in the guest that can read the CD-ROM can read them.
+clear-text passwords and private host keys (refused unless
+`allow_plaintext_passwords` / `allow_private_keys` are set; `UserData#warnings`
+and the log say so). Everything in the guest that can read the CD-ROM can read them.
 `Seed#write_file(path, mode: 0o600)` therefore creates the file mode 0600
 (random temp name, `O_EXCL`, fsync, rename; a symlink at *path* raises);
 pass `mode:` when a hypervisor running as another user must read it. Prefer
 `Crypt.sha512` hashes and detach the seed after the first boot.
+
+In memory the image is a `Bytes` buffer. `Seed#write_file` zeroes it after
+writing; for `Seed#to_slice` use `seed.with_image { |image| ... }` (zeroes the
+buffer after the block, also on error) or call `Seed.wipe(image)` yourself.
+`Crypt.crypt` zeroes the crypt(3) work buffer. Crystal `String`s (the
+password you pass in, the YAML text, libarchive's own temporary file) cannot
+be wiped and stay until the GC reuses them.
 
 All fields of `UserData` (`sudo`/`doas` rules, `write_files.path`, user and
 file names, `runcmd`, `bootcmd`, `power_state.condition`) are passed to

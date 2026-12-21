@@ -121,6 +121,87 @@ describe "FreeBSD::Net hardening" do
     end
   end
 
+  describe "interface kind allow-list (NET-9)" do
+    it "refuses a kind that is not a known cloner before any module is loaded" do
+      expect_raises(FreeBSD::Net::InvalidError, /unknown interface kind "zz_notreal"/) { FreeBSD::Net.create(:zz_notreal) }
+      expect_raises(FreeBSD::Net::InvalidError, /unknown interface kind/) { FreeBSD::Net.create("zz_other") { } }
+      expect_raises(FreeBSD::Net::InvalidError, /unknown interface kind/) { FreeBSD::Net.clone("pf") }
+    end
+
+    it "still checks the shape of the kind" do
+      expect_raises(FreeBSD::Net::InvalidError, /invalid interface kind/) { FreeBSD::Net.create("../evil", unknown_kind: true) }
+    end
+
+    it "lists the cloners the library knows" do
+      %w[bridge tap tun epair lo vlan gif gre wg vxlan pfsync ovpn].each do |kind|
+        FreeBSD::Net::KNOWN_KINDS.should contain(kind)
+      end
+    end
+
+    it "lets an unknown kind through only with unknown_kind: true" do
+      # No such module or cloner: the failure is the kernel's, not ours.
+      ex = expect_raises(FreeBSD::Net::Error) { FreeBSD::Net.create("zz_notreal", unknown_kind: true) }
+      # (the kernel's EINVAL is also an InvalidError: look at the message)
+      ex.message.to_s.should_not contain("unknown interface kind")
+    end
+  end
+
+  describe "key material wiping (NET-3)" do
+    it "WireGuard::Key#wipe zeroes the key" do
+      key = FreeBSD::Net::WireGuard::Key.generate
+      key.zero?.should be_false
+      key.wipe
+      key.zero?.should be_true
+    end
+
+    it "Ovpn::KeyDirection#wipe zeroes the stored copy, not the caller's source" do
+      source = Bytes.new(32) { 7_u8 }
+      direction = FreeBSD::Net::Ovpn::KeyDirection.new(source, Bytes.new(8) { 9_u8 })
+      direction.wipe
+      direction.key.all?(&.zero?).should be_true
+      direction.nonce_tail.all?(&.zero?).should be_true
+      source.all?(&.==(7_u8)).should be_true
+    end
+
+    it "WireGuard.add_key hands libnv the key and leaves the Key to its owner" do
+      key = FreeBSD::Net::WireGuard::Key.generate
+      builder = FreeBSD::NVList::Builder.new
+      begin
+        FreeBSD::Net::WireGuard.add_key(builder, "private-key", key)
+      ensure
+        FreeBSD::Net::NV.wipe(builder)
+        builder.close
+      end
+      key.zero?.should be_false
+    end
+
+    it "Settings#wipe zeroes the private and preshared keys" do
+      settings = FreeBSD::Net::WireGuard::Settings.parse(<<-CONF)
+        [Interface]
+        PrivateKey = #{FreeBSD::Net::WireGuard::Key.generate}
+        [Peer]
+        PublicKey = #{FreeBSD::Net::WireGuard::Key.generate.public_key}
+        PresharedKey = #{FreeBSD::Net::WireGuard::Key.generate_preshared}
+        CONF
+      settings.private_key.not_nil!.zero?.should be_false
+      settings.wipe
+      settings.private_key.not_nil!.zero?.should be_true
+      settings.peers.first.preshared_key.not_nil!.zero?.should be_true
+      settings.peers.first.public_key.zero?.should be_false
+    end
+
+    it "keeps key text out of exceptions and inspect output" do
+      key = FreeBSD::Net::WireGuard::Key.generate.to_base64
+      ex = expect_raises(FreeBSD::Net::InvalidError) do
+        FreeBSD::Net::WireGuard::Settings.parse("[Interface]\nPrivateKey = #{key}\nListenPort = #{key}\n")
+      end
+      ex.message.to_s.should_not contain(key)
+      ex = expect_raises(FreeBSD::Net::InvalidError) { FreeBSD::Net::WireGuard::Key.parse(key + "x", secret: true) }
+      ex.message.to_s.should_not contain(key)
+      FreeBSD::Net::WireGuard::Key.parse(key, secret: true).inspect.should_not contain(key)
+    end
+  end
+
   describe "close-on-exec descriptors (NET-1)" do
     it "opens the monitor's netlink socket close-on-exec" do
       pending!("FreeBSD only") unless {{ flag?(:freebsd) }}

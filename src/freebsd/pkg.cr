@@ -74,15 +74,17 @@ module FreeBSD::Pkg
   #
   # **Environment:** libpkg lets environment variables of the same name
   # override pkg.conf options (`REPOS_DIR`, `PKG_DBDIR`, `PKG_CACHEDIR`,
-  # `PKG_PLUGINS_DIR`, `SSL_NO_VERIFY_PEER`, `SSL_NO_VERIFY_HOSTNAME`, ...).
-  # A root process whose environment is not trusted passes
-  # `sanitize_env: true`, which removes the variables in `UNSAFE_ENV` from
-  # this process before libpkg reads its configuration.
+  # `PACKAGESITE`, `ASSUME_ALWAYS_YES`, `SSL_NO_VERIFY_PEER`, ...). By default
+  # (`sanitize_env: true`) `init` removes every such variable (see
+  # `.sanitize_env!`) from this process before libpkg reads its configuration;
+  # proxy variables are kept. Variables named in *env_passthrough* are kept
+  # too. Pass `sanitize_env: false` to keep the whole environment.
   def self.init(conffile : String? = nil,
                 repodir : String? = nil,
                 flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None,
-                sanitize_env : Bool = false, &) : Nil
-    init!(conffile, repodir, flags, sanitize_env)
+                sanitize_env : Bool = true,
+                env_passthrough : Array(String) = [] of String, &) : Nil
+    init!(conffile, repodir, flags, sanitize_env, env_passthrough)
     begin
       yield
     ensure
@@ -90,20 +92,37 @@ module FreeBSD::Pkg
     end
   end
 
-  # Environment variables libpkg reads as configuration overrides that can
-  # redirect or weaken a root package operation (removed by `sanitize_env`).
+  # Environment variables (besides the `PKG_` and `SSL_` prefixes) that libpkg
+  # reads as pkg.conf overrides and that can redirect or weaken a root package
+  # operation. Removed by `.sanitize_env!`.
   UNSAFE_ENV = [
-    "REPOS_DIR", "PKG_DBDIR", "PKG_CACHEDIR", "PKG_ROOTDIR", "PKG_PLUGINS_DIR", "PKG_ENV",
-    "SSL_NO_VERIFY_PEER", "SSL_NO_VERIFY_HOSTNAME", "SSL_CA_CERT_FILE", "SSL_CLIENT_CERT_FILE", "SSL_CLIENT_KEY_FILE",
+    "REPOS_DIR", "PACKAGESITE", "ASSUME_ALWAYS_YES", "ABI", "ALTABI", "OSVERSION", "IGNORE_OSVERSION",
+    "REPO_AUTOUPDATE", "HANDLE_RC_SCRIPTS", "DEFAULT_ALWAYS_YES", "AUTOCLEAN", "NAMESERVER",
+    "PKG_ENV", "EVENT_PIPE", "FETCH_RETRY", "FETCH_TIMEOUT", "DEBUG_SCRIPTS", "PLIST_KEYWORDS_DIR",
+    "ALIAS", "ENABLE_COMPATIBILITY_32", "USE_IPV4", "USE_IPV6", "UNSET_TIMESTAMP",
   ]
 
+  # Variable name prefixes removed as well (all of `PKG_*` and `SSL_*`).
+  UNSAFE_ENV_PREFIXES = ["PKG_", "SSL_"]
+
+  # Removes the libpkg configuration-override variables from this process
+  # (`UNSAFE_ENV` and the `PKG_`/`SSL_` prefixes) except those named in
+  # *keep*. Proxy variables (`HTTP_PROXY`, ...) are never touched.
+  def self.sanitize_env!(keep : Array(String) = [] of String) : Nil
+    names = ENV.keys.select do |name|
+      !keep.includes?(name) && (UNSAFE_ENV.includes?(name) || UNSAFE_ENV_PREFIXES.any? { |pre| name.starts_with?(pre) })
+    end
+    names.each { |name| ENV.delete(name) }
+  end
+
   # Initializes libpkg without a block. The caller must call `.shutdown`.
-  # See `.init` for *sanitize_env*.
+  # See `.init` for *sanitize_env* and *env_passthrough*.
   def self.init!(conffile : String? = nil,
                  repodir : String? = nil,
                  flags : InitFlags | Symbol | Enumerable(Symbol | InitFlags) = InitFlags::None,
-                 sanitize_env : Bool = false) : Nil
-    UNSAFE_ENV.each { |name| ENV.delete(name) } if sanitize_env
+                 sanitize_env : Bool = true,
+                 env_passthrough : Array(String) = [] of String) : Nil
+    sanitize_env!(env_passthrough) if sanitize_env
     {% if flag?(:freebsd) %}
       rc = LibPkg.pkg_ini(conffile, repodir, LibPkg::PkgInitFlags.new(InitFlags.from(flags).value))
       raise Error.from_pkg(rc, "pkg_ini") unless rc == LibPkg::PkgErrorT::Ok.value

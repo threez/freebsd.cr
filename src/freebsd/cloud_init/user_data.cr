@@ -219,6 +219,9 @@ module FreeBSD::CloudInit
       ssh_keys ssh_pwauth timezone users write_files
     ]
 
+    # Values of `passwd:` that mark a locked account instead of a password.
+    LOCKED_PASSWORDS = ["*", "!", "!!", "*LOCKED*"]
+
     property hostname : String?
     property fqdn : String?
     # `false` keeps nuageinit from rewriting /etc/hosts.
@@ -260,8 +263,40 @@ module FreeBSD::CloudInit
     # Any other key, written verbatim (and reported as ignored when
     # nuageinit does not read it).
     property extra = {} of String => YAML::Any
+    # Opt in to clear-text passwords in the seed (`User#plain_text_passwd`,
+    # a `User#passwd` that is no crypt hash, `chpasswd` passwords of type
+    # `text`). Without it `#to_yaml` (and so `Seed#files`) raises
+    # `PlaintextPasswordError`; prefer `Crypt.sha512`.
+    property? allow_plaintext_passwords : Bool = false
+    # Opt in to private SSH host keys (`ssh_keys["ed25519_private"]`, ...) in
+    # the seed. Without it `#to_yaml` raises `PrivateKeyError`.
+    property? allow_private_keys : Bool = false
 
     def initialize
+    end
+
+    # Raises unless the secrets in this document were allowed explicitly.
+    def check_secrets! : Nil
+      unless allow_plaintext_passwords?
+        users.each do |user|
+          next unless user.is_a?(User)
+          if user.plain_text_passwd
+            raise PlaintextPasswordError.new("user #{user.name}: plain_text_passwd would be stored in clear text in the seed; use Crypt.sha512 with passwd, or set allow_plaintext_passwords")
+          end
+          if (hash = user.passwd) && !Crypt.hash?(hash) && !LOCKED_PASSWORDS.includes?(hash)
+            raise PlaintextPasswordError.new("user #{user.name}: passwd is not a crypt hash and would be stored verbatim; use Crypt.sha512, or set allow_plaintext_passwords")
+          end
+        end
+        chpasswd.try &.users.each do |user|
+          next if Crypt.hash?(user.password) || user.password == "RANDOM"
+          raise PlaintextPasswordError.new("chpasswd user #{user.name}: the password is not a crypt hash and would be stored in clear text in the seed; use ChpasswdUser.hashed, or set allow_plaintext_passwords")
+        end
+      end
+      unless allow_private_keys?
+        if key = ssh_keys.keys.find(&.ends_with?("_private"))
+          raise PrivateKeyError.new("ssh_keys[#{key.inspect}]: a private host key would be stored in the seed, readable by everything in the guest that can read the medium; set allow_private_keys to do it anyway")
+        end
+      end
     end
 
     # Problems with the content: ignored keys, plain passwords that would
@@ -308,8 +343,11 @@ module FreeBSD::CloudInit
     end
 
     # `#cloud-config` plus the YAML document. Logs `#warnings` (once per
-    # call) on `freebsd.cloud_init`.
+    # call) on `freebsd.cloud_init`. Raises `PlaintextPasswordError` or
+    # `PrivateKeyError` for secrets that were not allowed (see
+    # `#check_secrets!`).
     def to_yaml : String
+      check_secrets!
       warnings.each { |warning| Log.warn { warning } }
       "#cloud-config\n" + YamlSupport.document(to_cloud_map)
     end

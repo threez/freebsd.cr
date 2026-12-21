@@ -12,6 +12,10 @@
 
     F_DUPFD_CLOEXEC = 17
 
+    # getsockopt(2) level/name for the credentials of a Unix socket's peer.
+    SOL_LOCAL      = 0
+    LOCAL_PEERCRED = 1
+
     # idtype_t P_PID
     P_PID                  = 0
     PROC_TRACE_CTL         = 7
@@ -32,5 +36,10 @@
     fun munlock(addr : Void*, len : LibC::SizeT) : Int32
     fun minherit(addr : Void*, len : LibC::SizeT, inherit : Int32) : Int32
     fun explicit_bzero(buf : Void*, len : LibC::SizeT) : Void
+    # bind/connect relative to a directory descriptor: no path is walked, no
+    # symlink followed (`FreeBSD::Privsep::Daemon`).
+    fun bindat(fd : Int32, s : Int32, addr : Void*, addrlen : UInt32) : Int32
+    fun connectat(fd : Int32, s : Int32, addr : Void*, addrlen : UInt32) : Int32
+    fun geteuid : LibC::UidT
   end
 {% end %}

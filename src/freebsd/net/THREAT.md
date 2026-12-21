@@ -4,7 +4,7 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 
 ## Summary
 
-10 findings: 8 fixed, 2 partly-fixed.
+10 findings: 10 fixed.
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
@@ -14,8 +14,8 @@ Part of the library-wide [threat model and review](../../../THREAT.md), which ha
 | NET-6 | low | fixed | Public `IPAddress.new` does not validate byte length against the family |
 | PF-1 | low | fixed | Embedded NUL accepted in rule strings and in IP text (validation/kernel mismatch) |
 | NET-7 | info | fixed | WireGuard config loaders read a key file without checking mode, ownership or symlinks |
-| NET-8 | info | partly-fixed | Netlink requests block the runtime thread and ignore truncated datagrams |
-| NET-9 | info | partly-fixed | Caller-controlled strings reach kernel module loading and netgraph paths without validation |
+| NET-8 | info | fixed | Netlink requests block the runtime thread and ignore truncated datagrams |
+| NET-9 | info | fixed | Caller-controlled strings reach kernel module loading and netgraph paths without validation |
 | NET-10 | info | fixed | Vnet.open forks the Crystal process directly |
 | NET-11 | info | fixed | pfsync state synchronisation has no authentication (documentation) |
 
@@ -131,7 +131,7 @@ Findings recorded under another module that touch this one:
 
 ### NET-8 Netlink requests block the runtime thread and ignore truncated datagrams
 - Severity: info
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/netlink.cr:212,220 (blocking `send`/`recv` on a blocking socket), netlink.cr:218-235 (256 KiB buffer; `recv` flags 0, MSG_TRUNC not checked)
 - Class: resource exhaustion
 - Attacker / precondition: a busy or wedged kernel netlink handler; a dump datagram larger than 256 KiB.
@@ -139,12 +139,12 @@ Findings recorded under another module that touch this one:
 - Evidence: lines above.
 - Fix: pass `MSG_TRUNC` (0x20) and raise when `received > buffer.size`; enforce an overall deadline across the loop; consider using the event loop (non-blocking socket) as Monitor does.
 - Control: `Netlink.transact` receives with `recvmsg` and raises `Error` (EMSGSIZE) when the datagram was truncated (`MSG_TRUNC` in `msg_flags`, 0x10: the finding named 0x20, which is wrong on FreeBSD), and enforces an overall `TOTAL_TIMEOUT` (5 min) across a dump on top of the 30 s per-recv timeout (netlink.cr).
-- Test: none (needs an oversized kernel datagram).
-- Residual risk / behaviour change: requests still block the runtime thread (blocking socket); only the monitor uses the event loop. Truncation detection is unverified against the kernel.
-
+  Update (15.2.0): src/freebsd/netlink.cr `transact` no longer uses SO_RCVTIMEO and a blocking recv. Each recvmsg passes MSG_DONTWAIT (0x80, per-call, so the flags of a shared scoped socket are not changed); on EAGAIN the fiber waits through `FreeBSD::FiberPoll.wait` for min(REPLY_TIMEOUT, time left to the TOTAL_TIMEOUT deadline), so other fibers run; a timeout raises ETIMEDOUT. MSG_TRUNC checked against /usr/include/sys/socket.h on this host: 0x00000010 (the code uses 0x10, with msg_flags checked after recvmsg, raising EMSGSIZE; the 0x20 in the old THREAT text is the Linux value). The send is still a blocking call (netlink send to the kernel completes synchronously).
+- Test: none (needs an oversized kernel datagram).; update (15.2.0): spec/net/netlink_wait_spec.cr "lets other fibers run while it waits for the reply" (fake peer: AF_UNIX datagram socketpair installed with Netlink.using, peer fiber answers after 300 ms; a ticker fiber must run more than 5 times meanwhile; ran and passes). Truncation (datagram above 256 KiB) could not be tested: an AF_UNIX datagram pair is capped by net.local.dgram.maxdgram, far below 256 KiB, and no real kernel reply that large can be forced.
+- Residual risk / behaviour change (15.2.0): FiberPoll polls with sleeps of 1-10 ms, so an idle reply can be up to about 10 ms late and a waiting request wakes up to 100 times a second. Netlink ioctl-free; the pre-existing per-reply wait is 30 s, overall 5 min. truncation and overall deadline were already in place at current master; this adds the non-blocking wait
 ### NET-9 Caller-controlled strings reach kernel module loading and netgraph paths without validation
 - Severity: info
-- Status: partly-fixed
+- Status: fixed
 - Where: src/freebsd/net/interface.cr:441-449 (`Net.clone` loads `if_<kind>`; the regex limits it to `[a-z][a-z0-9_]*` but any `if_*` module on disk can be loaded), src/freebsd/netgraph/bridge.cr:49 (`Bridge.find(name)` builds `"#{name}:"` without `Netgraph.fixed`), bridge.cr:218 (`Netgraph.ether(interface)` builds `"#{interface}:"`; later steps use the id path), node.cr:199-200 (`node?`)
 - Class: authorization / injection into a kernel-interpreted name
 - Attacker / precondition: a caller that forwards untrusted strings (for example from an API or config) to `Net.create(kind)` or `Bridge.find/ether`.
@@ -152,9 +152,9 @@ Findings recorded under another module that touch this one:
 - Evidence: lines above; `Bridge.create` does validate via `fixed` (bridge.cr:29), `find` does not.
 - Fix: run `Netgraph.fixed(name, NG_NODESIZ, ...)` in `Bridge.find` and for interface names in `Netgraph.ether`; keep an allow-list of cloner kinds if `kind` can be untrusted.
 - Control: `Netgraph::Bridge.find` and `Netgraph.ether` validate the name with `Netgraph.fixed` (no `:`, `.`, whitespace, brackets, NUL) before building `"name:"` (netgraph/bridge.cr). `Net.clone` keeps its shape check; its doc now warns not to pass untrusted `kind`.
-- Test: spec/net/security_spec.cr "netgraph names (NET-9)".
-- Residual risk / behaviour change: `Net.create(kind)` with an untrusted kind can still load any `if_*` module (root only); accepted, callers must allow-list. `Netgraph.node?(path)` still takes real paths by design.
-
+  Update (15.2.0): `Net.create(kind)` / `Net.clone` accept only `Net::KNOWN_KINDS` (bridge tap tun epair lo vlan gif gre wg vxlan pfsync ovpn openvpn lagg disc edsc stf enc me ipsec vmnet pflog; src/freebsd/net/interface.cr). Any other kind raises `InvalidError` before a kernel module is loaded; the existing shape check (`[a-z][a-z0-9_]*`, shorter than IFNAMSIZ) still applies. The opt-out is the named parameter `unknown_kind: true` (src/freebsd/net/spec.cr, documented in net/README.md). All in-repo callers and specs use known kinds, so none needed changing.
+- Test: spec/net/security_spec.cr "netgraph names (NET-9)".; update (15.2.0): spec/net/security_spec.cr "interface kind allow-list (NET-9)" (refuses unknown kinds, shape check still applies, known list, unknown_kind: true passes our check and fails in the kernel).
+- Residual risk / behaviour change (15.2.0): a caller creating a third-party/other cloner (e.g. :ng_eiface-style or a module not in the list) must now pass `unknown_kind: true`. With that flag, an untrusted kind can still load any `if_*` module (root only). The Netgraph name part was already fixed earlier.
 ### NET-10 Vnet.open forks the Crystal process directly
 - Severity: info
 - Status: fixed

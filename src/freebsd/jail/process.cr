@@ -201,14 +201,24 @@ module FreeBSD::Jail
   {% end %}
 
   class Handle
+    # The `PATH` of a command started with `clear_env: true`, and the
+    # fallback for the command lookup.
+    DEFAULT_PATH = "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+
     # Starts `command` inside the jail and returns at once.
     #
     # The command is looked up *inside the jail*: a name without `/` is
-    # searched in `PATH` (from `env`, else the current environment, else
-    # `/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin`).
+    # searched in `PATH` (from `env`, else `Handle::DEFAULT_PATH`).
     # `chdir` is relative to the jail root, where the command starts by
-    # default. `env` is merged into the current environment unless
-    # `clear_env` is set (a `nil` value removes a variable).
+    # default.
+    #
+    # The command gets a **minimal environment** by default
+    # (`clear_env: true`): `PATH` (`Handle::DEFAULT_PATH`), `HOME=/` and
+    # `TERM` (the caller's when it is a plain terminal name, else `dumb`),
+    # plus whatever `env` adds (a `nil` value removes a variable). Pass
+    # `clear_env: false` to merge `env` into the caller's whole environment
+    # instead; that hands over secrets such as `SSH_AUTH_SOCK`, so use it
+    # only for trusted commands.
     #
     # Errors entering the jail or executing the command are raised here
     # (`NotFoundError`, `PermissionError`, `ExecError`, …), not reported
@@ -221,9 +231,7 @@ module FreeBSD::Jail
     # descriptor of the caller above 2 that is not close-on-exec is closed in
     # the command. Without *groups* the command keeps the caller's
     # supplementary groups; pass a list (`[] of UInt32` for none) to replace
-    # them. `clear_env: false` hands the caller's whole environment (for
-    # example `SSH_AUTH_SOCK`) to the command: use `clear_env: true` for
-    # anything that is not trusted.
+    # them.
     #
     # Requires the single-threaded runtime (`-D without_mt`), like
     # `Capsicum.pdfork`.
@@ -235,7 +243,7 @@ module FreeBSD::Jail
     # nginx.wait
     # ```
     def spawn(command : String, args : Enumerable(String)? = nil,
-              env : ::Process::Env = nil, clear_env : Bool = false,
+              env : ::Process::Env = nil, clear_env : Bool = true,
               chdir : Path | String? = nil,
               input : Process::Stdio = ::Process::Redirect::Close,
               output : Process::Stdio = ::Process::Redirect::Close,
@@ -286,7 +294,7 @@ module FreeBSD::Jail
     # out.to_s # => "web.example.org\n"
     # ```
     def run(command : String, args : Enumerable(String)? = nil,
-            env : ::Process::Env = nil, clear_env : Bool = false,
+            env : ::Process::Env = nil, clear_env : Bool = true,
             chdir : Path | String? = nil,
             input : Process::Stdio = ::Process::Redirect::Close,
             output : Process::Stdio = ::Process::Redirect::Close,
@@ -317,11 +325,21 @@ module FreeBSD::Jail
     # Like `#spawn`, the child gets a new session unless `new_session: false`,
     # and the caller's non-close-on-exec descriptors above 2 are marked
     # close-on-exec in it (a program the block executes does not inherit them).
+    #
+    # The child's environment is replaced by the minimal one of `#spawn`
+    # (plus *env*) unless `clear_env: false`, so the block does not see the
+    # caller's secrets (and a program it executes does not inherit them).
     def fork(chdir : Path | String? = nil, daemon : Bool = false, new_session : Bool = true,
-             groups : Array(UInt32)? = nil, & : -> _) : Capsicum::ProcessDescriptor
+             groups : Array(UInt32)? = nil, env : ::Process::Env = nil, clear_env : Bool = true,
+             & : -> _) : Capsicum::ProcessDescriptor
       {% if flag?(:freebsd) %}
+        child_env = clear_env || env ? build_env(env, clear_env) : nil
         Launcher.launch(@jid, attach_fd, daemon, chdir.try(&.to_s), [] of {Int32, Int32}, [] of Int32, exec: false,
           new_session: new_session, groups: groups) do |_report|
+          if replacement = child_env
+            ENV.clear
+            replacement.each { |key, value| ENV[key] = value }
+          end
           result = yield
           result.is_a?(Int32) ? result : 0
         end
@@ -361,7 +379,7 @@ module FreeBSD::Jail
 
     {% if flag?(:freebsd) %}
       private def build_env(env : ::Process::Env, clear_env : Bool) : Hash(String, String)
-        result = clear_env ? {} of String => String : ENV.to_h
+        result = clear_env ? minimal_env : ENV.to_h
         env.try &.each do |key, value|
           if value
             result[key] = value
@@ -372,9 +390,15 @@ module FreeBSD::Jail
         result
       end
 
+      private def minimal_env : Hash(String, String)
+        term = ENV["TERM"]?
+        term = "dumb" unless term && term.matches?(/\A[A-Za-z0-9._+-]{1,64}\z/)
+        {"PATH" => DEFAULT_PATH, "HOME" => "/", "TERM" => term}
+      end
+
       private def exec_candidates(command : String, environment : Hash(String, String)) : Array(String)
         return [command] if command.includes?('/')
-        path = environment["PATH"]? || ENV["PATH"]? || "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+        path = environment["PATH"]? || DEFAULT_PATH
         path.split(':').map { |dir| dir.empty? ? command : File.join(dir, command) }
       end
 

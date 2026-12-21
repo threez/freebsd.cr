@@ -21,6 +21,13 @@
 #   sudo sh -c 'umask 077; head -c 32 /dev/random > /var/run/kms.key'  # root's, 0600 from the first byte
 #   sudo KMS_KEY=/var/run/kms.key /tmp/kms_example
 #   curl 'http://127.0.0.1:8080/sign?key=k1&data=hello'
+#
+# The same `KMS` service can also run as a standalone daemon on a Unix socket
+# (the wire format is plain libnv, so a C client can use it too):
+#
+#   FreeBSD::Privsep::Daemon.run(KMS, -> { KMSHandler.new(open_trusted_key(ENV["KMS_KEY"])) },
+#     socket: "/var/run/kms/kms.sock", mode: 0o660, allow_uids: [0], allow_gids: [kms_gid])
+#   client = KMS::Client.connect("/var/run/kms/kms.sock", server_uid: 0)
 #   ps -o pid,user,command -ax | grep kms_example   # kms_example.frontend / .kms
 require "http/server"
 require "openssl/hmac"
@@ -42,17 +49,19 @@ end
 FreeBSD::Privsep.service KMS do
   rpc sign(key_id : String, data : Bytes), returns: Bytes, timeout: 2.seconds
   rpc public_info(key_id : String), returns: String
-  error KeyNotFound, key_id : String
+  # `benign`: asking for a key that does not exist is an expected refusal, it
+  # does not spend the client's error budget (undeclared errors still do).
+  error KeyNotFound, key_id : String, benign: true
 end
 
 class KMSHandler < KMS::Handler
   KEY_ID = "k1"
 
-  def initialize
-    # The `open` directive in the kms process opened the key file as root,
-    # before the privilege drop and cap_enter. Read it straight into secret
-    # memory; the file handle itself was limited to read+fstat.
-    @key = FreeBSD::Privsep::Secret.read(FreeBSD::Sandbox::Processes::Kms.keyfile, 32)
+  # `keyfile` is the handle the `open` directive of the kms process opened
+  # as root, before the privilege drop and cap_enter (limited to read+fstat).
+  # Read it straight into secret memory.
+  def initialize(keyfile : File)
+    @key = FreeBSD::Privsep::Secret.read(keyfile, 32)
   end
 
   def sign(key_id : String, data : Bytes) : Bytes
@@ -112,7 +121,8 @@ FreeBSD::Sandbox.define do
   end
 
   process :kms do
-    serves KMS, with: KMSHandler
+    # The factory runs after cap_enter, with the resources opened below.
+    serves KMS, with: -> { KMSHandler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }
     user "_kms", chroot: "/var/empty"
     open("keyfile", File, rights: [:read, :fstat]) { open_trusted_key(ENV["KMS_KEY"]) }
     # `harden` (ptrace/core-dump off) is on by default in every child.

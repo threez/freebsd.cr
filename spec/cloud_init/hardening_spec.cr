@@ -174,6 +174,8 @@ end
 describe "FreeBSD::CloudInit::UserData warnings for secrets in the seed" do
   it "warns about plain_text_passwd, type text and ssh_keys" do
     data = CI::UserData.new
+    data.allow_plaintext_passwords = true
+    data.allow_private_keys = true
     user = CI::User.new("u")
     user.plain_text_passwd = "hunter2"
     data.users << user
@@ -183,5 +185,92 @@ describe "FreeBSD::CloudInit::UserData warnings for secrets in the seed" do
     warnings.any?(&.includes?("plain_text_passwd is stored in clear text")).should be_true
     warnings.any?(&.includes?("chpasswd user root: the password (type text)")).should be_true
     warnings.any?(&.includes?("private host keys")).should be_true
+  end
+end
+
+describe "FreeBSD::CloudInit::Seed wiping" do
+  it "zeroes the image buffer after with_image, also when the block raises" do
+    seed = CI::Seed.new("instance-id: x\n", "#cloud-config\n")
+    kept = Bytes.empty
+    seed.with_image do |image|
+      image.size.should be > 0
+      String.new(image).includes?("instance-id: x").should be_true
+      kept = image
+    end
+    kept.all?(&.zero?).should be_true
+
+    kept2 = Bytes.empty
+    expect_raises(Exception, "boom") do
+      seed.with_image do |image|
+        kept2 = image
+        raise "boom"
+      end
+    end
+    kept2.all?(&.zero?).should be_true
+  end
+
+  it "Seed.wipe zeroes a slice and leaves a read-only one alone" do
+    bytes = Bytes[1, 2, 3, 4]
+    CI::Seed.wipe(bytes)
+    bytes.all?(&.zero?).should be_true
+    CI::Seed.wipe(Bytes.empty)
+    literal = Bytes.new(2, 7_u8, read_only: true)
+    CI::Seed.wipe(literal)
+    literal[0].should eq(7_u8)
+  end
+
+  it "does not regrow the in-memory buffer for a normal seed (image still valid)" do
+    seed = CI::Seed.new("instance-id: x\n", "#cloud-config\n")
+    image = seed.to_slice
+    image.size.should be < (1 << 20)
+    image.size.should be > 32768
+    CI::Seed.wipe(image)
+  end
+
+  it "keeps Crypt.sha512 correct after wiping its work buffer" do
+    FreeBSD::Crypt.sha512("pw", "saltsalt").should eq(FreeBSD::Crypt.sha512("pw", "saltsalt"))
+    FreeBSD::Crypt.sha512("pw", "saltsalt").should start_with("$6$saltsalt$")
+  end
+end
+
+describe "FreeBSD::CloudInit::UserData refuses secrets by default" do
+  it "refuses plain_text_passwd, a non-hash passwd and chpasswd text passwords" do
+    plain = CI::User.new("u")
+    plain.plain_text_passwd = "hunter2"
+    verbatim = CI::User.new("v")
+    verbatim.passwd = "hunter2"
+    [
+      ->(d : CI::UserData) { d.users << plain },
+      ->(d : CI::UserData) { d.users << verbatim },
+      ->(d : CI::UserData) { d.chpasswd = CI::Chpasswd.new([CI::ChpasswdUser.new("root", "pw")]) },
+    ].each do |setup|
+      data = CI::UserData.new
+      setup.call(data)
+      expect_raises(CI::PlaintextPasswordError) { data.to_yaml }
+      expect_raises(CI::PlaintextPasswordError) { CI::Seed.new(CI::MetaData.new("i-1"), data).files }
+      data.allow_plaintext_passwords = true
+      data.to_yaml.should start_with("#cloud-config")
+    end
+  end
+
+  it "accepts hashes, locked markers and RANDOM without opt-in" do
+    data = CI::UserData.new
+    hashed = CI::User.new("u")
+    hashed.passwd = "$6$salt$abcdefghijklmnopqrstuv"
+    locked = CI::User.new("l")
+    locked.passwd = "*"
+    data.users << hashed << locked
+    data.chpasswd = CI::Chpasswd.new([CI::ChpasswdUser.new("root", "RANDOM"), CI::ChpasswdUser.new("a", "$6$s$abcdefghijklmnopqrstuv")])
+    data.to_yaml.should start_with("#cloud-config")
+  end
+
+  it "refuses private host keys without allow_private_keys, accepts public ones" do
+    data = CI::UserData.new
+    data.ssh_keys["ed25519_public"] = "ssh-ed25519 AAAA"
+    data.to_yaml.should contain("ed25519_public")
+    data.ssh_keys["ed25519_private"] = "-----BEGIN-----"
+    expect_raises(CI::PrivateKeyError) { data.to_yaml }
+    data.allow_private_keys = true
+    data.to_yaml.should contain("ed25519_private")
   end
 end

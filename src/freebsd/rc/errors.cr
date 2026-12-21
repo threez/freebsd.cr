@@ -8,6 +8,19 @@ module FreeBSD::RC
   class InvalidNameError < Error
   end
 
+  # An rc script of a non-host `root:` would run on the host (chroot is not a
+  # confinement). Pass `trusted_root: true` for a tree you control, or run it
+  # through `jail:`.
+  class UntrustedRootError < Error
+    getter service : String
+    getter root : String
+
+    def initialize(@service : String, @root : String)
+      super("refusing to run rc script #{@service} of #{@root} under chroot: the root is not trusted " \
+            "(pass trusted_root: true, or use jail:)")
+    end
+  end
+
   # The rc script does not exist in any of the rc directories.
   class NotFoundError < Error
     getter service : String

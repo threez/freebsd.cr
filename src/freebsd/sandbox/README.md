@@ -91,6 +91,12 @@ it ran after policy installation.
   for the "let me reach these hosts" `system.net` policy (resolve + connect).
   `ports` is an `Int`/`String` or array (`connect_dns "example.com", [80, 443]`).
 - `pwd { |s| s.limit_users(...) }`, `grp { |s| s.limit_groups(...) }`, `sysctl { |s| s.limit({...}) }` — lookups. The block must narrow the service (default-deny): a service left unlimited raises at startup. Pass `unrestricted: true` (e.g. `pwd unrestricted: true`) to accept the whole user/group database or every sysctl (read and write).
+- `close_inherited` / `close_inherited keep: [fd, ...]` / `close_inherited false` — on by
+  default: right before `cap_enter`, close the descriptors the process inherited from its parent
+  (non-close-on-exec fds above stderr that existed at process start, before the runtime or any
+  helper ran), except those in `keep`. This library's own descriptors are created later and are
+  never touched. `close_inherited false` keeps every inherited fd with its full rights inside the
+  sandbox (see THREAT.md, SBX-8).
 - `tz_data` — prime the local timezone (`/etc/localtime`) before cap_enter so
   `Time.local` keeps working in the sandbox. No arguments. Idempotent
   shorthand for `Sandbox.prime_tz_data!` — call that directly instead if
@@ -156,11 +162,22 @@ description:
   applied only to that process. Its resources are
   `FreeBSD::Sandbox::Processes::<Name>.<resource>`.
 - `serves Api, with: Handler` — the `Privsep.service` API this process serves.
+  `with: Handler, args: {…}` calls `Handler.new(**args)`;
+  `with: -> { Handler.new(FreeBSD::Sandbox::Processes::Kms.keyfile) }` is a
+  factory evaluated after the process's resources exist (and after
+  `cap_enter`).
 - `talks_to :peer, …, limits: {…}` — an edge to `peer`; generates the typed
   client `FreeBSD::Sandbox.<peer>`.
 - `harden` / `harden false` — disable ptrace attach and core dumps
   (`Privsep.harden!`). Default: on in every `process`, off in main.
 - `jail name do … end` — give the process its own jail (see below).
+- `sandbox false` — **do not call `cap_enter`** in this process. For a service
+  that must `exec`, open `/dev/zfs` or create paths. It keeps the uid it
+  started with unless `user` drops it (root under rc), prints
+  `sandbox[name]: PRIVILEGED PROCESS: capability mode is OFF` on stderr, and
+  still gets `harden`, the inherited-descriptor sweep and the edge guards.
+  Default is `sandbox true`. See [`privsep/THREAT.md`](../privsep/THREAT.md)
+  (SVC-1).
 
 ```crystal
 FreeBSD::Sandbox.define do

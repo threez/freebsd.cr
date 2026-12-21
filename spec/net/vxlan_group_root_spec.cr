@@ -182,7 +182,10 @@ describe "FreeBSD::Net interface groups (root)" do
       # The group disappears with its last member.
       b.remove_group("crdmz")
       FreeBSD::Net.group?("crdmz").should be_false
-      FreeBSD::Net.groups.should eq(before)
+      # (an interface of an earlier example can be reclaimed late and add its
+      # driver group: only this example's group must be gone)
+      FreeBSD::Net.groups.should_not contain("crdmz")
+      (FreeBSD::Net.groups - %w[vxlan]).should eq(before - %w[vxlan])
     end
   end
 
