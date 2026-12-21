@@ -64,6 +64,12 @@ when "crash", "trap"
   event = exits.receive
   puts "exit trapped=#{event.trapped} restart=#{!event.restart_in.nil?} code=#{event.status.try(&.exit_code)}"
   puts HANDLER.seen.receive
+when "stay"
+  # Stay up so that the spec can kill the web process from outside.
+  puts HANDLER.seen.receive
+  puts "ready"
+  STDOUT.flush
+  loop { puts HANDLER.seen.receive; STDOUT.flush }
 when "abuse"
   puts HANDLER.seen.receive
   exits.receive

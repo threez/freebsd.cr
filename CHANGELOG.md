@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.9] - 2026-12-21
+
+### Fixed
+
+- Restarted `restart:` processes no longer stay zombies under the spawner. The kernel only reaps the
+  zombie of a `pdfork`ed child once its parent calls `waitpid(2)`, which a process that only holds
+  descriptors never does; `pdfork` now passes `PD_NOWAITPID` (`Capsicum.pdfork(nowaitpid: true)`, the
+  default, and the spawner), so the zombie is reaped when the last process descriptor closes. The spawner
+  also resets an inherited, ignored `SIGCHLD` to the default.
+- `bind` listeners get the data-transfer rights by default (`read`, `write`, `shutdown`, `getpeername`,
+  `setsockopt` besides accept/event): a socket returned by `accept` carries the listener's rights, so the
+  accepted connection failed with `ENOTCAPABLE` on its first read. A `rights:` list also decides what
+  accepted connections may do (documented).
+
 ## [15.2.8] - 2026-12-21
 
 ### Security

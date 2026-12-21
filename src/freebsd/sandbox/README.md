@@ -138,7 +138,7 @@ it ran after policy installation.
 - `bind name, host, port, rights: [...]?` — privileged `TCPServer`;
   `Sandbox.<name> : TCPServer`. The listener fd is rights-limited before
   `cap_enter`: `rights:` overrides, `rights: false` skips, and when omitted
-  `DEFAULT_LISTENER_RIGHTS` (a known-good accept/event-loop set) is applied.
+  `DEFAULT_LISTENER_RIGHTS` (accept/event-loop plus read, write, shutdown, getpeername and setsockopt, because a socket returned by `accept` carries the listener's rights) is applied. A `rights:` list also decides what accepted connections may do.
   Always binds before any `net`/`connect_dns` policy is installed, no matter
   where `bind` appears in the block.
 

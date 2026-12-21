@@ -182,8 +182,14 @@ module FreeBSD::Capsicum
   # descriptor is `O_CLOEXEC` (`PD_CLOEXEC`), so a program run with
   # `Process.run`/`exec` cannot inherit it and `pdkill` the child; pass
   # `cloexec: false` to hand the descriptor to an exec'd program.
+  #
+  # *nowaitpid* (default true, `PD_NOWAITPID`): the kernel reaps the child
+  # when the last descriptor for it closes. Without it the zombie of a child
+  # whose parent never calls `waitpid(2)` (all this library uses are
+  # descriptors, `#wait` and `#close`) stays until the parent exits.
   def self.pdfork(daemon : Bool = false,
                   cloexec : Bool = true,
+                  nowaitpid : Bool = true,
                   & : -> Int32) : ProcessDescriptor
     # `preview_mt` was how multithreading used to be opted into; it's now the
     # default (and deprecated) and `without_mt` is how single-threaded mode is
@@ -195,6 +201,7 @@ module FreeBSD::Capsicum
       flags = 0
       flags |= LibPdfork::PD_DAEMON if daemon
       flags |= LibPdfork::PD_CLOEXEC if cloexec
+      flags |= LibPdfork::PD_NOWAITPID if nowaitpid
 
       fd = 0
       pid = LibPdfork.pdfork(pointerof(fd), flags)
