@@ -231,7 +231,7 @@ describe FreeBSD::Net::WireGuard do
         "[Interface]\nDNS = 192.0.2.53"                   => /line 2: wg-quick's dns is not supported/,
         "[Interface]\nPostUp = rm -rf /"                  => /wg-quick's postup/,
         "[Interface]\nColor = blue"                       => /unknown interface key color/,
-        "[Interface]\nListenPort = many"                  => /line 2: invalid number "many"/,
+        "[Interface]\nListenPort = many"                  => /line 2: invalid number$/,
         "[Interface]\nListenPort = 99999"                 => /line 2: invalid listen port/,
         "[Interface]\nPrivateKey"                         => /line 2: expected key = value/,
         "[Tunnel]"                                        => /line 1: unknown section \[Tunnel\]/,
