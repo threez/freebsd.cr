@@ -20,6 +20,8 @@ end
 if ENV["SPEC_TRACE"]?
   Spec.around_each do |example|
     STDERR.puts "#{Time.utc.to_s("%H:%M:%S")} > #{example.example.file.sub(Dir.current + "/", "")}:#{example.example.line} #{example.example.description}"
+    # TEMP-DIAG
+    STDERR.puts "DIAG uid=#{LibC.getuid} gid=#{LibC.getgid} capsicum=#{FreeBSD::Capsicum.sandboxed?} jail_dir=#{Dir.exists?("/proc") ? 1 : 0}" if ENV["SPEC_DIAG"]?
     STDERR.flush
     example.run
   end
