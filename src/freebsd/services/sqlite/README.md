@@ -119,6 +119,37 @@ text or parameter values):
 - `user_version`, `checkpoint(:passive)`, `optimize`, `integrity_check`.
 - `Row`: `row["col"]`, `row[0]`, `string`, `int`, `float`, `bytes`, `to_h`.
 
+## crystal-db driver
+
+`require "freebsd/services/sqlite/db"` (needs the `db` shard) registers the
+driver `freebsd-sqlite`, so code written against crystal-db (`DB.open`,
+`query_each`, `transaction`, the pool) runs against the service instead of a
+linked SQLite:
+
+```crystal
+require "freebsd/services/sqlite/db"
+
+# one new connected SOCK_SEQPACKET socket per pooled connection
+Svc::Driver.register("notes") { UNIXSocket.new("/var/run/notes.sock", Socket::Type::SEQPACKET) }
+
+DB.open("freebsd-sqlite://notes?mode=named&max_pool_size=4") do |db|
+  db.exec("add", "hello", "ann")                                  # named statement
+  db.query_each("by_author", "ann") { |rs| puts rs.read(Int64, String) } # cursor: any size
+end
+```
+
+- URI: `freebsd-sqlite://<connector>[?mode=sql|named][&peer=db][&local=name]`
+  (`peer`/`local` are the edge names both sides agree on).
+- `mode=sql` (default): the query text is ad-hoc SQL (the server needs
+  `config.adhoc`; the authorizer applies). A reply over the cap raises
+  `DB::Error`. `mode=named`: the query text is a statement name; queries use a
+  cursor, `exec` runs write statements.
+- Each pooled connection is one session of the service: set `max_pool_size`.
+- Transactions go through `begin_tx`/`commit`/`rollback`; savepoints (nested
+  transactions) are not supported. Arguments are positional; `Time` is stored
+  as text like crystal-sqlite3 does. A lost peer raises `DB::ConnectionLost`
+  (the pool replaces the connection).
+
 ## Sessions: one `Server` per client edge
 
 A `Server` is one client's **session**: its transaction and its cursors. The
@@ -299,6 +330,7 @@ runs, nothing else is served. `statement_timeout` is what bounds that.
 - `handler.cr` — `Server`: one session per edge: transactions, cursors, maintenance.
 - `service.cr` — `Service`: the shared database, a session per edge.
 - `client.cr` — `Client`, `Row`.
+- `db.cr` — the crystal-db driver (`Driver`), required separately.
 
 ## Security
 
