@@ -205,7 +205,7 @@ FreeBSD::Sandbox.kms.sign("k1", data) # => Bytes
 
 ```crystal
 FreeBSD::Sandbox.define do
-  sandbox false                       # main must be able to fork and exec
+  user "_engine"                      # main may be sandboxed and unprivileged
   serves EngineApi, with: Engine
 
   process :web, restart: :on_failure, backoff: 1.second..30.seconds do
@@ -224,19 +224,27 @@ FreeBSD::Privsep::Graph.on_exit { |event| log "#{event.process} ended, restart i
   second bound of `backoff:` and resets once the process ran longer than the
   upper bound. `Graph.on_exit` receives a `ChildExit` (status, trapped,
   `restart_in`, nil when it is not restarted).
-- A restart **re-executes** the program (`pdfork` + `execve` of the running
-  executable with its original arguments and `FREEBSD_PRIVSEP_RESPAWN` set; the
-  edge to main arrives as descriptor 3). Code before `Sandbox.define` therefore
-  runs again in the new process, as root: keep it free of side effects. The
-  fresh image has fresh ASLR and none of main's state. Edges are re-created on
-  every start: the client for the process (`FreeBSD::Sandbox.web`, if main
-  `talks_to :web`) keeps working and raises `Privsep::PeerRestartingError`
-  (a `PeerGoneError`) while the process is down; retry later. A child's client
-  of main needs nothing: the new process connects afresh.
-- Restrictions, checked when compiling: a restartable process talks to main
-  only; main declares `sandbox false` and no `user`/`jail`, because a main in
-  capability mode or without root cannot start a process (a privileged
-  spawner process is a possible future extension).
+- A restart **re-executes** the program, and a **privileged spawner** does the
+  exec. A graph with a `restart:` process forks one small helper before
+  anything else, while the program still has the rights it was started with
+  (root under rc). It runs no Crystal runtime and understands one request, an
+  index into a table fixed before main did anything; it makes the socketpair,
+  `pdfork`s and `execve`s the executable with its original arguments and
+  `FREEBSD_PRIVSEP_RESPAWN` set (the edge to main arrives as descriptor 3,
+  everything else is closed) and hands main the process descriptor and its end
+  of the edge. So main can be sandboxed and unprivileged, the respawned child
+  can still `bind` low ports, `open` root-only files and `user`/`chroot`, and a
+  compromised main can only restart the declared processes with the declared
+  arguments. The spawner ends with main, and if it dies the group stops (fail
+  closed). It shows as `<progname>: spawner` in `ps`.
+- Code before `Sandbox.define` runs again in the new process, as the start
+  uid: keep it free of side effects. The fresh image has fresh ASLR and none
+  of main's state. Edges are re-created on every start: the client for the
+  process (`FreeBSD::Sandbox.web`, if main `talks_to :web`) keeps working and
+  raises `Privsep::PeerRestartingError` (a `PeerGoneError`) while the process
+  is down; retry later. A child's client of main needs nothing: the new process
+  connects afresh.
+- A restartable process talks to main only (checked when compiling).
 - `bind` and every other directive take any Crystal expression: they run in the
   child, as root, before `user` and `cap_enter`, so a config file readable by
   root only works. Exceptions raised there end the process; with `restart:` it

@@ -258,6 +258,7 @@ module FreeBSD::Sandbox
     {% serves = {} of Nil => Nil %}
     {% runs = {} of Nil => Nil %}
     {% restarts = {} of Nil => Nil %}
+    {% rnames = [] of Nil %}
     {% calls = [] of Nil %}
     {% names = ["main"] %}
     {% for e in directives %}
@@ -285,6 +286,7 @@ module FreeBSD::Sandbox
           {% end %}
         {% end %}
         {% restarts[pname] = {rpolicy, rmin, rmax} unless rpolicy == "never" %}
+        {% rnames << pname unless rpolicy == "never" %}
       {% end %}
     {% end %}
     {% for e in directives %}
@@ -370,16 +372,6 @@ module FreeBSD::Sandbox
           {% raise "process #{r.id}: a `restart:` process may only talk to main (its edges are re-created on every restart)" %}
         {% end %}
       {% end %}
-      {% for d in scopes[0][2] %}
-        {% if d.is_a?(Call) && (d.name == "user" || d.name == "jail") %}
-          {% d.raise "process #{r.id} has `restart:`: main respawns it by exec, which a `#{d.name}` directive in main forbids (main would run without the rights to start it)" %}
-        {% end %}
-      {% end %}
-      {% unsandboxed = false %}
-      {% for d in scopes[0][2] %}
-        {% if d.is_a?(Call) && d.name == "sandbox" && d.args.size == 1 && d.args[0].is_a?(BoolLiteral) && !d.args[0] %}{% unsandboxed = true %}{% end %}
-      {% end %}
-      {% raise "process #{r.id} has `restart:`: main must declare `sandbox false` (capability mode forbids the exec that starts a process again)" unless unsandboxed %}
     {% end %}
     {% callees = [] of Nil %}
     {% for c in calls %}{% callees << c[1] unless callees.includes?(c[1]) %}{% end %}
@@ -524,6 +516,20 @@ module FreeBSD::Sandbox
             previous_def
             return
           end
+          {% if restarts.size > 0 %}
+            # The privileged spawner is forked first, while this process
+            # still has the rights it was started with, and before any pair
+            # exists (so it holds none).
+            ::FreeBSD::Privsep::Graph::Spawner.start(argc, argv, [
+              {% for rn in rnames %}
+                {% for pair, pi in pairs %}
+                  {% if (pair[0] == rn && pair[1] == "main") || (pair[1] == rn && pair[0] == "main") %}
+                    { {{ rn }}, {{ pi }}, {{ pair[0] == rn ? 0 : 1 }} },
+                  {% end %}
+                {% end %}
+              {% end %}
+            ] of ::FreeBSD::Privsep::Graph::Spawner::Entry)
+          {% end %}
           ::FreeBSD::Privsep::Graph.create_pairs({{ pairs.size }})
           {% for n in names %}
             {% if n != "main" %}
@@ -790,7 +796,8 @@ module FreeBSD::Sandbox
                   __e.start
                   nil
                 }
-                ::FreeBSD::Privsep::Graph.register_restart({{ other }}, {{ i }}, {{ pair[0] == other ? 0 : 1 }},
+                {% sidx = 0 %}{% for rn, ri in rnames %}{% if rn == other %}{% sidx = ri %}{% end %}{% end %}
+                ::FreeBSD::Privsep::Graph.register_restart({{ other }}, {{ i }}, {{ sidx }}, {{ pair[0] == other ? 0 : 1 }},
                   ::FreeBSD::Privsep::Graph::Restart::{{ rs[0].camelcase.id }}, {{ rs[1] }}, {{ rs[2] }},
                   __privsep_build_{{ other.id }})
                 __privsep_build_{{ other.id }}.call(::FreeBSD::Privsep::Graph.socket({{ i }}, {{ side }}))
