@@ -302,6 +302,7 @@ describe "FreeBSD::Services::Unbound" do
     begin
       with_fake_unbound(memory.handler) do |fake|
         in_sandbox_child do
+          fake.release_in_child
           control_dir = FreeBSD::SafeFS.open_dir(File.dirname(fake.path))
           persist_dir = open_dir_io(conf)
           control = UB::Control.at(control_dir, File.basename(fake.path))

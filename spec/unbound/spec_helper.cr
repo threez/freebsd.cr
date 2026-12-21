@@ -42,6 +42,15 @@ class FakeUnbound
     client.try(&.close)
   end
 
+  # For a forked child: it inherits the listening socket and this server's
+  # accept fiber, so both processes could answer connections, from two
+  # different handler states. This closes the child's descriptor with a plain
+  # close(2) (`UNIXServer#close` would shutdown(2) the socket the parent
+  # still serves on); the parent keeps answering and the socket file stays.
+  def release_in_child : Nil
+    LibC.close(@server.fd)
+  end
+
   def close
     @server.close
     FileUtils.rm_rf(@dir)
