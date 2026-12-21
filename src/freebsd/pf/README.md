@@ -170,10 +170,13 @@ and refuses `""` (the main rule set) unless you pass `main: true`. NUL bytes
 in interface, table, tag, label and anchor names are refused too (the kernel
 would read only up to the NUL).
 
-`/dev/pf` stays open in the process after the first call. Call `PF.close`
-before `fork` or a privilege drop if the child must not be able to change
-the firewall, and do all pf work before `Capsicum.enter` (the device cannot
-be opened in capability mode). If a transaction fails and its rollback fails
+There is no long-lived `/dev/pf` descriptor: each operation opens the device
+(`O_CLOEXEC`) and closes it again, so a privilege drop or a forked worker
+never inherits a way to change the firewall. `PF.close` is kept as a no-op.
+`PF.with_device { ... }` keeps one descriptor open for a batch of calls (a
+`PF.load` transaction always does) and closes it when the block ends. An
+open/close pair costs a few microseconds per call. Do all pf work before
+`Capsicum.enter` (the device cannot be opened in capability mode). If a transaction fails and its rollback fails
 too, the raised error carries `rollback_errno`.
 
 `Rule#to_s` prints a rule exactly like `pfctl -sr` / `-sn`, and the specs

@@ -2,6 +2,8 @@
 # kernel this way (`freebsd/net` uses NETLINK_ROUTE, `freebsd/pf` the
 # "pfctl" generic netlink family). FreeBSD's own snl(3) helpers are
 # header-only C, so this speaks the wire format directly.
+require "./fiber_poll"
+
 lib LibNetlink
   fun socket(domain : LibC::Int, type : LibC::Int, protocol : LibC::Int) : LibC::Int
   fun setsockopt(s : LibC::Int, level : LibC::Int, name : LibC::Int, value : Void*, len : UInt32) : LibC::Int
@@ -36,10 +38,9 @@ module FreeBSD::Netlink
   # The whole request, including every message of a dump, must finish
   # within this (a kernel trickling a dump cannot hold the caller forever).
   TOTAL_TIMEOUT = 5.minutes
-  private MSG_TRUNC     =   0x10
-  private SOL_SOCKET    = 0xffff
-  private SO_RCVTIMEO   = 0x1006
-  HEADER        =     16
+  private MSG_TRUNC     = 0x10 # sys/socket.h on FreeBSD (Linux uses 0x20)
+  private MSG_DONTWAIT  = 0x80
+  HEADER        =   16
 
   NLMSGERR_ATTR_MSG    = 1
   NLMSGERR_ATTR_COOKIE = 3
@@ -218,8 +219,6 @@ module FreeBSD::Netlink
       {NETLINK_EXT_ACK, NETLINK_CAP_ACK}.each do |option|
         LibNetlink.setsockopt(fd, SOL_NETLINK, option, pointerof(one).as(Void*), sizeof(Int32))
       end
-      timeout = StaticArray[REPLY_TIMEOUT.total_seconds.to_i64, 0_i64] # struct timeval
-      LibNetlink.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, timeout.to_unsafe.as(Void*), sizeof(typeof(timeout)))
       seq = @@lock.synchronize { @@seq += 1 }
       message = IO::Memory.new
       message.write_bytes((HEADER + payload.size).to_u32, IO::ByteFormat::SystemEndian)
@@ -244,7 +243,11 @@ module FreeBSD::Netlink
         msg = LibC::Msghdr.new
         msg.msg_iov = pointerof(iov)
         msg.msg_iovlen = 1
-        received = LibC.recvmsg(fd, pointerof(msg), 0).to_i64
+        # MSG_DONTWAIT makes this one read non-blocking without touching the
+        # socket's flags (a scoped socket's file description is shared); when
+        # nothing is there yet the fiber waits through FiberPoll so other
+        # fibers keep running.
+        received = LibC.recvmsg(fd, pointerof(msg), MSG_DONTWAIT).to_i64
         # A datagram larger than the buffer is cut: refuse instead of
         # returning an incomplete dump.
         if received >= 0 && msg.msg_flags & MSG_TRUNC != 0
@@ -253,7 +256,12 @@ module FreeBSD::Netlink
         if received < 0
           next if Errno.value.eintr?
           if Errno.value.in?(Errno::EAGAIN, Errno::EWOULDBLOCK)
-            raise Error.new(Errno::ETIMEDOUT, nil, "netlink recv: no reply within #{REPLY_TIMEOUT}")
+            left = deadline - monotonic
+            wait = left < REPLY_TIMEOUT ? left : REPLY_TIMEOUT
+            if wait <= Time::Span.zero || FiberPoll.wait(fd, wait) { false }.timeout?
+              raise Error.new(Errno::ETIMEDOUT, nil, "netlink recv: no reply within #{REPLY_TIMEOUT}")
+            end
+            next
           end
           raise Error.new(Errno.value, nil, "netlink recv: #{Errno.value.message}")
         end

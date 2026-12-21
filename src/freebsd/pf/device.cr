@@ -15,50 +15,62 @@ module FreeBSD::PF
     {% end %}
   end
 
-  # Closes the process-wide `/dev/pf` descriptor. The next call opens it
-  # again. Call it before dropping privileges or forking a worker that must
-  # not change the firewall: the descriptor is inherited across `fork` (only
-  # `exec` closes it), and an unprivileged process holding it can still issue
-  # pf ioctls.
+  # No-op, kept for compatibility. There is no long-lived `/dev/pf`
+  # descriptor any more: every operation opens the device (`O_CLOEXEC`) and
+  # closes it again, so nothing survives a privilege drop or is inherited by
+  # a forked worker.
   def self.close : Nil
-    @@device_lock.synchronize do
-      if fd = @@fd
-        LibC.close(fd)
-        @@fd = nil
-      end
-    end
   end
 
-  # :nodoc:
-  def self.device_fd : Int32
+  # Runs the block with one open `/dev/pf` descriptor and closes it
+  # afterwards. Operations inside the block (also nested calls to
+  # `with_device`) share that descriptor, so use it to batch many calls and
+  # save the open/close pairs. A transaction (`PF.load`) always holds one
+  # descriptor for its whole duration. The device is only held while the
+  # block runs; other fibers that need pf wait for it.
+  def self.with_device(& : Int32 -> T) : T forall T
     {% unless flag?(:freebsd) %}
       raise UnsupportedPlatformError.new
     {% end %}
     @@device_lock.synchronize do
-      @@fd ||= begin
-        fd = LibC.open(DEVICE, LibC::O_RDWR | LibC::O_CLOEXEC)
-        if fd < 0
-          errno = Errno.value
-          raise SystemError.new("open #{DEVICE}", "open #{DEVICE}: #{errno.message} (is pf.ko loaded?)", errno) if errno.enoent?
-          raise Error.from_errno("open #{DEVICE}", errno)
-        end
-        fd
+      if fd = @@fd
+        return yield fd
+      end
+      fd = open_device
+      @@fd = fd
+      begin
+        yield fd
+      ensure
+        @@fd = nil
+        LibC.close(fd)
       end
     end
   end
 
+  private def self.open_device : Int32
+    fd = LibC.open(DEVICE, LibC::O_RDWR | LibC::O_CLOEXEC)
+    if fd < 0
+      errno = Errno.value
+      raise SystemError.new("open #{DEVICE}", "open #{DEVICE}: #{errno.message} (is pf.ko loaded?)", errno) if errno.enoent?
+      raise Error.from_errno("open #{DEVICE}", errno)
+    end
+    fd
+  end
+
   # :nodoc:
-  # Runs one ioctl, retrying on EINTR. Returns the errno on failure when
+  # Runs one ioctl on the current (or a fresh, short-lived) descriptor,
+  # retrying on EINTR. Returns the errno on failure when
   # `allow` contains it, raises otherwise.
   def self.ioctl(op : String, request : UInt64, arg : Pointer?, allow : Enumerable(Errno)? = nil) : Errno?
-    fd = device_fd
-    loop do
-      result = arg ? LibPF.ioctl(fd, request, arg) : LibPF.ioctl(fd, request)
-      return if result == 0
-      errno = Errno.value
-      next if errno.eintr?
-      return errno if allow.try(&.includes?(errno))
-      raise Error.from_errno(op, errno)
+    with_device do |device|
+      loop do
+        result = arg ? LibPF.ioctl(device, request, arg) : LibPF.ioctl(device, request)
+        break if result == 0
+        errno = Errno.value
+        next if errno.eintr?
+        break errno if allow.try(&.includes?(errno))
+        raise Error.from_errno(op, errno)
+      end
     end
   end
 
