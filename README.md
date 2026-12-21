@@ -256,7 +256,7 @@ Mix and match only what your application needs.
   local-unbound control, ZFS templates and clones, package installation and a SQLite database (WAL mode,
   sandboxed). Every service denies everything until its handler is given allow-lists, speaks libnv
   messages that any C client can use, and runs either from `Sandbox.define` or as a daemon on a Unix
-  socket. See `src/freebsd/services/<name>/README.md`.
+  socket. See the [services index](src/freebsd/services/README.md).
 
 - **`freebsd/audit`** — [libbsm] / [OpenBSM] audit event writer. Lets Crystal
   applications emit structured BSM audit records to FreeBSD's audit subsystem.
@@ -360,7 +360,7 @@ See each sub-library's README for full API documentation and examples:
 - [`freebsd/kenv`](src/freebsd/kenv/README.md)
 - [`freebsd/users`](src/freebsd/users/README.md)
 - [`freebsd/oci`](src/freebsd/oci/README.md)
-- [`freebsd/services`](src/freebsd/services.cr) (per-service READMEs under `src/freebsd/services/`)
+- [`freebsd/services`](src/freebsd/services/README.md) (index of the service processes, with a README per service)
 
 ## Security
 
