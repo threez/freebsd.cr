@@ -1,8 +1,14 @@
 require "./spec_helper"
 
-# The number of open descriptors of this process (fcntl F_GETFD on 0..511).
+# The number of descriptors of this process that are the /dev/pf device
+# (other descriptors open and close around the specs: only these count).
 private def pf_open_fd_count : Int32
-  (0...512).count { |fd| LibC.fcntl(fd, LibC::F_GETFD) != -1 }
+  device = uninitialized LibC::Stat
+  return 0 if LibC.stat("/dev/pf", pointerof(device)) != 0
+  (0...512).count do |fd|
+    stat = uninitialized LibC::Stat
+    LibC.fstat(fd, pointerof(stat)) == 0 && (stat.st_mode & LibC::S_IFMT) == LibC::S_IFCHR && stat.st_rdev == device.st_rdev
+  end
 end
 
 describe "FreeBSD::PF device descriptor (PF-5)" do

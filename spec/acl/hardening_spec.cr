@@ -15,6 +15,7 @@ describe "FreeBSD::ACL hardening" do
   it "does not follow a symlink in the last component by default (FS-7)" do
     {% if flag?(:freebsd) %}
       with_acl_file do |path|
+        pending!("no ACLs on the file system of #{Dir.tempdir}") if FreeBSD::ACL.supported_types(path).empty?
         File.chmod(path, 0o644)
         link = path + ".link"
         File.symlink(path, link)

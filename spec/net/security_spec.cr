@@ -141,7 +141,8 @@ describe "FreeBSD::Net hardening" do
     it "lets an unknown kind through only with unknown_kind: true" do
       # No such module or cloner: the failure is the kernel's, not ours.
       ex = expect_raises(FreeBSD::Net::Error) { FreeBSD::Net.create("zz_notreal", unknown_kind: true) }
-      ex.should_not be_a(FreeBSD::Net::InvalidError)
+      # (the kernel's EINVAL is also an InvalidError: look at the message)
+      ex.message.to_s.should_not contain("unknown interface kind")
     end
   end
 
