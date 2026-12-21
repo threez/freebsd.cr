@@ -37,6 +37,20 @@ Roadmap items 14-26 (IDEA.md):
 - `FreeBSD::Host`: `Host.disks` (per-disk I/O rates, libdevstat),
   `Host.memory_zones` (UMA zones, libmemstat) and `Host.swap_devices`.
 
+### Changed
+
+- CI runs the specs on FreeBSD 15.2 (was 15.1) and installs `pkgconf`, linked
+  into `/usr/bin` because the specs run the Crystal compiler with a scrubbed
+  `PATH`.
+
+### Fixed
+
+- `Capsicum::ProcessDescriptor#wait` raised `SystemError` ("kevent wait:
+  EINTR") when a signal interrupted it; it now retries with the remaining
+  timeout.
+- `Net.create(:pfsync)` configures the `pfsync0` that the kernel creates when
+  the module loads, instead of failing on a second clone.
+
 ### Notes
 
 - Kqueue and inotify wait with `poll(2)` and a fiber sleep of at most 10 ms
