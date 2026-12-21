@@ -346,8 +346,11 @@ the cache file); `mount: true` without `altroot:` raises `ArgumentError`.
 `readonly: true` and `properties:` pass import properties (`-o`).
 `trusted: true` gives back plain `zpool import` for your own pools.
 `Pool.create` refuses a device that carries another pool's label
-(`BusyError`; `force: true` skips it) and a device name with `..`; it does not
-notice a mounted UFS or swap on the device.
+(`BusyError`; `force: true` skips it), a block device that is a mount source or
+active swap (also by its partition parent or child, `ada0` / `ada0p2` /
+`ada0p2.eli`), and a device name with `..`. Regular files skip the mount and
+swap check; a member of an unrelated-named GEOM provider (`mirror/gm0`) is not
+detected.
 
 A device is a disk (`/dev/ada1`, or just `ada1`) or an absolute path to a
 pre-allocated regular file. File-backed pools are handy for tests and
