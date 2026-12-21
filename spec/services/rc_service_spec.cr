@@ -63,6 +63,21 @@ describe "FreeBSD::Services::RcService" do
     end
   end
 
+  it_on_capsicum "narrows the services with limit, never widens, and refuses names the configuration lacks" do
+    with_trap_capture do |traps|
+      client = rcs_client(RcsSvc::Server.new(services: ["no-such-a", "no-such-b"], actions: ["status"]))
+      expect_raises(RcsSvc::Api::NotFound) { client.status("no-such-b") }
+      client.limit(FreeBSD::Privsep::NameList.new(["no-such-a"]))
+      expect_raises(RcsSvc::Api::Denied) { client.status("no-such-b") }
+      expect_raises(RcsSvc::Api::NotFound) { client.status("no-such-a") }
+      expect_raises(RcsSvc::Api::NotCapable) { client.limit(FreeBSD::Privsep::NameList.new(["no-such-a", "no-such-b"])) }
+      expect_raises(RcsSvc::Api::NotCapable) { client.limit(FreeBSD::Privsep::NameList.new(["sshd"])) }
+      client.limit(FreeBSD::Privsep::NameList.new([] of String))
+      expect_raises(RcsSvc::Api::Denied) { client.status("no-such-a") }
+      traps.none?.should be_true
+    end
+  end
+
   it_on_capsicum "answers NotFound for an allowed name without a script" do
     with_trap_capture do |_traps|
       client = rcs_client(RcsSvc::Server.new(services: ["no-such-service-xyz"], actions: ["status", "start"]))

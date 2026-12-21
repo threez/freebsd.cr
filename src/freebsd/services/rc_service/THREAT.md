@@ -38,6 +38,18 @@ so this is the part of the design that carries the whole load.
   true` at construction (`UntrustedRootError` otherwise): chroot does not
   confine a root process, so the scripts of a guest tree are code execution as
   root on the host. With a `jail:` the script runs in the jail (`Jail::Handle#run`).
+- **Narrowing only (`limit`).** A client can shrink the services its handler may
+  run (`Privsep::Allow`, never widen): a name that is not allowed by the
+  configuration is `NotCapable`, never added. In a graph process the handler is
+  shared by its edges, so a limit is for all of them (it only ever removes
+  power); with `Privsep::Daemon` each client has its own.
+- **Benign refusals.** `Denied`, `NotCapable` and `NotFound` are declared
+  `benign: true`: an honest client asking for a name it may not have is not
+  hostile and does not spend the edge's error budget. The rate and in-flight
+  limits still bound a flood of them (SVC-5).
+- **Launch.** As a graph process it is `sandbox false` (privileged, logged at
+  start: privsep THREAT SVC-1); the handler is built from `args:` (the
+  configuration), so there is no subclass that could change a default.
 - **Environment.** `PATH`, `HOME=/`, `TERM` only (`clear_env`).
 - **Bounded output.** `max_output` per stream (default 64 KiB); the rest is
   dropped, `truncated` says so.
