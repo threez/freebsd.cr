@@ -200,8 +200,9 @@ pd.wait # => Process::Status (exit 0)
 web.attach!
 ```
 
-- `spawn` and `run` take `args`, `env` (merged into the current environment
-  unless `clear_env: true`), `chdir` (relative to the jail root, which is also
+- `spawn` and `run` take `args`, `env` (the command gets a minimal environment, `PATH`,
+  `HOME=/` and `TERM`, plus `env`; `clear_env: false` merges `env` into the
+  caller's whole environment instead), `chdir` (relative to the jail root, which is also
   the default), and `input`, `output` and `error`. Each stream can be
   `Process::Redirect::Close` (the default), `Inherit` or `Pipe`, or any
   `IO`; an IO that is not a file descriptor is copied in a fiber.
@@ -212,9 +213,9 @@ web.attach!
   close-on-exec as close-on-exec in the child, so a library's descriptor
   (libvmmapi, a directory) is not inherited by the command. `groups:` replaces
   the caller's supplementary groups (`[] of UInt32` for none); without it they
-  are kept. The environment is the caller's unless `clear_env: true`, so
-  secrets such as `SSH_AUTH_SOCK` reach the command: clear it for anything
-  untrusted. Mount destinations containing `..` are refused.
+  are kept. `fork` replaces the child's environment the same way. With
+  `clear_env: false` the caller's secrets (`SSH_AUTH_SOCK`, ...) reach the
+  command: only for trusted commands. Mount destinations containing `..` are refused.
 - Failures while entering the jail or starting the command are raised in
   the parent, not hidden in an exit status: `NotFoundError` (the jail is
   gone), `PermissionError`, `ExecError` (command missing or not

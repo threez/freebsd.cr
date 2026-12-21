@@ -30,15 +30,18 @@ module FreeBSD::ExtAttr
   alias Target = String | Path | IO::FileDescriptor
 
   # The value of attribute *name* in *namespace* of *target*; raises
-  # `NoAttributeError` when there is none. With `follow: false` a path
-  # that is a symlink is looked at itself (`extattr_get_link`).
-  def self.get(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : Bytes
+  # `NoAttributeError` when there is none. A symlink in the last
+  # component of a path is not followed by default (`follow: false`, the
+  # `extattr_*_link` calls act on the link itself, and the `user` namespace
+  # refuses them); pass `follow: true` to act on the file it points to.
+  # The same holds for every call with a path here.
+  def self.get(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : Bytes
     get?(target, namespace, name, follow: follow) ||
       raise NoAttributeError.new("extattr_get", "extattr_get #{describe(target)} #{namespace}.#{name}: no such attribute", nil)
   end
 
   # Like `get`, nil when there is no such attribute.
-  def self.get?(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : Bytes?
+  def self.get?(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : Bytes?
     {% if flag?(:freebsd) %}
       op = op_name("get", target, follow)
       # The size can change between the two calls; read again when the
@@ -63,24 +66,24 @@ module FreeBSD::ExtAttr
   end
 
   # The value as a string (UTF-8 assumed); raises `NoAttributeError`.
-  def self.get_string(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : String
+  def self.get_string(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : String
     String.new(get(target, namespace, name, follow: follow))
   end
 
   # The value as a string, or nil.
-  def self.get_string?(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : String?
+  def self.get_string?(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : String?
     get?(target, namespace, name, follow: follow).try { |bytes| String.new(bytes) }
   end
 
   # True when *target* has attribute *name* in *namespace*.
-  def self.has?(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : Bool
+  def self.has?(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : Bool
     names = list(target, namespace, follow: follow)
     names.includes?(name)
   end
 
   # Sets attribute *name* to *value*, creating or replacing it. Returns the
   # number of bytes written.
-  def self.set(target : Target, namespace : Namespace, name : String, value : String | Bytes, *, follow : Bool = true) : Int32
+  def self.set(target : Target, namespace : Namespace, name : String, value : String | Bytes, *, follow : Bool = false) : Int32
     {% if flag?(:freebsd) %}
       bytes = value.is_a?(String) ? value.to_slice : value
       written = call_set(target, namespace, name, follow, bytes.to_unsafe, bytes.size)
@@ -92,13 +95,13 @@ module FreeBSD::ExtAttr
   end
 
   # Removes attribute *name*; raises `NoAttributeError` when there is none.
-  def self.delete(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : Nil
+  def self.delete(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : Nil
     delete?(target, namespace, name, follow: follow) ||
       raise NoAttributeError.new("extattr_delete", "extattr_delete #{describe(target)} #{namespace}.#{name}: no such attribute", nil)
   end
 
   # Removes attribute *name*; false when there was none.
-  def self.delete?(target : Target, namespace : Namespace, name : String, *, follow : Bool = true) : Bool
+  def self.delete?(target : Target, namespace : Namespace, name : String, *, follow : Bool = false) : Bool
     {% if flag?(:freebsd) %}
       return true if call_delete(target, namespace, name, follow) == 0
       return false if Errno.value.value == Error::ENOATTR
@@ -109,7 +112,7 @@ module FreeBSD::ExtAttr
   end
 
   # The names of the attributes in *namespace* (lsextattr(8)).
-  def self.list(target : Target, namespace : Namespace, *, follow : Bool = true) : Array(String)
+  def self.list(target : Target, namespace : Namespace, *, follow : Bool = false) : Array(String)
     {% if flag?(:freebsd) %}
       op = op_name("list", target, follow)
       loop do
@@ -128,7 +131,7 @@ module FreeBSD::ExtAttr
 
   # Every attribute of *namespace* with its value. An attribute removed
   # between listing and reading is left out.
-  def self.all(target : Target, namespace : Namespace, *, follow : Bool = true) : Hash(String, Bytes)
+  def self.all(target : Target, namespace : Namespace, *, follow : Bool = false) : Hash(String, Bytes)
     result = {} of String => Bytes
     list(target, namespace, follow: follow).each do |name|
       if value = get?(target, namespace, name, follow: follow)

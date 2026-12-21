@@ -27,8 +27,14 @@ EA.has?("/data/report.pdf", :user, "mime_type")       # => true
 EA.delete("/data/report.pdf", :user, "mime_type")     # delete? returns false instead of raising
 
 File.open("/data/report.pdf") { |f| EA.get(f, :user, "mime_type") }  # the _fd calls
-EA.get("/data/link", :user, "k", follow: false)                      # the _link calls
+EA.get("/data/link", :user, "k", follow: true)                       # the _file calls
 ```
+
+A path is **not** followed through a symlink in its last component: every
+path call uses the `_link` variants (`extattr_*_link`), which act on the link
+itself (and the `user` namespace refuses that, so a planted symlink cannot
+redirect a write). Pass `follow: true` to act on the file the link points
+to, only for a path you trust.
 
 Every call takes a `String`, a `Path` or an open `IO::FileDescriptor`.
 Values are bytes (`set` also takes a `String`; `get_string` decodes

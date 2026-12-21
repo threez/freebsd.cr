@@ -2,8 +2,8 @@
 # and POSIX.1e ACLs (UFS with `acls`), like getfacl(1) and setfacl(1).
 #
 # Provides:
-# - `FreeBSD::ACL.get` / `.set` / `.delete` — the ACL of a path (following
-#   symlinks or not) or an open file, as a `List` of typed `Entry` records
+# - `FreeBSD::ACL.get` / `.set` / `.delete` — the ACL of a path (symlinks are
+#   not followed unless `follow: true`) or an open file, as a `List` of typed `Entry` records
 # - `FreeBSD::ACL::List#to_text` / `FreeBSD::ACL.parse` — the compact,
 #   verbose and POSIX.1e text forms (`acl_to_text_np`, `acl_from_text`)
 # - `FreeBSD::ACL::List#trivial?` / `#mode` / `#strip` and `ACL.extended?` —

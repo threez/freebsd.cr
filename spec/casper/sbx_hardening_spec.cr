@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "file_utils"
 require "../../src/freebsd/casper/audit_helper"
 require "../../src/freebsd/casper/fileargs"
 require "../../src/freebsd/casper/pwd"
@@ -234,6 +235,27 @@ describe "casper sandbox hardening" do
         FreeBSD::Capsicum::Capability::Rights.of(fd2).includes?(:fchmod).should be_true
         LibC.close(fd1)
         LibC.close(fd2)
+      end
+    end
+
+    it_on_capsicum "does not follow a symlink in a declared path unless follow_symlinks: true (SBX-9)" do
+      dir = File.join(Dir.tempdir, "crspec_fa_#{Process.pid}_#{Random.rand(1_000_000)}")
+      Dir.mkdir_p(dir)
+      begin
+        File.write(File.join(dir, "real"), "secret")
+        link = File.join(dir, "link")
+        File.symlink(File.join(dir, "real"), link)
+        in_sandbox_child do
+          closed = FreeBSD::Casper::Service::FileArgs.create([link], flags: LibC::O_RDONLY)
+          opened = FreeBSD::Casper::Service::FileArgs.create([link], flags: LibC::O_RDONLY, follow_symlinks: true)
+          FreeBSD::Capsicum.sandbox!
+          expect_raises(::File::Error) { closed.open_fd(link) }
+          fd = opened.open_fd(link)
+          fd.should be > 0
+          LibC.close(fd)
+        end
+      ensure
+        FileUtils.rm_rf(dir)
       end
     end
 

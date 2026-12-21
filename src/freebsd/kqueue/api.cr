@@ -88,16 +88,18 @@ class FreeBSD::Kqueue
   # Opens *path* read-only and watches it; the kqueue owns the descriptor
   # (closed by `#unwatch`, `#close`) and the registration's ident is
   # returned, which `Event#ident` repeats. Opening a directory watches
-  # changes to its entries (`Write`, `Link`, …). Pass `follow: false` to
-  # watch a symlink itself.
+  # changes to its entries (`Write`, `Link`, …). A symlink in the last
+  # component is not followed by default (`follow: false`: opening it fails
+  # with `ELOOP`/`EMLINK`, raised as `Error`); pass `follow: true` for a path
+  # you trust to be a link.
   #
   # The file is opened without blocking (a planted FIFO cannot hang the
   # process) and must be a regular file or a directory: anything else (FIFO,
   # device, socket) raises `InvalidError` unless *special* is true. A path with
-  # a NUL byte raises `InvalidError`. Use `follow: false` for a path in a
-  # directory other users can write to (`follow: true` resolves a planted
-  # symlink to whatever it points at).
-  def watch_vnode(path : String | Path, events : VnodeEvent = VnodeEvent.changes, *, follow : Bool = true,
+  # a NUL byte raises `InvalidError`. `follow: true` resolves a symlink to
+  # whatever it points at: never use it for a path in a directory other
+  # users can write to.
+  def watch_vnode(path : String | Path, events : VnodeEvent = VnodeEvent.changes, *, follow : Bool = false,
                   special : Bool = false, tag : Int = 0) : Int32
     {% if flag?(:freebsd) %}
       path = path.to_s

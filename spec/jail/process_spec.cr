@@ -47,12 +47,29 @@ describe FreeBSD::Jail::Handle do
       end
     end
 
-    it "clears the environment on request" do
+    it "gives the command a minimal environment by default (JAIL-6)" do
       pending!("requires root") unless JAIL_ROOT
       with_test_jail("clearenv") do |jail|
-        captured = IO::Memory.new
-        jail.run("/usr/bin/env", clear_env: true, env: {"ONLY" => "this"}, output: captured)
-        captured.to_s.should eq("ONLY=this\n")
+        ENV["CR_JAIL6_SECRET"] = "leak"
+        begin
+          captured = IO::Memory.new
+          jail.run("/usr/bin/env", output: captured).success?.should be_true
+          names = captured.to_s.lines.map(&.split('=', 2).first).sort!
+          names.should eq(["HOME", "PATH", "TERM"])
+
+          captured = IO::Memory.new
+          jail.run("/usr/bin/env", env: {"ONLY" => "this"}, output: captured)
+          captured.to_s.lines.map(&.split('=', 2).first).sort!.should eq(["HOME", "ONLY", "PATH", "TERM"])
+          captured.to_s.should contain("ONLY=this\n")
+          captured.to_s.should_not contain("CR_JAIL6_SECRET")
+
+          # the opt-out hands the whole environment over
+          captured = IO::Memory.new
+          jail.run("/usr/bin/env", clear_env: false, output: captured)
+          captured.to_s.should contain("CR_JAIL6_SECRET=leak\n")
+        ensure
+          ENV.delete("CR_JAIL6_SECRET")
+        end
       end
     end
 
@@ -106,6 +123,23 @@ describe FreeBSD::Jail::Handle do
         end
         (pd.wait || fail "no status").exit_code.should eq(0)
         pd.close
+      end
+    end
+
+    it "gives a forked block a minimal environment unless clear_env: false (JAIL-6)" do
+      pending!("requires root") unless JAIL_ROOT
+      with_test_jail("forkenv") do |jail|
+        ENV["CR_JAIL6_SECRET"] = "leak"
+        begin
+          pd = jail.fork { ENV["CR_JAIL6_SECRET"]? ? 2 : (ENV["PATH"]? ? 0 : 3) }
+          (pd.wait || fail "no status").exit_code.should eq(0)
+          pd.close
+          pd = jail.fork(clear_env: false) { ENV["CR_JAIL6_SECRET"]? == "leak" ? 0 : 2 }
+          (pd.wait || fail "no status").exit_code.should eq(0)
+          pd.close
+        ensure
+          ENV.delete("CR_JAIL6_SECRET")
+        end
       end
     end
 

@@ -111,7 +111,7 @@ describe FreeBSD::ExtAttr do
     end
   end
 
-  it "does not follow symlinks with follow: false" do
+  it "does not follow symlinks by default, only with follow: true (FS-7)" do
     {% unless flag?(:freebsd) %}
       pending!("FreeBSD only")
     {% end %}
@@ -120,17 +120,30 @@ describe FreeBSD::ExtAttr do
         link = path + ".link"
         File.symlink(path, link)
         EA.set(path, :user, "on_target", "1")
-        EA.get_string(link, :user, "on_target").should eq("1")
+        EA.get_string(link, :user, "on_target", follow: true).should eq("1")
+        # the default does not follow: the link's own attributes (none)
+        EA.get?(link, :user, "on_target").should be_nil
+        # a write through the link is not redirected to the target
+        begin
+          EA.set(link, :user, "planted", "x")
+        rescue EA::Error
+          # UFS refuses attributes on a symlink
+        end
+        EA.has?(path, :user, "planted").should be_false
+        EA.delete?(link, :user, "planted") rescue nil
+        EA.set(link, :user, "followed", "y", follow: true)
+        EA.get_string(path, :user, "followed").should eq("y")
+        EA.delete(path, :user, "followed")
         # a symlink may keep its own attributes (ZFS does, UFS does not)
         begin
-          EA.set(link, :user, "on_link", "2", follow: false)
+          EA.set(link, :user, "on_link", "2")
         rescue EA::Error
           next
         end
-        EA.get_string(link, :user, "on_link", follow: false).should eq("2")
-        EA.list(link, :user, follow: false).should eq(["on_link"])
+        EA.get_string(link, :user, "on_link").should eq("2")
+        EA.list(link, :user).should eq(["on_link"])
         EA.list(path, :user).should eq(["on_target"])
-        EA.delete(link, :user, "on_link", follow: false)
+        EA.delete(link, :user, "on_link")
       end
     end
   end
@@ -144,7 +157,7 @@ describe FreeBSD::ExtAttr do
     expect_raises(EA::NotFoundError) { EA.list("/nonexistent/file", :user) }
     error = expect_raises(EA::Error) { EA.delete?("/nonexistent/file", :user, "a") }
     error.errno.should eq(Errno::ENOENT)
-    error.op.should eq("extattr_delete_file")
+    error.op.should eq("extattr_delete_link")
     with_attr_file do |path|
       user_attrs(path) do
         expect_raises(EA::InvalidError) { EA.set(path, :user, "n" * 300, "1") }

@@ -8,6 +8,9 @@
 require "../src/freebsd/casper"
 require "../src/freebsd/casper/fileargs"
 
+# Declared paths are opened with O_NOFOLLOW: a symlink is refused. Add
+# `follow_symlinks: true` only for links nobody else can write to, for
+# example /etc/localtime or a /etc/resolv.conf that is a link.
 FreeBSD::Casper.register_fileargs(
   ["/etc/hosts", "/etc/resolv.conf"],
   flags: LibC::O_RDONLY,
