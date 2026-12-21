@@ -5,7 +5,8 @@
 #
 # Modes (ARGV[0]): "crash" (web exits 3 on its first start, runs on the second),
 # "trap" (web violates the protocol on its first start), "clean" (web exits 0,
-# not restarted), "plain" (web runs, nothing fails).
+# not restarted), "plain" (web runs, nothing fails), "abuse" (main, as if
+# compromised, asks the spawner for restarts it must refuse).
 require "../../../src/freebsd/sandbox"
 
 FreeBSD::Privsep.service FixtureControl do
@@ -29,7 +30,7 @@ HANDLER = FixtureControlHandler.new
 FreeBSD::Sandbox.define do
   serves FixtureControl, with: -> { HANDLER }
 
-  process :web, restart: :on_failure, backoff: 50.milliseconds..200.milliseconds do
+  process :web, restart: :on_failure, backoff: 800.milliseconds..2.seconds do
     talks_to :main
     run do
       attempt = FreeBSD::Sandbox.main.hello(Process.pid.to_i64, FreeBSD::Capsicum.sandboxed?, FreeBSD::Privsep.process_name)
@@ -38,6 +39,11 @@ FreeBSD::Sandbox.define do
         LibC._exit(3)
       when {"trap", 1}
         FreeBSD::Sandbox.main.edge.call("nope", Bytes.empty)
+      when {"abuse", 1}
+        LibC._exit(3)
+      when {"abuse", 2}
+        sleep 200.milliseconds
+        LibC._exit(4)
       when {"clean", _}
         LibC._exit(0)
       end
@@ -58,6 +64,19 @@ when "crash", "trap"
   event = exits.receive
   puts "exit trapped=#{event.trapped} restart=#{!event.restart_in.nil?} code=#{event.status.try(&.exit_code)}"
   puts HANDLER.seen.receive
+when "abuse"
+  puts HANDLER.seen.receive
+  exits.receive
+  puts HANDLER.seen.receive # started again by the spawner, running now
+  ask = ->(label : String) do
+    FreeBSD::Privsep::Graph::Spawner.request(0)
+    puts "abuse #{label}: accepted"
+  rescue ex : FreeBSD::Privsep::Graph::SpawnRefusedError
+    puts "abuse #{label}: #{ex.message}"
+  end
+  ask.call("running")
+  exits.receive # it ended; the backoff has not passed
+  ask.call("too-soon")
 when "clean"
   puts HANDLER.seen.receive
   event = exits.receive

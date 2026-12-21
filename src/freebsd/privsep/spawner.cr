@@ -25,6 +25,13 @@ module FreeBSD::Privsep::Graph
   # A compromised main can therefore only restart the processes the
   # declaration lists, with the declared arguments, never run anything else.
   #
+  # The spawner does not trust main's restart policy either. It keeps its own
+  # process descriptor of every process it started and refuses a request while
+  # that process still runs (**one instance per entry**), and refuses one that
+  # comes sooner than the entry's lower `backoff:` bound after the previous
+  # start (**rate limit**). A compromised main can therefore neither pile up
+  # copies of a restartable process nor make the spawner fork in a loop.
+  #
   # It exits when main's socket reaches EOF, and it is itself a process
   # descriptor child of main, so the kernel ends it with main. The process
   # descriptors it hands out are main's alone: when main goes, every
@@ -33,9 +40,20 @@ module FreeBSD::Privsep::Graph
   class SpawnerGoneError < Error
   end
 
+  # Raised by `Spawner.request` when the spawner refused: the process still
+  # runs, or the backoff has not passed. Retry later.
+  class SpawnRefusedError < Error
+  end
+
   module Spawner
-    # One restartable process: name, index of its pair, side of the child.
-    alias Entry = {String, Int32, Int32}
+    # One restartable process: name, index of its pair, side of the child,
+    # shortest time in milliseconds between two starts.
+    alias Entry = {String, Int32, Int32, Int32}
+
+    # Reply status of the spawner.
+    STATUS_FAILED   = 1_u8
+    STATUS_RUNNING  = 2_u8
+    STATUS_TOO_SOON = 3_u8
 
     @@fd = -1
     @@lock : Mutex? = nil
@@ -85,6 +103,31 @@ module FreeBSD::Privsep::Graph
         control_data + ((sizeof(Int32) * count + align - 1) & ~(align - 1))
       end
 
+      # Monotonic milliseconds (+1, so that 0 can mean "never"). Raw libc: the
+      # runtime and its time constants do not exist in the spawner.
+      private def self.monotonic_ms : Int64
+        ts = uninitialized LibC::Timespec
+        LibC.clock_gettime(LibC::CLOCK_MONOTONIC, pointerof(ts))
+        ts.tv_sec.to_i64 * 1000_i64 + ts.tv_nsec.to_i64 // 1_000_000_i64 + 1_i64
+      end
+
+      # True when the process behind the process descriptor *fd* has exited
+      # (`EVFILT_PROCDESC`/`NOTE_EXIT`, polled without waiting).
+      private def self.exited?(fd : Int32) : Bool
+        kq = LibC.kqueue1(0)
+        return false if kq < 0
+        change = LibC::Kevent.new
+        change.ident = fd.to_u64
+        change.filter = LibPdfork::Kq::EVFILT_PROCDESC
+        change.flags = LibC::EV_ADD | LibC::EV_ONESHOT
+        change.fflags = LibPdfork::Kq::NOTE_EXIT
+        event = LibC::Kevent.new
+        now = LibC::Timespec.new
+        count = LibC.kevent(kq, pointerof(change), 1, pointerof(event), 1, pointerof(now))
+        LibC.close(kq)
+        count > 0
+      end
+
       # The spawner process: never returns.
       private def self.serve(fd : Int32, argc : Int32, argv : UInt8**, entries : Array(Entry)) : Int32
         path = ::Process.executable_path || String.new(argv[0])
@@ -101,6 +144,8 @@ module FreeBSD::Privsep::Graph
         LibC.sigemptyset(pointerof(empty))
         request = Bytes.new(1)
         reply = Bytes.new(1)
+        slots = Array(Int32).new(entries.size, -1)      # our process descriptor per entry
+        started = Array(Int64).new(entries.size, 0_i64) # monotonic ms of the last start, 0 = never
 
         loop do
           iov = LibC::Iovec.new(iov_base: request.to_unsafe.as(Void*), iov_len: 1)
@@ -117,7 +162,18 @@ module FreeBSD::Privsep::Graph
           index = request[0].to_i
           fds = [] of Int32
           reply[0] = 1_u8
-          if index < entries.size
+          now = monotonic_ms
+          if index >= entries.size
+            reply[0] = STATUS_FAILED
+          elsif slots[index] >= 0 && !exited?(slots[index])
+            reply[0] = STATUS_RUNNING
+          elsif started[index] != 0 && now - started[index] < entries[index][3]
+            reply[0] = STATUS_TOO_SOON
+          else
+            if slots[index] >= 0 # the previous instance ended: reap it
+              LibC.close(slots[index])
+              slots[index] = -1
+            end
             pair = uninitialized LibC::Int[2]
             if LibC.socketpair(LibC::AF_UNIX, LibC::SOCK_SEQPACKET | LibC::SOCK_CLOEXEC, 0, pair) == 0
               pd_fd = 0
@@ -134,6 +190,8 @@ module FreeBSD::Privsep::Graph
                 LibC._exit(127)
               elsif pid > 0
                 reply[0] = 0_u8
+                slots[index] = pd_fd # kept: main's copy does not decide whether it still runs
+                started[index] = now
                 fds << pd_fd << pair[0]
               end
               LibC.close(pair[1])
@@ -160,7 +218,8 @@ module FreeBSD::Privsep::Graph
             msg.msg_controllen = control.size
           end
           sent = LibC.sendmsg(fd, pointerof(msg), LibPrivsep::MSG_NOSIGNAL)
-          fds.each { |descriptor| LibC.close(descriptor) } # main has its own copies now
+          # main has its own copies now; ours of the process descriptor stays in its slot
+          fds.each { |descriptor| LibC.close(descriptor) unless descriptor == slots[index]? }
           LibC._exit(1) if sent < 0 && !Errno.value.eintr?
         end
         0
@@ -225,7 +284,11 @@ module FreeBSD::Privsep::Graph
               end
               if reply[0] != 0_u8 || fds.size != 2
                 fds.each { |descriptor| LibC.close(descriptor) }
-                raise Error.new("spawner could not start the process")
+                case reply[0]
+                when STATUS_RUNNING  then raise SpawnRefusedError.new("spawner refused: the process still runs")
+                when STATUS_TOO_SOON then raise SpawnRefusedError.new("spawner refused: restarted too soon")
+                else                      raise Error.new("spawner could not start the process")
+                end
               end
               Socket.set_blocking(fds[1], false)
               pid = ::LibC::PidT.new(0)

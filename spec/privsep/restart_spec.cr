@@ -73,6 +73,13 @@ describe "privsep restartable process" do
     end
   end
 
+  it_on_capsicum "makes the spawner refuse a restart while the process runs and before the backoff passed" do
+    status, output, err = run_restart("abuse")
+    status.exit_code.should eq(0), err
+    output.should contain("abuse running: spawner refused: the process still runs")
+    output.should contain("abuse too-soon: spawner refused: restarted too soon")
+  end
+
   it_on_capsicum "leaves no process behind" do
     run_restart("crash")
     sleep 300.milliseconds

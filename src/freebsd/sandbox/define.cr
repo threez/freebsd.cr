@@ -524,7 +524,7 @@ module FreeBSD::Sandbox
               {% for rn in rnames %}
                 {% for pair, pi in pairs %}
                   {% if (pair[0] == rn && pair[1] == "main") || (pair[1] == rn && pair[0] == "main") %}
-                    { {{ rn }}, {{ pi }}, {{ pair[0] == rn ? 0 : 1 }} },
+                    { {{ rn }}, {{ pi }}, {{ pair[0] == rn ? 0 : 1 }}, ({{ restarts[rn][1] }}).total_milliseconds.to_i },
                   {% end %}
                 {% end %}
               {% end %}
