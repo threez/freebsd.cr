@@ -4,7 +4,7 @@ Declare and run bhyve virtual machines from Crystal, and inspect the VMs
 the kernel knows about.
 
 ```crystal
-require "freebsd/bhyve"
+require "freebsd/bhyve/all"
 ```
 
 > **Platform:** FreeBSD only (`FreeBSD::Bhyve::SUPPORTED`). Running and
@@ -28,7 +28,7 @@ the kernel object, and the process running inside.
 ## Quick start
 
 ```crystal
-require "freebsd/bhyve"
+require "freebsd/bhyve/all"
 
 guest = FreeBSD::Bhyve.create "web" do
   cpus 2

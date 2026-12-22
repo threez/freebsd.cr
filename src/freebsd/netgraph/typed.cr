@@ -116,7 +116,7 @@ module FreeBSD::Netgraph
       begin
         add_filter(vid, hook)
         ifname = Netgraph.eiface_name(eiface)
-        FreeBSD::Net.interface(ifname).rename(name) if name && name != ifname
+        Netgraph.rename_interface(ifname, name) if name && name != ifname
         name || ifname
       rescue ex
         eiface.shutdown rescue nil

@@ -5,7 +5,7 @@
 #   truncate -s 20G /vm/test.img
 #   crystal run examples/bhyve/install.cr -- test /vm/test.img /iso/FreeBSD-15.1-RELEASE-amd64-disc1.iso
 #   then connect a VNC viewer to 127.0.0.1:5900
-require "../../src/freebsd/bhyve"
+require "../../src/freebsd/bhyve/all"
 
 name, disk, iso = ARGV[0]?, ARGV[1]?, ARGV[2]?
 abort "usage: install <name> <disk.img> [installer.iso]" unless name && disk

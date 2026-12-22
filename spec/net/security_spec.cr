@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/netgraph"
+require "../../src/freebsd/netgraph/all"
 require "../../src/freebsd/pf"
 
 # Hardening checks (THREAT.md NET-*): hostile input is refused before it

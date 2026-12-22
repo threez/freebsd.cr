@@ -3,7 +3,7 @@
 # must exist with `vnet`.
 #
 #   crystal run -D without_mt examples/netgraph/jail_switch.cr -- em0 web db
-require "../../src/freebsd/netgraph"
+require "../../src/freebsd/netgraph/all"
 require "../../src/freebsd/jail/all"
 
 uplink = ARGV[0]? || abort "usage: jail_switch <nic> <jail>…"

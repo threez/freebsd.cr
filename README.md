@@ -18,10 +18,10 @@ require "freebsd/jail"      # libjail — create, inspect and remove jails
 require "freebsd/zfs"       # libzfs — datasets, snapshots, send/receive and pools
 require "freebsd/pf"        # pf — firewall rules, tables and states
 require "freebsd/dummynet"  # dummynet(4) — traffic shaping: pipes, queues, schedulers
-require "freebsd/bhyve"     # libvmmapi + bhyve(8) — virtual machines
+require "freebsd/bhyve/all" # libvmmapi + bhyve(8) — virtual machines
 require "freebsd/net"       # rtnetlink — interfaces, bridges, epairs, vlans, routes, WireGuard
 require "freebsd/netlink"   # netlink(4) client used by net and pf
-require "freebsd/netgraph"  # libnetgraph — netgraph nodes, ng_bridge, eifaces
+require "freebsd/netgraph/all" # libnetgraph — netgraph nodes, ng_bridge, eifaces
 require "freebsd/rctl"      # rctl(2) — resource limits and usage (RACCT)
 require "freebsd/mount"     # nmount(2) — nullfs, tmpfs, devfs mounts; mount listing
 require "freebsd/devfs"     # devfs(8) rulesets — which devices a devfs mount shows

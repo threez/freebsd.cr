@@ -1,5 +1,5 @@
 require "../spec_helper"
-require "../../src/freebsd/bhyve"
+require "../../src/freebsd/bhyve/all"
 
 # Root (CI) runs load vmm.ko and start real guests; other runs check the
 # DSL against bhyve(8)'s own parser (`config.dump`, which works without
