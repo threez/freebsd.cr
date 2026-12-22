@@ -1,5 +1,6 @@
 require "./api"
 require "./policy"
+require "json"
 require "../../bhyve"
 require "../../bhyve/rctl"
 require "../../net"
@@ -53,7 +54,14 @@ module FreeBSD::Services::Bhyve
     def initialize(@policy : Policy = Policy.new)
       @guests = {} of String => Entry
       @lock = Mutex.new
-      adopt_running if @policy.adopt? && @policy.configured?
+      if @policy.configured?
+        if @policy.adopt?
+          adopt_running
+        else
+          reap_orphans
+          at_exit { stop_all_now }
+        end
+      end
     end
 
     def start(machine : Machine, seed : IO::FileDescriptor) : Nil
@@ -67,6 +75,7 @@ module FreeBSD::Services::Bhyve
       end
       begin
         copy_seed(machine.name, seed)
+        save_machine(machine)
         refuse_foreign(machine.name)
         destroy_leftover(machine.name)
         wait_for_disk(machine.name)
@@ -117,6 +126,7 @@ module FreeBSD::Services::Bhyve
       return if @lock.synchronize { @guests.has_key?(name) }
       ::FreeBSD::Bhyve.find(name).try { |machine| machine.destroy rescue nil }
       File.delete?(@policy.seed_path(name))
+      File.delete?(@policy.machine_path(name))
       nil
     end
 
@@ -235,11 +245,10 @@ module FreeBSD::Services::Bhyve
 
     # Runs the guest, starting it again when it reboots, until it stops for
     # good; reports the first start (or its failure) on *started*.
-    private def supervise(entry : Entry, spec : ::FreeBSD::Bhyve::Spec, started : Channel(Exception?)) : Nil
+    private def supervise(entry : Entry, spec : ::FreeBSD::Bhyve::Spec, started : Channel(Exception?), reuse : Bool = false) : Nil
       first = true
       reason = "failed: unknown"
       begin
-        reuse = false
         loop do
           guest = ::FreeBSD::Bhyve::Guest.launch(spec, Process::Redirect::Pipe, Process::Redirect::Close, 10.seconds, reuse: reuse)
           entry.guest = guest
@@ -309,12 +318,12 @@ module FreeBSD::Services::Bhyve
     end
 
     # Guests that run when the service starts: the VM is in `/dev/vmm`, the
-    # bhyve process carries the VM name as its last argument.
+    # bhyve process is titled `bhyve: <name>`.
     private def adopt_running : Nil
       processes = ::FreeBSD::Procstat.processes.select { |process| process.command == "bhyve" }
       ::FreeBSD::Bhyve.all.each do |machine|
         name = machine.name
-        next unless @policy.name.match(name).try { |found| found.begin == 0 && found.end == name.size }
+        next unless valid_name?(name)
         process = bhyve_process(name, processes) || next
         entry = Entry.new(name)
         entry.pid = process.pid.to_i64
@@ -325,16 +334,79 @@ module FreeBSD::Services::Bhyve
       log("adopt", "", ex)
     end
 
+    # Waits for the adopted process to end. A guest that rebooted leaves its
+    # VM in vmm(4) (`destroy_on_poweroff` removes it on a power off), so the
+    # guest is started again from the machine saved at `start` and from then on
+    # supervised like any other.
     private def watch_adopted(entry : Entry) : Nil
       while ::FreeBSD::Procstat.process?(entry.pid.to_i32)
         sleep 1.second
       end
-      ::FreeBSD::Bhyve.find(entry.name).try { |machine| machine.destroy rescue nil }
       entry.pid = 0_i64
+      if !entry.stop_requested? && ::FreeBSD::Bhyve.find(entry.name) && (spec = saved_spec(entry.name))
+        begin
+          supervise(entry, spec, Channel(Exception?).new(1), reuse: true)
+          return
+        rescue ex
+          log("restart adopted", entry.name, ex)
+        end
+      end
+      ::FreeBSD::Bhyve.find(entry.name).try { |machine| machine.destroy rescue nil }
       @lock.synchronize { @guests.delete(entry.name) }
       entry.done.close
       STDERR.puts "bhyve service: #{entry.name} stopped: adopted guest exited"
       emit_stopped(entry.name, "adopted guest exited")
+    end
+
+    private def valid_name?(name : String) : Bool
+      !!@policy.name.match(name).try { |found| found.begin == 0 && found.end == name.size }
+    end
+
+    # :nodoc:
+    def save_machine(machine : Machine) : Nil
+      File.write(@policy.machine_path(machine.name), {name: machine.name, cpus: machine.cpus, memory: machine.memory,
+                                                      mac: machine.mac, tap: machine.tap}.to_json, perm: 0o600)
+    rescue ex : IO::Error | File::Error
+      log("save_machine", machine.name, ex)
+    end
+
+    # The spec of a guest started by an earlier run of the service; nil when
+    # nothing was saved or it no longer passes the policy.
+    # :nodoc:
+    def saved_spec(name : String) : ::FreeBSD::Bhyve::Spec?
+      json = JSON.parse(File.read(@policy.machine_path(name)))
+      machine = Machine.new(json["name"].as_s, json["cpus"].as_i, json["memory"].as_s, json["mac"].as_s, json["tap"].as_s)
+      return unless machine.name == name
+      @policy.spec(machine, @policy.check!(machine), @policy.seed_path(name))
+    rescue
+      nil
+    end
+
+    # `lifecycle: :tied`: guests a killed service left behind are stopped.
+    private def reap_orphans : Nil
+      processes = ::FreeBSD::Procstat.processes.select { |process| process.command == "bhyve" }
+      ::FreeBSD::Bhyve.all.each do |machine|
+        name = machine.name
+        next unless valid_name?(name)
+        process = bhyve_process(name, processes)
+        machine.poweroff rescue nil
+        Process.signal(Signal::TERM, process.pid.to_i64) if process rescue nil
+        deadline = Time.instant + 10.seconds
+        while process && ::FreeBSD::Procstat.process?(process.pid.to_i32) && Time.instant < deadline
+          sleep 100.milliseconds
+        end
+        ::FreeBSD::Bhyve.find(name).try { |left| left.destroy rescue nil }
+        STDERR.puts "bhyve service: stopped #{name} left behind by an earlier run"
+      end
+    rescue ex
+      log("reap", "", ex)
+    end
+
+    # `lifecycle: :tied`, at exit: the guests end with the service.
+    private def stop_all_now : Nil
+      shutdown_all
+    rescue
+      nil
     end
 
     private def log(operation : String, name : String, ex : Exception) : Nil

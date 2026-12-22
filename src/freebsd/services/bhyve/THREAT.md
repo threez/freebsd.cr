@@ -18,6 +18,9 @@ The client is a less trusted manager that asks a root process to run guests. bhy
 - Failures log their details; the client sees `Failed(operation)` or a readable `Invalid` that quotes no client text (names are never echoed back).
 - Guests outlive the client edge by design; a compromised client can stop or start guests within the policy but cannot change what a guest is.
 
+- `:tied` stops every VM whose name matches the policy's pattern when the service starts: the pattern is the service's namespace, do not share it with guests of other tools.
+- The saved machine (`<seed_dir>/<name>.json`, 0600, root-only directory) is checked against the policy again before an adopted guest is restarted.
+
 ## Residual risks
 
 ### BHS-1 Disk contents and the seed are trusted by the guest, not by the host
@@ -28,4 +31,4 @@ The client is a less trusted manager that asks a root process to run guests. bhy
 ### BHS-2 Adoption relies on the bhyve command line
 - Severity: low
 - Status: accepted
-- Impact: adopted guests are found by `/dev/vmm/<name>` plus a `bhyve` process whose last argument is that name. A process that fakes both would be supervised as a guest (root needed).
+- Impact: adopted guests are found by `/dev/vmm/<name>` plus a `bhyve` process titled `bhyve: <name>` (or with that name as last argument). A process that fakes both would be supervised as a guest (root needed).

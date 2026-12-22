@@ -34,6 +34,14 @@ describe FreeBSD::Services::Bhyve do
       expect_raises(ArgumentError) { BSvc::Policy.new(cpus: 0..4) }
     end
 
+    it "has a lifecycle: adopt by default, tied on request, adopt: as the older spelling" do
+      bhyve_policy.lifecycle.should eq(BSvc::Policy::Lifecycle::Adopt)
+      bhyve_policy(lifecycle: :tied).lifecycle.should eq(BSvc::Policy::Lifecycle::Tied)
+      bhyve_policy(adopt: false).adopt?.should be_false
+      bhyve_policy(adopt: true).adopt?.should be_true
+      expect_raises(ArgumentError) { bhyve_policy(lifecycle: :nope) }
+    end
+
     it "parses sizes" do
       BSvc::Policy.parse_size?("2G").should eq(2_u64 << 30)
       BSvc::Policy.parse_size?("512m").should eq(512_u64 << 20)
@@ -121,6 +129,24 @@ describe FreeBSD::Services::Bhyve do
       ensure
         null.close
       end
+    end
+  end
+
+  it "saves a machine and rebuilds the guest's spec from it, refusing a mismatch" do
+    dir = File.join(Dir.tempdir, "crmach#{Random.rand(100_000)}")
+    Dir.mkdir(dir, 0o700)
+    begin
+      server = BSvc::Server.new(bhyve_policy(seed_dir: dir, lifecycle: :tied))
+      server.saved_spec("t1").should be_nil
+      server.save_machine(machine("t1", cpus: 3))
+      spec = server.saved_spec("t1").not_nil!
+      spec.name.should eq("t1")
+      spec.to_args(nil).join(" ").should contain("cpus=3")
+      server.saved_spec("t2").should be_nil
+      File.write(File.join(dir, "t2.json"), File.read(File.join(dir, "t1.json")))
+      server.saved_spec("t2").should be_nil
+    ensure
+      FileUtils.rm_rf(dir)
     end
   end
 
