@@ -238,6 +238,22 @@ module FreeBSD::Services::Zfs
       end
     end
 
+    def exists(name : String) : Bool
+      @policy.allow!(Policy::Op::List)
+      volume, short = name.includes?('@') ? @policy.split_snapshot!(name) : {@policy.dataset!(name), nil}
+      guarded("exists", name) do
+        kind = short ? ::FreeBSD::ZFS::Kind::Snapshot : ::FreeBSD::ZFS::Kind::Dataset
+        next false unless ::FreeBSD::ZFS.exists?(name, kind)
+        # Only what the service manages counts (a snapshot through its volume).
+        dataset = ::FreeBSD::ZFS.open(volume)
+        begin
+          managed?(dataset)
+        ensure
+          dataset.close
+        end
+      end
+    end
+
     def dependents(volume : String) : Hash(String, Array(String))
       @policy.allow!(Policy::Op::Dependents)
       volume = @policy.dataset!(volume)
@@ -332,17 +348,16 @@ module FreeBSD::Services::Zfs
     # outside the prefix).
     private def guarded(operation : String, name : String, busy : Bool = false, &)
       yield
-    rescue ex : ::FreeBSD::ZFS::NotFoundError
-      log(operation, name, ex)
+    rescue ::FreeBSD::ZFS::NotFoundError
+      # What only describes the client's request is not logged: a lookup
+      # that can fail is routine.
       raise Api::NotFound.new(name: name)
-    rescue ex : ::FreeBSD::ZFS::ExistsError
-      log(operation, name, ex)
+    rescue ::FreeBSD::ZFS::ExistsError
       raise busy ? Api::Busy.new(name: name) : Api::Exists.new(name: name)
     rescue ex : ::FreeBSD::ZFS::BusyError
       log(operation, name, ex)
       raise Api::Busy.new(name: name)
-    rescue ex : ::FreeBSD::ZFS::InvalidError | ::FreeBSD::ZFS::TypeMismatchError
-      log(operation, name, ex)
+    rescue ::FreeBSD::ZFS::InvalidError | ::FreeBSD::ZFS::TypeMismatchError
       raise Api::Invalid.new(reason: "rejected")
     rescue ex : ::FreeBSD::ZFS::Error
       log(operation, name, ex)

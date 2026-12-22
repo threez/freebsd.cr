@@ -1,0 +1,23 @@
+# services/pf: security notes
+
+Part of the library-wide [threat model and review](../../../../THREAT.md). Usage is in the [README](README.md). The wrapped code has its own notes in [pf/THREAT.md](../../pf/THREAT.md).
+
+## Threat
+
+The client controls forwards of a hypervisor's guests. A forward that points at the host, at another network or at a service port exposes the host or redirects traffic; rule text sent by a client would be a way to load any firewall rule.
+
+## Controls
+
+- Default deny: without an anchor every command is `Denied("unconfigured")`.
+- The wire carries typed values only (`Forward`: protocol, two numbers, an address). Rules are built by `Policy#definition` from the validated fields and the fixed rules of the policy; the address is parsed strictly (four decimal octets, no leading zeros) and printed from the checked text.
+- The anchor name, interfaces and network are operator configuration, validated at construction (`PF.check_anchor!` rules, interface names, a network with no host bits).
+- `max_forwards`, a reserved-port list with reasons, uniqueness per protocol, and an address check against the network, broadcast and gateway address.
+- One transaction at a time (a lock); the anchor is replaced atomically (`PF.load`), so a failed load changes nothing.
+- `prepare` writes the main rule set only when the file does not exist (a symlink counts as existing) and never changes an existing one; it reports whether the anchor is called.
+
+## Residual risks
+
+### PFS-1 Host ports a client may forward are everything not reserved
+- Severity: low
+- Status: accepted
+- Impact: the operator's `reserved_ports` must list every host service port the client must not shadow; ports not listed can be redirected to a guest.

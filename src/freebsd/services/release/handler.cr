@@ -5,6 +5,8 @@ module FreeBSD::Services::Release
   # `::FreeBSD::Release::Http` and `::FreeBSD::Release::Files`; the
   # download, resume, checksum and rename logic is theirs.
   #
+  # `file_mode:` (0o600 or 0o640) is the mode of a finished image.
+  #
   # **An empty configuration allows nothing**: no mirror, no version, no
   # branch, no bytes.
   #
@@ -31,6 +33,10 @@ module FreeBSD::Services::Release
     getter timeout : Time::Span
     getter deadline : Time::Span
     getter max_redirects : Int32
+    # Mode of a finished image: 0o600 (the default) or 0o640, so that the
+    # group of the download directory can read it. The `.part` file is 0o600
+    # either way.
+    getter file_mode : Int32
 
     # *mirrors*: base URLs (`https://host[:port][/path]`, nothing else: no
     # user info, query or fragment); the first is the default. Requests
@@ -42,7 +48,10 @@ module FreeBSD::Services::Release
     # to a whole download.
     def initialize(*, mirrors : Array(String) = [] of String, @versions : Regex? = nil,
                    branches : Array(String) = [] of String, @max_bytes : Int64 = 0_i64,
-                   @timeout : Time::Span = 30.seconds, @deadline : Time::Span = 1.hour, @max_redirects : Int32 = 4)
+                   @timeout : Time::Span = 30.seconds, @deadline : Time::Span = 1.hour, @max_redirects : Int32 = 4,
+                   file_mode : Int = 0o600)
+      raise ArgumentError.new("file_mode must be 0o600 or 0o640, not 0o#{file_mode.to_s(8)}") unless file_mode == 0o600 || file_mode == 0o640
+      @file_mode = file_mode.to_i32
       @mirrors = mirrors.map { |mirror| self.class.validate_mirror(mirror) }
       @branches = branches.dup
       @hosts = @mirrors.map { |mirror| self.class.host_key(URI.parse(mirror)) }
@@ -83,12 +92,20 @@ module FreeBSD::Services::Release
           max_redirects: @max_redirects, progress: progress, max_bytes: @max_bytes, deadline: @deadline,
           url_check: @url_check)
         begin
+          apply_mode(file)
           sha256 = expected.try(&.hex) || ::FreeBSD::Release::Checksum.of(file).hex
           FetchResult.new(image.file_name, file.info.size.to_u64, sha256)
         ensure
           file.close
         end
       end
+    end
+
+    # The mode of the finished image, set through the descriptor that was
+    # verified against the renamed inode (no name is followed).
+    private def apply_mode(file : IO::FileDescriptor) : Nil
+      return if @file_mode == 0o600
+      raise Api::DownloadFailed.new(status: 0) if LibC.fchmod(file.fd, @file_mode.to_u16) != 0
     end
 
     def verify(dir : IO::FileDescriptor, file_name : String, sha256 : String) : FetchResult

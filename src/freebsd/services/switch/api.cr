@@ -1,0 +1,35 @@
+require "../../privsep"
+require "../../nvlist"
+
+module FreeBSD::Services::Switch
+  # The API of the switch service (`FreeBSD::Services::Switch::Api`; its
+  # generated `Client` is the typed client): the bridge guests are attached
+  # to and the tap each guest owns. A tap belongs to an owner (a guest name)
+  # when its interface description is the policy's description of that owner;
+  # the description is the ownership marker, so the service never touches an
+  # interface it did not tag.
+  FreeBSD::Privsep.service Api do
+    # Loads the configured kernel modules and sysctls, creates the bridge
+    # with its address and brings it up. True when the bridge was created.
+    rpc prepare, returns: Bool, timeout: 1.minute
+    # *current* when that tap exists and carries *owner*'s description (it
+    # is put on the bridge if it is not a member), otherwise a new tap with
+    # that description, a member of the bridge. *current* may be empty.
+    rpc tap(owner : String, current : String), returns: String
+    # Destroys *tap* if it carries *owner*'s description; a missing tap is
+    # not an error.
+    rpc destroy_tap(owner : String, tap : String)
+    # Whether the bridge exists and is up.
+    rpc bridge_up, returns: Bool
+
+    # The service is not configured (no bridge), or the tap is not the
+    # owner's. *reason* is a fixed text.
+    error Denied, reason : String, benign: true
+    # A malformed owner or tap name. *reason* is a fixed text.
+    error Invalid, reason : String, benign: true
+    # `max_taps` would be exceeded.
+    error LimitExceeded, limit : String, benign: true
+    # Any other failure; the details stay in the service's log.
+    error Failed, operation : String
+  end
+end

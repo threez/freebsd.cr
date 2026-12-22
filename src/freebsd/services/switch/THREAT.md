@@ -1,0 +1,23 @@
+# services/switch: security notes
+
+Part of the library-wide [threat model and review](../../../../THREAT.md). Usage is in the [README](README.md).
+
+## Threat
+
+The client is a less trusted process (a guest manager) that asks a root process to create taps and a bridge. A tap name or owner that reaches `ifconfig`-level operations could destroy a host interface, attach a guest to another guest's tap or fill the machine with interfaces.
+
+## Controls
+
+- Default deny: without a bridge every command is `Denied("unconfigured")`.
+- Owner and tap names are validated as whole matches of the policy's patterns (and at most 64 / 15 bytes) before any interface is looked up; nothing from the client is used as a path, a command or a module name. Modules and sysctls are configured by the operator and checked as plain words.
+- Ownership by description: `destroy_tap` and the "keep `current`" branch of `tap` act only on an interface of kind `tap` whose description is exactly the owner's. Anything else is `Denied("not owned")` or replaced by a new tap.
+- `max_taps` bounds the interfaces the service creates (counted from the live system under a lock).
+- A tap that cannot join the bridge is destroyed again; failures log their details and the client only sees `Failed(operation)`.
+- Every request is serialised by one lock.
+
+## Residual risks
+
+### SWI-1 The description is not a secret
+- Severity: low
+- Status: accepted
+- Impact: anyone with root (or a process that can set interface descriptions) can tag an interface so that the service treats it as a guest's tap. That needs root already; the service never trusts the description for anything beyond the tap's own name.

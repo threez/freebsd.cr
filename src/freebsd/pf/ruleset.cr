@@ -97,6 +97,18 @@ module FreeBSD::PF
     false
   end
 
+  # True when the main rule set calls *anchor* (an `anchor`, `nat-anchor`,
+  # `rdr-anchor` or `binat-anchor` rule naming it, or `"anchor/*"`). Rules in
+  # an anchor nobody calls are loaded but never evaluated, so a program that
+  # owns an anchor can check this after loading it.
+  def self.anchor_called?(anchor : String) : Bool
+    check_anchor!(anchor)
+    rules("").any? do |rule|
+      call = rule.anchor_call
+      !call.nil? && (call == anchor || call == "#{anchor}/*")
+    end
+  end
+
   # Resets the counters of every rule.
   def self.clear_rule_counters : Nil
     ioctl("DIOCCLRRULECTRS", IOC::DIOCCLRRULECTRS, nil)

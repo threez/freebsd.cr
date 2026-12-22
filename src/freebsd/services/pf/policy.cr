@@ -1,0 +1,173 @@
+require "./api"
+
+module FreeBSD::Services::PF
+  # What the service may do: the anchor it owns, the guest network, the
+  # ports it must not forward, how many forwards may exist, and the fixed
+  # rules around them (written by this side, never by the client). Pure
+  # checks and rule generation, no I/O. The default `Policy.new` is not
+  # configured and denies everything.
+  class Policy
+    getter anchor : String?
+    getter uplink : String
+    getter bridge : String
+    getter network : String
+    getter gateway : String?
+    getter max_forwards : Int32
+    getter reserved_ports : Hash(Int32, String)
+    getter guest_ports : Hash(String, Array(Int32))
+    getter? nat_out : Bool
+    getter? icmp_to_host : Bool
+    getter? isolate_host : Bool
+    getter main_conf : String
+    getter network_base : UInt32
+    getter network_prefix : Int32
+
+    PROTOCOLS = {"tcp", "udp"}
+
+    # *anchor*: the anchor the service owns. *uplink*: the interface to the
+    # outside (NAT and `rdr` apply there), *bridge*: the guests' bridge,
+    # *network*: the guest network (`"10.77.0.0/24"`), *gateway*: the host
+    # address on the bridge (forwards may not point at it). *max_forwards*:
+    # how many forwards may exist. *reserved_ports*: host ports that may not
+    # be forwarded, with the reason ("used by DNS"). *guest_ports*: what
+    # guests may reach on the host (`{"tcp" => [53], "udp" => [53, 67, 123]}`)
+    # when *isolate_host* blocks the rest. *nat_out*: NAT for the network
+    # (`nat on uplink`), *icmp_to_host*: guests may ping the host.
+    # *main_conf*: the main rule set file `prepare` writes when it is missing.
+    def initialize(@anchor : String? = nil, @uplink : String = "", @bridge : String = "", @network : String = "",
+                   @gateway : String? = nil, @max_forwards : Int32 = 0,
+                   @reserved_ports : Hash(Int32, String) = {} of Int32 => String,
+                   @guest_ports : Hash(String, Array(Int32)) = {} of String => Array(Int32),
+                   @nat_out : Bool = false, @icmp_to_host : Bool = false, @isolate_host : Bool = false,
+                   @main_conf : String = "/etc/pf.conf")
+      @network_base = 0_u32
+      @network_prefix = 0
+      if anchor = @anchor
+        raise ArgumentError.new("invalid anchor #{anchor.inspect}") unless anchor.matches?(/\A[A-Za-z0-9_\-]+(\/[A-Za-z0-9_\-]+)*\z/)
+        [@uplink, @bridge].each { |name| raise ArgumentError.new("invalid interface #{name.inspect}") unless name.matches?(/\A[A-Za-z][A-Za-z0-9_]{0,14}\z/) }
+        base, prefix = Policy.parse_network(@network) || raise ArgumentError.new("invalid network #{@network.inspect}")
+        @network_base = base
+        @network_prefix = prefix
+        if gateway = @gateway
+          addr = Policy.parse_ipv4(gateway) || raise ArgumentError.new("invalid gateway #{gateway.inspect}")
+          raise ArgumentError.new("gateway is outside the network") unless inside?(addr)
+        end
+      end
+      raise ArgumentError.new("negative max_forwards") if @max_forwards < 0
+      @guest_ports.each do |proto, ports|
+        raise ArgumentError.new("guest_ports protocol #{proto.inspect}") unless PROTOCOLS.includes?(proto)
+        ports.each { |port| raise ArgumentError.new("invalid guest port #{port}") unless 1 <= port <= 65535 }
+      end
+      @reserved_ports.each { |port, _| raise ArgumentError.new("invalid reserved port #{port}") unless 1 <= port <= 65535 }
+    end
+
+    # The anchor, `Denied("unconfigured")` without one.
+    def anchor! : String
+      @anchor || raise Api::Denied.new(reason: "unconfigured")
+    end
+
+    # `"a.b.c.d"` as a number, nil for anything else.
+    def self.parse_ipv4(text : String) : UInt32?
+      parts = text.split('.', remove_empty: false)
+      return unless parts.size == 4
+      value = 0_u32
+      parts.each do |part|
+        return unless part.matches?(/\A(0|[1-9][0-9]{0,2})\z/)
+        octet = part.to_i
+        return if octet > 255
+        value = (value << 8) | octet.to_u32
+      end
+      value
+    end
+
+    # `"a.b.c.d/n"` as the network base and prefix, nil unless valid (host
+    # bits set is invalid).
+    def self.parse_network(text : String) : {UInt32, Int32}?
+      address, _, prefix_text = text.partition('/')
+      return unless prefix_text.matches?(/\A[0-9]{1,2}\z/)
+      prefix = prefix_text.to_i
+      return unless 8 <= prefix <= 30
+      base = parse_ipv4(address) || return
+      mask = ~0_u32 << (32 - prefix)
+      return unless base & ~mask == 0
+      {base, prefix}
+    end
+
+    def mask : UInt32
+      ~0_u32 << (32 - @network_prefix)
+    end
+
+    # True when *address* (a number) is inside the guest network.
+    def inside?(address : UInt32) : Bool
+      (address & mask) == @network_base
+    end
+
+    # The forwards, checked: protocol, ports, address inside the network and
+    # not its network, broadcast or gateway address, no reserved or
+    # duplicated host port, at most `max_forwards`. Returns them unchanged.
+    def check!(forwards : Array(Forward)) : Array(Forward)
+      anchor!
+      raise Api::LimitExceeded.new(limit: "forwards") if forwards.size > @max_forwards
+      seen = Set({String, Int32}).new
+      broadcast = @network_base | ~mask
+      gateway = @gateway.try { |text| Policy.parse_ipv4(text) }
+      forwards.each do |forward|
+        raise Api::Invalid.new(reason: "protocol must be tcp or udp") unless PROTOCOLS.includes?(forward.proto)
+        raise Api::Invalid.new(reason: "host port #{forward.host_port} is out of range (1..65535)") unless 1 <= forward.host_port <= 65535
+        raise Api::Invalid.new(reason: "port #{forward.port} is out of range (1..65535)") unless 1 <= forward.port <= 65535
+        if reason = @reserved_ports[forward.host_port]?
+          raise Api::Invalid.new(reason: "host port #{forward.host_port} is #{reason}")
+        end
+        raise Api::Invalid.new(reason: "host port #{forward.host_port}/#{forward.proto} is forwarded twice") unless seen.add?({forward.proto, forward.host_port})
+        address = Policy.parse_ipv4(forward.address)
+        raise Api::Invalid.new(reason: "address is not an IPv4 address") unless address
+        raise Api::Invalid.new(reason: "address is outside the guest network #{@network}") unless inside?(address)
+        raise Api::Invalid.new(reason: "address is the network address") if address == @network_base
+        raise Api::Invalid.new(reason: "address is the broadcast address") if address == broadcast
+        raise Api::Invalid.new(reason: "address is the gateway") if address == gateway
+      end
+      forwards
+    end
+
+    # The anchor's rules: NAT out, one `rdr` per (checked) forward, and the
+    # fixed filter rules on the bridge.
+    def definition(forwards : Array(Forward)) : ::FreeBSD::PF::Definition
+      policy = self
+      ::FreeBSD::PF.ruleset do
+        nat on: policy.uplink, family: :inet, from: policy.network, nat_to: "(#{policy.uplink})" if policy.nat_out?
+        forwards.each do |forward|
+          rdr on: policy.uplink, proto: forward.proto, to: "(#{policy.uplink})", port: forward.host_port,
+            rdr_to: forward.address, rdr_port: forward.port
+        end
+        if policy.isolate_host?
+          policy.guest_ports.each do |proto, ports|
+            pass :in, quick: true, on: policy.bridge, proto: proto, to: "(#{policy.bridge})", port: ports unless ports.empty?
+          end
+          pass :in, quick: true, on: policy.bridge, family: :inet, proto: :icmp, to: "(#{policy.bridge})" if policy.icmp_to_host?
+          block :in, quick: true, on: policy.bridge, to: "(#{policy.bridge})"
+          block :in, quick: true, on: policy.bridge, to: "(#{policy.uplink})"
+        end
+        pass :in, on: policy.bridge
+        pass :out, on: policy.bridge
+      end
+    end
+
+    # The main rule set the service writes when there is none: pass loopback
+    # and call the anchor.
+    def main_definition : ::FreeBSD::PF::Definition
+      name = anchor!
+      ::FreeBSD::PF.ruleset do
+        nat_anchor name
+        rdr_anchor name
+        pass quick: true, on: "lo0"
+        anchor name
+      end
+    end
+
+    # `main_definition` as pf.conf text.
+    def main_conf_text : String
+      name = anchor!
+      "set skip on lo0\nnat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
+    end
+  end
+end

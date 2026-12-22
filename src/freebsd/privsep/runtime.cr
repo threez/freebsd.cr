@@ -101,6 +101,12 @@ module FreeBSD::Privsep
 end
 
 module FreeBSD::Privsep
+  # A copy of the descriptor *fd* (`dup(2)`, close-on-exec) that outlives the
+  # handler call a received descriptor is closed after. The caller owns it.
+  def self.keep_fd(fd : Int32) : Int32
+    dup_fd(fd)
+  end
+
   # Duplicate `fd` (close-on-exec). Used to hand the edge its own copy of a
   # descriptor so the caller's copy stays untouched by rights limiting and
   # closing.

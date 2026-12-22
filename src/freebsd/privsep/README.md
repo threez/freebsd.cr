@@ -424,7 +424,18 @@ kms.sign("k1", data)
 ```
 
 Without a supervisor, a trap logs and `_exit(70)`s the process; override with
-`Privsep.on_trap { |event| … }` / `Privsep.on_peer_gone { |event| … }`.
+`Privsep.on_trap { |event| … }` / `Privsep.on_peer_gone { |event| … }`. These
+apply to graph edges (and are what a graph child's supervisor installs: any
+lost peer ends the process). An edge from `Daemon.connect` /
+`Api::Client.connect` is outside that rule: the program opened it and can open
+it again, so when the daemon goes away or breaks the protocol the edge is closed
+(`Edge#on_close` runs, pending and later calls raise `PeerGoneError`) and the
+process keeps running. Use `Edge#on_peer_gone` / `#on_trap` on the edge to
+replace the log line.
+
+A received descriptor is closed by privsep when the handler returns; a handler
+that keeps one (a capture, a long-lived connection) must keep its own copy
+(`Privsep.keep_fd(fd)`, a `dup(2)` with close-on-exec).
 
 ## Wire format
 

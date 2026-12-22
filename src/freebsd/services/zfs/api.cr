@@ -83,6 +83,9 @@ module FreeBSD::Services::Zfs
     rpc adopt(name : String)
     # Volumes at and below *prefix* (empty: the configured prefix).
     rpc list(prefix : String), returns: Array(Entry)
+    # True when *name* (a volume or `volume@snapshot`) exists and is managed
+    # by the service; a lookup that cannot fail, and is not logged.
+    rpc exists(name : String), returns: Bool
     # Snapshots of *volume* that have clones: snapshot name to clone names.
     rpc dependents(volume : String), returns: Hash(String, Array(String))
 

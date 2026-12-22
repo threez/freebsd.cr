@@ -26,6 +26,10 @@ require "freebsd/services/archive"
 | [`unbound`](unbound/README.md) | controls local-unbound: local zones and records, persisting a zone to `conf.d` | Capsicum, control socket and `conf.d` as descriptors | suffix, type, TTL and count limits |
 | [`zfs`](zfs/README.md) | ZFS volume templates, clones and snapshots below a prefix | `sandbox false` (needs `/dev/zfs`, root) | policy with a prefix and size limits |
 | [`pkg`](pkg/README.md) | installs packages from an allow-list | `sandbox false` (libpkg and package scripts, root) | names, repositories and limits in a policy |
+| [`switch`](switch/README.md) | a bridge and one tap per guest, owned by interface description | `sandbox false` (root: kldload, sysctl, interfaces) | owner and tap patterns, tap limit |
+| [`pf`](pf/README.md) | port forwards of guests in one pf anchor, typed rules only | `sandbox false` (root, `/dev/pf`) | network, reserved ports, forward limit |
+| [`console`](console/README.md) | captures guest serial consoles: ring buffer, log, events, typing, login | Capsicum, descriptors only | history, console and typing limits |
+| [`bhyve`](bhyve/README.md) | runs bhyve guests: builds the spec itself, checks the tap, supervises, rctl | `sandbox false` (root: vmm, nmdm, rctl, zvols) | name, CPU, memory, guest and seed limits |
 | [`sqlite`](sqlite/README.md) | a SQLite database (WAL mode) in its own process | Capsicum, database directory as a descriptor | one session per client, migrations, allowed statements only |
 
 Every service **denies everything** until its handler is given allow-lists
