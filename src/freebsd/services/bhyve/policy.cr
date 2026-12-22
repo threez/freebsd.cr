@@ -24,7 +24,22 @@ module FreeBSD::Services::Bhyve
     getter? rtc_utc : Bool
     getter? rctl : Bool
     getter shutdown_timeout : Time::Span
-    getter? adopt : Bool
+    getter lifecycle : Lifecycle
+
+    # What happens to the guests when the service itself stops.
+    enum Lifecycle
+      # The guests end with the service: `Server` stops them at exit and a
+      # restarted service stops those a killed one left behind.
+      Tied
+      # The guests keep running; a restarted service finds them again, and
+      # supervises them (a reboot starts the guest again).
+      Adopt
+    end
+
+    # True when guests that run at start are taken over.
+    def adopt? : Bool
+      @lifecycle.adopt?
+    end
 
     SIZE_UNITS = {'K' => 1_u64 << 10, 'M' => 1_u64 << 20, 'G' => 1_u64 << 30, 'T' => 1_u64 << 40}
     MAC        = /\A([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\z/
@@ -41,16 +56,23 @@ module FreeBSD::Services::Bhyve
     # largest seed image in bytes; *seed_dir*: a root-only directory for the
     # seed copies. *uefi*, *yield_idle* (`vmexit_on_hlt`/`pause`), *rtc_utc*.
     # *rctl*: limit the bhyve process (memoryuse = RAM + 1 GiB, nthr, openfiles,
-    # pcpu = 100 per vCPU). *adopt*: take over guests that run when the service
-    # starts.
+    # pcpu = 100 per vCPU). *lifecycle*: `:adopt` (default) or `:tied`, see
+    # `Lifecycle`; *adopt* is the older spelling (`true` is `:adopt`, `false` is
+    # `:tied`).
     def initialize(@name : Regex = /\A\z/, @disk : Proc(String, String)? = nil, @bridge : String = "",
                    @tap_description_prefix : String = "", @cpus : Range(Int32, Int32) = 1..1,
                    memory_min : String = "128M", memory_max : String = "128M", @max_guests : Int32 = 0,
                    @max_seed : Int64 = 16_i64 << 20, @seed_dir : String = "", @uefi : Bool = true,
                    @yield_idle : Bool = true, @rtc_utc : Bool = true, @rctl : Bool = true,
-                   @shutdown_timeout : Time::Span = 60.seconds, @adopt : Bool = false)
+                   @shutdown_timeout : Time::Span = 60.seconds, lifecycle : Lifecycle | Symbol = Lifecycle::Adopt, adopt : Bool? = nil)
+      lifecycle = Lifecycle.parse(lifecycle.to_s) if lifecycle.is_a?(Symbol)
+      @lifecycle = adopt.nil? ? lifecycle : (adopt ? Lifecycle::Adopt : Lifecycle::Tied)
       @memory_min = Policy.parse_size?(memory_min) || raise ArgumentError.new("invalid memory_min #{memory_min.inspect}")
       @memory_max = Policy.parse_size?(memory_max) || raise ArgumentError.new("invalid memory_max #{memory_max.inspect}")
+      validate!
+    end
+
+    private def validate! : Nil
       raise ArgumentError.new("memory_min is larger than memory_max") if @memory_min > @memory_max
       raise ArgumentError.new("cpus must start at 1") if @cpus.begin < 1 || @cpus.end < @cpus.begin
       raise ArgumentError.new("negative max_guests") if @max_guests < 0
@@ -95,6 +117,12 @@ module FreeBSD::Services::Bhyve
     # The description *name*'s tap must carry.
     def description(name : String) : String
       "#{@tap_description_prefix}#{name}"
+    end
+
+    # Where the service keeps a guest's machine (to start it again after a
+    # restart of the service).
+    def machine_path(name : String) : String
+      File.join(@seed_dir, "#{name}.json")
     end
 
     def seed_path(name : String) : String

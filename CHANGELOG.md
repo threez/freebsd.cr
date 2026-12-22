@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.16] - 2026-12-22
+
+### Added
+
+- `Services::Bhyve::Policy` `lifecycle: :adopt | :tied` (`adopt:` still works).
+  `:adopt` (default) supervises adopted guests like started ones: one that
+  reboots is started again (the machine is saved next to the seed). `:tied`
+  stops the guests with the service, and stops those a killed service left
+  behind at the next start.
+
 ## [15.2.15] - 2026-12-22
 
 ### Fixed
