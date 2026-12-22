@@ -22,7 +22,7 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 - `policy.cr` the default `Policy.new` has no prefix, no operations and zero limits: every rpc raises `Denied`.
 - `handler.cr` every rpc calls `Policy` first; a denial never reaches libzfs (shown by `server_spec.cr`, which runs without a pool).
 - `handler.cr` `destroy`, `grow`, `snapshot` and `clone` need the local user property `freebsd.cr:managed=zfs-service` on the volume; `clone` also needs `freebsd.cr:template`. Only volumes are opened (`Denied("kind")` for filesystems).
-- `handler.cr` the service never mounts, sends, receives, rolls back, promotes or renames; `destroy` is the only removal and fails with `Busy` while clones exist (it never calls `release_dependents`).
+- `handler.cr` the service never mounts, sends, receives or renames; `destroy` fails with `Busy` while clones exist (it never calls `release_dependents`). Rollback (always with the newer snapshots destroyed), promote and deferred destroy exist only behind their own `Policy::Op`, on managed volumes below the prefix (a promote also needs a managed origin volume below the prefix); `Adopt` lets its caller mark any volume below the prefix as managed and is off in every preset.
 - `handler.cr` the image descriptor is read through `IO::Sized` (at most the volume size) and must be a file, pipe or socket; the zvol device is opened by the service from the validated name.
 - `handler.cr` mutating requests are serialised by a mutex so the dataset-count check and the create are not interleaved.
 - `handler.cr` libzfs errors are mapped to the declared errors; the message goes to stderr only.

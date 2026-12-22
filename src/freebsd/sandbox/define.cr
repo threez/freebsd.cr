@@ -282,13 +282,21 @@ module FreeBSD::Sandbox
     # pairs: one socketpair per unordered pair of talking processes, plus
     # main <-> every child (the supervision channel). {a, b, limits}
     {% pairs = [] of Nil %}
+    # dyns: edges between a `restart:` process and a process that is not main;
+    # made at runtime (main hands the sockets over), not at startup. {a, b, limits}
+    {% dyns = [] of Nil %}
     {% for c in calls %}
+      {% dynamic = c[0] != "main" && c[1] != "main" && (restarts[c[0]] || restarts[c[1]]) %}
+      {% if dynamic && restarts[c[0]] && restarts[c[1]] %}
+        {% raise "processes #{c[0].id} and #{c[1].id}: two `restart:` processes cannot talk to each other (each one's edges are re-created on its own restart)" %}
+      {% end %}
+      {% target = dynamic ? dyns : pairs %}
       {% found = false %}
-      {% for p in pairs %}{% if (p[0] == c[0] && p[1] == c[1]) || (p[0] == c[1] && p[1] == c[0]) %}{% found = true %}{% end %}{% end %}
+      {% for p in target %}{% if (p[0] == c[0] && p[1] == c[1]) || (p[0] == c[1] && p[1] == c[0]) %}{% found = true %}{% end %}{% end %}
       {% unless found %}
         {% lim = c[2] %}
         {% for c2 in calls %}{% if lim == nil && ((c2[0] == c[0] && c2[1] == c[1]) || (c2[0] == c[1] && c2[1] == c[0])) %}{% lim = c2[2] %}{% end %}{% end %}
-        {% pairs << {c[0], c[1], lim} %}
+        {% target << {c[0], c[1], lim} %}
       {% end %}
     {% end %}
     {% for n in names %}
@@ -296,13 +304,6 @@ module FreeBSD::Sandbox
         {% found = false %}
         {% for p in pairs %}{% if (p[0] == "main" && p[1] == n) || (p[1] == "main" && p[0] == n) %}{% found = true %}{% end %}{% end %}
         {% pairs << {"main", n, nil} unless found %}
-      {% end %}
-    {% end %}
-    {% for r, rspec in restarts %}
-      {% for pair in pairs %}
-        {% if (pair[0] == r && pair[1] != "main") || (pair[1] == r && pair[0] != "main") %}
-          {% raise "process #{r.id}: a `restart:` process may only talk to main (its edges are re-created on every restart)" %}
-        {% end %}
       {% end %}
     {% end %}
     {% callees = [] of Nil %}
@@ -756,6 +757,42 @@ module FreeBSD::Sandbox
               {% end %}
             {% end %}
           {% end %}
+          # Edges to/from a `restart:` process that are made at runtime: main
+          # hands the socket over each time the restartable side starts.
+          {% dyn_count = 0 %}
+          {% for pair in dyns %}
+            {% if pair[0] == sname || pair[1] == sname %}
+              {% dyn_count = dyn_count + 1 %}
+              {% other = pair[0] == sname ? pair[1] : pair[0] %}
+              {% s_calls = calls.any? { |call| call[0] == sname && call[1] == other } %}
+              {% o_calls = calls.any? { |call| call[0] == other && call[1] == sname } %}
+              ::FreeBSD::Privsep::Graph.register_dynamic({{ other }}, ->(__sock : ::UNIXSocket) {
+                __e = ::FreeBSD::Privsep::Edge.new(__sock, peer: {{ other }}, local: {{ sname }},
+                  limits: ::FreeBSD::Privsep::Limits.new({% if pair[2] %}**{{ pair[2] }}{% end %}))
+                {% if o_calls %}
+                  {% if per_edge %}
+                    __e.serve(({{ serves[sname][1] }}).call(__e))
+                  {% else %}
+                    __e.serve(__privsep_handler)
+                  {% end %}
+                {% end %}
+                {% if s_calls %}
+                  ::FreeBSD::Sandbox.__connect_peer_{{ other.id }}(__e)
+                {% end %}
+                {% unless restarts[sname] %}
+                  # The peer is restartable: its end going away is routine,
+                  # this process keeps running and takes the next edge.
+                  __e.on_peer_gone { |__ev| STDERR.puts "privsep[{{ sname.id }}]: edge to {{ other.id }} ended (#{__ev.reason}); waiting for its next start" }
+                  __e.on_trap { |__ev| STDERR.puts "privsep[{{ sname.id }}]: edge to {{ other.id }} closed (#{__ev.kind.to_s.downcase}): #{__ev.reason}" }
+                {% end %}
+                __e.start
+                nil
+              })
+            {% end %}
+          {% end %}
+          {% if restarts[sname] %}
+            ::FreeBSD::Privsep::Graph.expect_dynamic({{ dyn_count }})
+          {% end %}
           {% if sname == "main" %}
             {% if directives.any? { |e| e.is_a?(Call) && e.name == "audit_helper" } %}
               ::FreeBSD::Privsep::Graph.on_audit do |__event|
@@ -771,6 +808,18 @@ module FreeBSD::Sandbox
             ::FreeBSD::Privsep::Graph.supervise_child(__privsep_control.first)
           {% end %}
           __privsep_edges.each(&.start)
+          {% if sname == "main" %}
+            {% for rn in rnames %}
+              {% dpeers = [] of Nil %}
+              {% for pair in dyns %}{% if pair[0] == rn %}{% dpeers << pair[1] %}{% elsif pair[1] == rn %}{% dpeers << pair[0] %}{% end %}{% end %}
+              {% unless dpeers.empty? %}
+                ::FreeBSD::Privsep::Graph.declare_dynamic({{ rn }}, {{ dpeers }} of String)
+              {% end %}
+            {% end %}
+            ::FreeBSD::Privsep::Graph.connect_all_dynamic
+          {% elsif restarts[sname] %}
+            ::FreeBSD::Privsep::Graph.await_dynamic
+          {% end %}
           {% if is_child %}
             {% if runs[sname] %}
               {{ runs[sname].body }}

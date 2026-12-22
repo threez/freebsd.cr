@@ -28,6 +28,13 @@ private def each_rpc(client : ZSvcApi::Client, name : String = "tank/vm/a", &)
     yield "destroy", -> { client.destroy(name) }
     yield "list", -> { client.list("") }
     yield "dependents", -> { client.dependents(name) }
+    yield "rollback", -> { client.rollback(name, "s") }
+    yield "promote", -> { client.promote(name) }
+    yield "destroy_deferred", -> { client.destroy_deferred("#{name}@s") }
+    yield "clone_snapshot", -> { client.clone_snapshot("#{name}@s", "tank/vm/b", "") }
+    yield "snapshots", -> { client.snapshots(name) }
+    yield "usage", -> { client.usage("") }
+    yield "adopt", -> { client.adopt(name) }
   ensure
     null.close
   end
@@ -43,7 +50,7 @@ describe FreeBSD::Services::Zfs::Server do
         ex.reason.should eq("unconfigured")
         count += 1
       end
-      count.should eq(9)
+      count.should eq(16)
       traps.none?.should be_true
     end
   end
@@ -86,6 +93,27 @@ describe FreeBSD::Services::Zfs::Server do
       expect_raises(ZSvcApi::Denied) { client.rollback_blockers("tank/other/a", "s") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Denied) { client.grow("tank/other/a", "1G") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Denied) { client.create_template("tank/other/a", "1G", "golden") }.reason.should eq("prefix")
+    end
+  end
+
+  it_on_capsicum "keeps the snapshot operations off unless a policy enables them" do
+    with_trap_capture do |_traps|
+      # ALL_OPERATIONS is the first release's set and stays that
+      client = zfs_client(configured)
+      expect_raises(ZSvcApi::Denied) { client.rollback("tank/vm/a", "s") }.reason.should eq("operation")
+      expect_raises(ZSvcApi::Denied) { client.adopt("tank/vm/a") }.reason.should eq("operation")
+      # SNAPSHOT_OPERATIONS does not include Adopt
+      client = zfs_client(configured(ZSvc::Policy::SNAPSHOT_OPERATIONS))
+      expect_raises(ZSvcApi::Denied) { client.adopt("tank/vm/a") }.reason.should eq("operation")
+      expect_raises(ZSvcApi::Denied) { client.promote("tank/other/a") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.rollback("tank/other/a", "s") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.destroy_deferred("tank/other/a@s") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.clone_snapshot("tank/other/a@s", "tank/vm/b", "") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.clone_snapshot("tank/vm/a@s", "tank/other/b", "") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.snapshots("tank/other/a") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.usage("tank/other") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Invalid) { client.destroy_deferred("tank/vm/a") }.reason.should eq("snapshot name")
+      expect_raises(ZSvcApi::LimitExceeded) { client.clone_snapshot("tank/vm/a@s", "tank/vm/b", "11G") }.limit.should eq("volume_size")
     end
   end
 

@@ -247,7 +247,17 @@ FreeBSD::Privsep::Graph.on_exit { |event| log "#{event.process} ended, restart i
   raises `Privsep::PeerRestartingError` (a `PeerGoneError`) while the process
   is down; retry later. A child's client of main needs nothing: the new process
   connects afresh.
-- A restartable process talks to main only (checked when compiling).
+- A restartable process may `talks_to` (and be called by) processes that are not
+  restartable. Those edges are made at runtime: on every start main creates a
+  socket pair per peer and hands one end to the peer and one to the new
+  process over their supervision channels. The peer keeps running when the old
+  edge ends (its handler serves the new edge; `on_edge_closed` fires for the
+  old one), the restartable process waits for all its edges before its `run`
+  block (or `serves` loop) starts, and a client of it in another process is
+  rebound to the new edge. Two restartable processes cannot talk to each other
+  (checked when compiling). A protocol violation on such an edge closes it
+  without stopping the group; the restartable side then exits and is started
+  again.
 - `bind` and every other directive take any Crystal expression: they run in the
   child, as root, before `user` and `cap_enter`, so a config file readable by
   root only works. Exceptions raised there end the process; with `restart:` it

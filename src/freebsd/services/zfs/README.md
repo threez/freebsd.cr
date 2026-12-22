@@ -38,6 +38,13 @@ size strings (`"20G"`, `"512M"`, `"4096"`).
 | `destroy` | `name` (volume or `volume@snap`) | `nil` | Destroys a managed volume (with its snapshots), or one snapshot |
 | `list` | `prefix` (`""` = the configured prefix) | `Array(Entry)` | Volumes and filesystems at and below the prefix; `managed` is the marker |
 | `dependents` | `volume` | `Hash(String, Array(String))` | snapshot name to clone names, for snapshots that have clones |
+| `rollback` | `volume`, `snapshot` | `nil` | `zfs rollback -r` of a managed volume: newer snapshots are destroyed (`Busy` when one has clones) |
+| `promote` | `volume` | `nil` | `zfs promote` of a managed clone whose origin volume is managed and below the prefix |
+| `destroy_deferred` | `snapshot` (`volume@name`) | `nil` | `zfs destroy -d`: a snapshot clones still need goes with the last clone |
+| `clone_snapshot` | `snapshot` (`volume@name`), `target`, `size` | `nil` | Clone of any snapshot of a managed volume (not only a golden one), grown, device ready |
+| `snapshots` | `volume` | `Array(SnapshotInfo)` | `name`, `created`, `used`, `referenced`, `clones` (inside the prefix), `defer_destroy`, `managed` |
+| `usage` | `name` (`""` = the pool of the prefix) | `Usage` | `used`, `referenced`, `available` of a dataset at or below the prefix, or of the pool |
+| `adopt` | `name` | `nil` | Sets the managed marker on an existing volume below the prefix |
 
 `create_template` and `create_template_from` are two commands because the
 `Privsep.service` DSL has no optional descriptor argument. The descriptor is
@@ -59,13 +66,20 @@ stderr only.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `prefix` | none | Datasets must be **strictly below** it (component-wise: `tank/vmx` is not below `tank/vm`). None: everything denied |
-| `operations` | none | `CreateTemplate`, `Clone`, `Snapshot`, `RollbackBlockers`, `Grow`, `Destroy`, `List`, `Dependents` |
+| `operations` | none | `CreateTemplate`, `Clone`, `Snapshot`, `RollbackBlockers`, `Grow`, `Destroy`, `List`, `Dependents`, and for snapshot handling `Rollback`, `Promote`, `DeferredDestroy`, `CloneSnapshot`, `Snapshots`, `Usage`, `Adopt` |
 | `max_volume_size` | 0 | Largest volume (create, clone, grow); 0 denies sizing |
 | `max_datasets` | 0 | Volumes and snapshots below the prefix, counted before every create, clone and snapshot |
 
+`Policy::ALL_OPERATIONS` is the original eight operations and stays that;
+`Policy::SNAPSHOT_OPERATIONS` is `Rollback`, `Promote`, `DeferredDestroy`,
+`CloneSnapshot`, `Snapshots` and `Usage` (what a VM manager with snapshots
+needs). `Adopt` is in neither: whoever may call it can claim any volume below
+the prefix, so enable it by name, for a setup step.
+
 Fixed by design, not configurable: only volumes are handled (a filesystem is
-`Denied("kind")`); nothing is ever mounted, sent, received, rolled back,
-promoted or renamed; no `recursive` or `force` options exist.
+`Denied("kind")`); nothing is ever mounted, sent, received or renamed; no
+`recursive` or `force` options exist (a rollback always destroys the newer
+snapshots, as `zfs rollback -r`).
 
 Names are validated before libzfs is touched (`Policy`, pure and unit
 tested): a dataset path is components of `[A-Za-z0-9_.:-]` (first character a
@@ -77,9 +91,10 @@ or NUL, at most 200 bytes. Snapshot names are one such component.
 Everything the service creates carries the user property
 `freebsd.cr:managed=zfs-service` (set at creation, `local` source); template
 volumes also carry `freebsd.cr:template=<snapshot>`. `grow`, `snapshot`,
-`destroy` and `clone` refuse (`Denied("unmanaged")`) a volume without a local
-marker, so datasets created by an administrator under the same prefix are
-safe from a client. `clone` only accepts a template (a volume with the
+`destroy`, `clone`, `rollback`, `promote`, `destroy_deferred` and `clone_snapshot`
+refuse (`Denied("unmanaged")`) a volume without a local marker, so datasets
+created by an administrator under the same prefix are safe from a client
+(unless `Adopt` is enabled and used). `clone` only accepts a template (a volume with the
 `template` property).
 
 ## Starting it

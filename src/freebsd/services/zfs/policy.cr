@@ -19,9 +19,24 @@ module FreeBSD::Services::Zfs
       Destroy
       List
       Dependents
+      Rollback
+      Promote
+      DeferredDestroy
+      CloneSnapshot
+      Snapshots
+      Usage
+      Adopt
     end
 
-    ALL_OPERATIONS = Op.values
+    # The operations of the first release; the default for a service that
+    # does not need more.
+    ALL_OPERATIONS = [Op::CreateTemplate, Op::Clone, Op::Snapshot, Op::RollbackBlockers,
+                      Op::Grow, Op::Destroy, Op::List, Op::Dependents]
+    # What a VM manager with snapshots adds: rollback, promote, deferred
+    # destroy, clone from any snapshot, snapshot listing, usage. (`Adopt` is
+    # not included: enable it on its own.)
+    SNAPSHOT_OPERATIONS = [Op::Rollback, Op::Promote, Op::DeferredDestroy,
+                           Op::CloneSnapshot, Op::Snapshots, Op::Usage]
 
     # Longest dataset name the service accepts (ZFS allows 255).
     MAX_NAME_LENGTH = 200

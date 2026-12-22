@@ -46,6 +46,16 @@ module FreeBSD::Privsep
     # Control message op: a child reports a trap to main.
     CONTROL_TRAP = "trap"
 
+    # Control message op: main hands a process the descriptor of a new edge
+    # to a restartable peer (or, for the restartable process, to one of its
+    # peers).
+    CONTROL_EDGE = "edge"
+
+    # :nodoc:
+    record EdgeGrant, peer : String do
+      include ::FreeBSD::NVList::Serializable
+    end
+
     # :nodoc:
     record TrapReport, process : String, peer : String, reason : String, kind : UInt32 do
       include ::FreeBSD::NVList::Serializable
@@ -98,6 +108,81 @@ module FreeBSD::Privsep
     @@specs : Hash(String, RestartSpec)? = nil
     @@named_pds : Array({String, ::FreeBSD::Capsicum::ProcessDescriptor})? = nil
     @@exit_handler : Proc(ChildExit, Nil)? = nil
+    @@dynamic_peers : Hash(String, Array(String))? = nil
+    @@dynamic_builders : Hash(String, Proc(UNIXSocket, Nil))? = nil
+    @@dynamic_expected = 0
+    @@dynamic_seen = Set(String).new
+    @@dynamic_ready = Channel(Nil).new(1)
+
+    # :nodoc:
+    # Main: the peers (not restartable) the restartable process *name* has
+    # edges to; they are made on every start (`connect_dynamic`).
+    def self.declare_dynamic(name : String, peers : Array(String)) : Nil
+      (@@dynamic_peers ||= {} of String => Array(String))[name] = peers
+    end
+
+    # :nodoc:
+    # A process: how to build the edge to *peer* from the socket main hands
+    # over (the generated code wraps handler, client and edge policy).
+    def self.register_dynamic(peer : String, builder : Proc(UNIXSocket, Nil)) : Nil
+      (@@dynamic_builders ||= {} of String => Proc(UNIXSocket, Nil))[peer] = builder
+    end
+
+    # :nodoc:
+    # A restartable process: how many dynamic edges `await_dynamic` waits for.
+    def self.expect_dynamic(count : Int32) : Nil
+      @@dynamic_expected = count
+    end
+
+    # :nodoc:
+    # A restartable process: blocks until every dynamic edge arrived.
+    def self.await_dynamic : Nil
+      @@dynamic_ready.receive if @@dynamic_expected > 0 && @@dynamic_seen.size < @@dynamic_expected
+    end
+
+    private def self.accept_dynamic(op : String, payload : Bytes, fds : Array(Int32)) : Nil
+      begin
+        raise ProtocolError.new("unknown control op #{op}") unless op == CONTROL_EDGE && fds.size == 1
+        peer = Codec.decode(payload, EdgeGrant).peer
+        builder = @@dynamic_builders.try(&.[peer]?) || raise ProtocolError.new("edge for undeclared peer")
+      rescue ex
+        fds.each { |handle| LibC.close(handle) }
+        raise ex
+      end
+      socket = UNIXSocket.new(fd: fds[0], type: Socket::Type::SEQPACKET)
+      Socket.set_blocking(fds[0], false)
+      builder.call(socket)
+      if @@dynamic_seen.add?(peer) && @@dynamic_seen.size == @@dynamic_expected
+        @@dynamic_ready.send(nil)
+      end
+    end
+
+    # :nodoc:
+    # Main: (re)connect every restartable process to its non-restartable
+    # peers: one socket pair per peer, one end to each side.
+    def self.connect_all_dynamic : Nil
+      @@dynamic_peers.try &.each_key { |name| connect_dynamic(name) }
+    end
+
+    # :nodoc:
+    def self.connect_dynamic(name : String) : Nil
+      peers = @@dynamic_peers.try(&.[name]?) || return
+      spec = specs[name]
+      peers.each do |peer|
+        peer_edge = main_edges.find { |edge| edge.peer == peer } || next
+        own_edge = spec.edge || return
+        a, b = UNIXSocket.pair(Socket::Type::SEQPACKET)
+        begin
+          peer_edge.send_control(CONTROL_EDGE, Codec.encode(EdgeGrant.new(name)), [Privsep.dup_fd(a.fd)])
+          own_edge.send_control(CONTROL_EDGE, Codec.encode(EdgeGrant.new(peer)), [Privsep.dup_fd(b.fd)])
+        rescue ::FreeBSD::Privsep::Error | IO::Error
+          # a lost process is handled by its own supervision (restart or fail)
+        ensure
+          a.close
+          b.close
+        end
+      end
+    end
 
     # :nodoc:
     def self.specs : Hash(String, RestartSpec)
@@ -305,6 +390,7 @@ module FreeBSD::Privsep
       pds << pd
       named_pds << {spec.name, pd}
       spec.build.call(sock)
+      connect_dynamic(spec.name)
       ::FreeBSD::Privsep.mark_restarting(spec.name, false)
     end
 
@@ -383,6 +469,7 @@ module FreeBSD::Privsep
     # :nodoc:
     # Child: report traps to main, exit on any peer loss.
     def self.supervise_child(main_edge : Edge) : Nil
+      main_edge.on_control_fd { |op, payload, fds| accept_dynamic(op, payload, fds) }
       Privsep.on_trap do |event|
         begin
           report = TrapReport.new(event.process, event.peer, event.reason, event.kind.value.to_u32)
