@@ -11,7 +11,7 @@ module FreeBSD::Services::Zfs
   # Every request is validated by the `Policy` before libzfs is touched, so a
   # denied request changes nothing. `destroy` and `grow` only touch volumes
   # that carry the `MANAGED_PROPERTY` marker the service set when it created
-  # them. The service never mounts, sends, receives, rolls back or promotes.
+  # them. The service never mounts, sends or receives; rollback (always `-r`), promote and deferred destroy only run on managed volumes when the policy enables them.
   #
   # ```
   # policy = FreeBSD::Services::Zfs::Policy.new(prefix: "tank/vm", max_volume_size: "100G",
@@ -106,6 +106,117 @@ module FreeBSD::Services::Zfs
               vol.destroy(recursive: true)
             end
           end
+        end
+      end
+      nil
+    end
+
+    def rollback(volume : String, snapshot : String) : Nil
+      @policy.allow!(Policy::Op::Rollback)
+      volume = @policy.dataset!(volume)
+      snapshot = @policy.snapshot_name!(snapshot)
+      @lock.synchronize do
+        guarded("rollback", "#{volume}@#{snapshot}") do
+          managed_volume(volume) do |vol|
+            # libzfs destroys the clones of the newer snapshots along with
+            # them: refuse instead (they are somebody's volumes).
+            raise Api::Busy.new(name: "#{volume}@#{snapshot}") unless vol.rollback_blockers(snapshot).empty?
+            vol.rollback(snapshot, destroy_newer: true)
+          end
+        end
+      end
+      nil
+    end
+
+    def promote(volume : String) : Nil
+      @policy.allow!(Policy::Op::Promote)
+      volume = @policy.dataset!(volume)
+      @lock.synchronize do
+        guarded("promote", volume) do
+          managed_volume(volume) do |vol|
+            origin = vol.origin || raise Api::Invalid.new(reason: "not a clone")
+            origin_volume = origin.partition('@')[0]
+            raise Api::Denied.new(reason: "prefix") unless @policy.below?(origin_volume)
+            managed_volume(origin_volume) { }
+            vol.promote
+          end
+        end
+      end
+      nil
+    end
+
+    def destroy_deferred(snapshot : String) : Nil
+      @policy.allow!(Policy::Op::DeferredDestroy)
+      volume, short = @policy.split_snapshot!(snapshot)
+      @lock.synchronize do
+        guarded("destroy_deferred", snapshot) do
+          managed_volume(volume) do
+            snap = ::FreeBSD::ZFS.snapshot!("#{volume}@#{short}")
+            begin
+              snap.destroy(defer: true)
+            ensure
+              snap.close
+            end
+          end
+        end
+      end
+      nil
+    end
+
+    def clone_snapshot(snapshot : String, target : String, size : String) : Nil
+      @policy.allow!(Policy::Op::CloneSnapshot)
+      volume, short = @policy.split_snapshot!(snapshot)
+      target = @policy.dataset!(target)
+      bytes = size.empty? ? nil : @policy.size!(size)
+      @lock.synchronize do
+        guarded("clone_snapshot", target) do
+          origin_size = managed_volume(volume, &.size)
+          raise Api::LimitExceeded.new(limit: "volume_size") if origin_size > @policy.max_volume_size
+          @policy.room!(count_below)
+          ::FreeBSD::ZFS::Template.new(volume, short)
+            .clone(target, size: bytes, properties: {MANAGED_PROPERTY => MANAGED_VALUE}).close
+        end
+      end
+      nil
+    end
+
+    def snapshots(volume : String) : Array(SnapshotInfo)
+      @policy.allow!(Policy::Op::Snapshots)
+      volume = @policy.dataset!(volume)
+      guarded("snapshots", volume) do
+        open_volume(volume) do |vol|
+          list = vol.snapshots
+          begin
+            list.map do |snap|
+              SnapshotInfo.new(snap.snapshot_name, snap.created_at, snap.used, snap.referenced,
+                snap.clones.select { |clone| @policy.within?(clone) }, snap.pending_delete?, managed?(snap))
+            end
+          ensure
+            list.each(&.close)
+          end
+        end
+      end
+    end
+
+    def usage(name : String) : Usage
+      @policy.allow!(Policy::Op::Usage)
+      target = name.empty? ? (@policy.prefix || raise Api::Denied.new(reason: "unconfigured")).partition('/')[0] : @policy.listing_root!(name)
+      guarded("usage", target) do
+        dataset = ::FreeBSD::ZFS.open(target)
+        begin
+          Usage.new(dataset.used, dataset.referenced, dataset.available)
+        ensure
+          dataset.close
+        end
+      end
+    end
+
+    def adopt(name : String) : Nil
+      @policy.allow!(Policy::Op::Adopt)
+      name = @policy.dataset!(name)
+      @lock.synchronize do
+        guarded("adopt", name) do
+          open_volume(name) { |vol| vol.set(MANAGED_PROPERTY, MANAGED_VALUE) }
         end
       end
       nil

@@ -9,7 +9,7 @@ private alias RApi = FreeBSD::Services::Zfs::Api
 
 private def root_client(prefix : String, **opts) : RApi::Client
   policy = RSvc::Policy.new(prefix: prefix, max_volume_size: "32M", max_datasets: 8,
-    operations: RSvc::Policy::ALL_OPERATIONS)
+    operations: RSvc::Policy::ALL_OPERATIONS + RSvc::Policy::SNAPSHOT_OPERATIONS + [RSvc::Policy::Op::Adopt])
   limits = FreeBSD::Privsep::Limits.new(error_budget: 1000, error_rate: 1000)
   a, b = seqpacket_pair
   FreeBSD::Privsep::Edge.new(b, peer: "main", local: "zfs", limits: limits, dispatcher: RSvc::Server.new(policy)).start
@@ -85,6 +85,65 @@ describe FreeBSD::Services::Zfs::Server do
       FreeBSD::ZFS.exists?("#{base}/vm1").should be_false
       client.destroy("#{base}/tpl")
       FreeBSD::ZFS.exists?("#{base}/tpl").should be_false
+    end
+  end
+
+  it "rolls back, clones any snapshot, promotes, destroys deferred and reports snapshots and usage" do
+    next unless ZFS_ROOT
+    with_service_prefix do |base, client|
+      client.create_template("#{base}/a", "8M", "golden")
+      client.snapshot("#{base}/a", "before-upgrade")
+      client.snapshot("#{base}/a", "later")
+
+      infos = client.snapshots("#{base}/a")
+      infos.map(&.name).should eq(["golden", "before-upgrade", "later"])
+      infos.map(&.managed).should eq([false, true, true]) # the golden snapshot carries no marker
+      infos.none?(&.defer_destroy).should be_true
+
+      # a new VM from a snapshot of another one (not a template's golden snapshot)
+      client.clone_snapshot("#{base}/a@before-upgrade", "#{base}/b", "16M")
+      zget("origin", "#{base}/b").should eq("#{base}/a@before-upgrade")
+      zget("volsize", "#{base}/b").should eq((16 << 20).to_s)
+      zget("freebsd.cr:managed", "#{base}/b").should eq("zfs-service")
+      client.snapshots("#{base}/a").find! { |info| info.name == "before-upgrade" }.clones.should eq(["#{base}/b"])
+
+      # rolling back to "golden" would destroy a snapshot that has a clone
+      client.rollback_blockers("#{base}/a", "golden").keys.should eq(["#{base}/a@before-upgrade"])
+      expect_raises(RApi::Busy) { client.rollback("#{base}/a", "golden") }
+
+      # deferred: the snapshot stays while b needs it
+      client.destroy_deferred("#{base}/a@before-upgrade")
+      client.snapshots("#{base}/a").find! { |info| info.name == "before-upgrade" }.defer_destroy.should be_true
+
+      # rollback to the newest snapshot works, "later" has no clones
+      client.rollback("#{base}/a", "later")
+      client.snapshot("#{base}/a", "newest")
+      client.rollback("#{base}/a", "later")
+      client.snapshots("#{base}/a").map(&.name).should eq(["golden", "before-upgrade", "later"])
+
+      # deleting a: b takes the snapshots over, the deferred one goes with b's origin link
+      client.promote("#{base}/b")
+      zget("origin", "#{base}/a").should eq("#{base}/b@before-upgrade")
+      expect_raises(RApi::Invalid) { client.promote("#{base}/b") }.reason.should eq("not a clone")
+
+      usage = client.usage("#{base}/b")
+      usage.used.should be > 0
+      pool = client.usage("")
+      pool.available.should be > 0
+    end
+  end
+
+  it "adopts volumes that existed before the service" do
+    next unless ZFS_ROOT
+    with_service_prefix do |base, client|
+      zcmd("zfs", "create", "-V", "8M", "#{base}/old")
+      expect_raises(RApi::Denied) { client.snapshot("#{base}/old", "s") }.reason.should eq("unmanaged")
+      client.adopt("#{base}/old")
+      zget("freebsd.cr:managed", "#{base}/old").should eq("zfs-service")
+      client.snapshot("#{base}/old", "s")
+      FreeBSD::ZFS.create("#{base}/fs", mount: false)
+      expect_raises(RApi::Denied) { client.adopt("#{base}/fs") }.reason.should eq("kind")
+      expect_raises(RApi::NotFound) { client.adopt("#{base}/missing") }
     end
   end
 

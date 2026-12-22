@@ -123,6 +123,7 @@ module FreeBSD::Privsep
     @closed = false
     @event_handler : Proc(String, Bytes, Array(Int32), Nil)?
     @control_handler : Proc(String, Bytes, Nil)?
+    @control_fd_handler : Proc(String, Bytes, Array(Int32), Nil)?
     @trap_action : Proc(TrapEvent, Nil)?
     @gone_action : Proc(TrapEvent, Nil)?
     @close_handlers = [] of Proc(Nil)
@@ -167,6 +168,13 @@ module FreeBSD::Privsep
     # Handle incoming `CONTROL` frames (supervisor channel).
     def on_control(&block : String, Bytes ->) : Nil
       @control_handler = block
+    end
+
+    # Handle incoming `CONTROL` frames that carry descriptors (main hands a
+    # restartable process's new edges over this way). The handler owns the
+    # descriptors. Without it such a frame is a protocol violation.
+    def on_control_fd(&block : String, Bytes, Array(Int32) ->) : Nil
+      @control_fd_handler = block
     end
 
     # Replace the trap action for this edge only (default: `Privsep.trap!`,
@@ -282,6 +290,17 @@ module FreeBSD::Privsep
     def send_control(op : String, payload : Bytes = Bytes.empty) : Nil
       raise gone_error("edge to #{@peer} is closed") if @closed
       @wire.send(FrameKind::Control, 0_u32, op, payload)
+    end
+
+    # Send a supervisor control frame with descriptors. Takes ownership of
+    # `fds` (closed once sent, or on failure).
+    def send_control(op : String, payload : Bytes, fds : Array(Int32)) : Nil
+      raise gone_error("edge to #{@peer} is closed") if @closed
+      begin
+        @wire.send(FrameKind::Control, 0_u32, op, payload, fds)
+      ensure
+        fds.each { |handle| LibC.close(handle) }
+      end
     end
 
     # Trap this edge for a protocol violation detected outside the reader
@@ -467,7 +486,11 @@ module FreeBSD::Privsep
     end
 
     private def handle_control(frame : Frame) : Nil
-      violation!(frame, "fds attached to CONTROL") unless frame.fds.empty?
+      unless frame.fds.empty?
+        fd_handler = @control_fd_handler || violation!(frame, "fds attached to CONTROL")
+        fd_handler.call(frame.op, frame.payload, frame.fds)
+        return
+      end
       handler = @control_handler || violation!(frame, "CONTROL received from #{@peer}")
       handler.call(frame.op, frame.payload)
     end

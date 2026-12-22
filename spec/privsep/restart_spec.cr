@@ -18,6 +18,25 @@ private def run_restart(mode : String) : {Process::Status, String, String}
 end
 
 describe "privsep restartable process" do
+  it_on_capsicum "reaches a process that is not restartable, over a new edge after every restart" do
+    bin = File.tempname("privsep_restart_peer", "")
+    begin
+      build = Process.run(CRYSTAL_BIN, ["build", File.join(__DIR__, "fixtures", "restart_peer.cr"), "-o", bin] + CRYSTAL_BUILD_FLAGS,
+        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      build.success?.should be_true
+      output = IO::Memory.new
+      error = IO::Memory.new
+      status = Process.run(bin, output: output, error: error)
+      status.exit_code.should eq(0), error.to_s
+      output.to_s.should contain("visit=1 capmode=true")
+      output.to_s.should contain("exit code=3 restart=true")
+      output.to_s.should contain("visit=2 capmode=true") # the store counted on: it kept running
+      error.to_s.should_not contain("shutting down process group")
+    ensure
+      File.delete(bin) if File.exists?(bin)
+    end
+  end
+
   it_on_capsicum "runs plain code in a sandboxed child that talks to main" do
     status, output, err = run_restart("plain")
     status.exit_code.should eq(0), err

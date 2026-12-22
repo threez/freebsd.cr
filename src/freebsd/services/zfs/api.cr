@@ -17,6 +17,20 @@ module FreeBSD::Services::Zfs
     include FreeBSD::Privsep::Fields
   end
 
+  # One snapshot in a `snapshots` reply: *name* is the short name (after
+  # `@`), *clones* only lists clones inside the configured prefix, and
+  # *defer_destroy* marks a snapshot that is destroyed once its last clone
+  # is gone.
+  record SnapshotInfo, name : String, created : Time, used : UInt64, referenced : UInt64,
+    clones : Array(String), defer_destroy : Bool, managed : Bool do
+    include FreeBSD::Privsep::Fields
+  end
+
+  # Space of a dataset (`usage`), in bytes.
+  record Usage, used : UInt64, referenced : UInt64, available : UInt64 do
+    include FreeBSD::Privsep::Fields
+  end
+
   # The nvlist API of the ZFS service (`FreeBSD::Services::Zfs::Api`; its
   # generated `Client` is the typed client). Only volumes (zvols) are handled;
   # the service never mounts, sends or receives anything.
@@ -42,6 +56,31 @@ module FreeBSD::Services::Zfs
     rpc grow(volume : String, size : String)
     # Destroys a managed volume (with its snapshots) or one snapshot of it.
     rpc destroy(name : String), timeout: 60.seconds
+    # Rolls the managed volume back to *snapshot*, destroying the snapshots
+    # newer than it (`zfs rollback -r`). `Busy`, with nothing destroyed, when one
+    # of them has clones (see `rollback_blockers`).
+    rpc rollback(volume : String, snapshot : String), timeout: 60.seconds
+    # Promotes the managed clone *volume* (`zfs promote`): the origin
+    # snapshot and the older ones move to it. Its origin volume must be
+    # managed and below the prefix. `Exists` when names clash.
+    rpc promote(volume : String), timeout: 60.seconds
+    # Destroys the snapshot `volume@name` of a managed volume, deferred
+    # (`zfs destroy -d`): one that clones still need is removed with its last
+    # clone (`SnapshotInfo#defer_destroy` is set meanwhile).
+    rpc destroy_deferred(snapshot : String), timeout: 60.seconds
+    # Clones *snapshot* (`volume@name`, any snapshot of a managed volume) to
+    # *target*, grown to *size* (empty string: the source's size). Waits for
+    # the device node.
+    rpc clone_snapshot(snapshot : String, target : String, size : String), timeout: 60.seconds
+    # The snapshots of *volume* (oldest first) with their properties.
+    rpc snapshots(volume : String), returns: Array(SnapshotInfo)
+    # Space used by *name* (the configured prefix or below); the empty name is
+    # the pool the prefix lives in.
+    rpc usage(name : String), returns: Usage
+    # Marks the existing volume *name* as managed (for volumes created before
+    # the service or by `zfs(8)` directly). Whoever may call it can claim any
+    # volume below the prefix: enable it for a setup step only.
+    rpc adopt(name : String)
     # Volumes at and below *prefix* (empty: the configured prefix).
     rpc list(prefix : String), returns: Array(Entry)
     # Snapshots of *volume* that have clones: snapshot name to clone names.

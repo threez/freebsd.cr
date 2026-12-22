@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.13] - 2026-12-22
+
+### Added
+
+- `Services::Zfs` operations for a VM manager with snapshots, each behind its
+  own `Policy::Op` (the default policy and `ALL_OPERATIONS` are unchanged;
+  `Policy::SNAPSHOT_OPERATIONS` enables the group): `rollback` (`-r`),
+  `promote`, `destroy_deferred` (`zfs destroy -d`), `clone_snapshot` (clone of
+  any snapshot of a managed volume), `snapshots` (name, creation time, `used`,
+  `referenced`, clones, `defer_destroy`, managed), `usage` (a dataset or the
+  pool of the prefix) and `adopt` (marks an existing volume as managed; in no
+  preset).
+- A `restart:` process may `talks_to` processes that are not restartable
+  (and be called by them). On every start main creates a socket pair per peer
+  and hands the ends over the supervision channels (`Edge#send_control` with
+  descriptors, `Edge#on_control_fd`); the peer keeps running and serves the new
+  edge, the restartable process waits for its edges before it runs. Two
+  restartable processes still cannot talk to each other (compile error).
+
 ## [15.2.12] - 2026-12-22
 
 ### Changed (breaking for code that relied on implicit loading)
