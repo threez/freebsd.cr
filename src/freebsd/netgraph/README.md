@@ -7,7 +7,7 @@ alternative to if_bridge + tap/epair, and is used by jng(8) for vnet jails
 and by vm-bhyve's netgraph switches.
 
 ```crystal
-require "freebsd/netgraph"
+require "freebsd/netgraph/all"
 ```
 
 > **Platform:** FreeBSD only (`FreeBSD::Netgraph::SUPPORTED`). Everything
@@ -29,7 +29,7 @@ type's messages work without mirroring its structs.
 ## Quick start
 
 ```crystal
-require "freebsd/netgraph"
+require "freebsd/netgraph/all"
 
 switch = FreeBSD::Netgraph::Bridge.create "vmswitch" do
   uplink "em0"          # bridge the NIC: its lower (wire) and upper (host) hooks

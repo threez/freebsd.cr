@@ -11,7 +11,11 @@
 #   reset and power off
 #
 # ```
-# require "freebsd/bhyve"
+# The core does not load rctl or cpuset; opt in with `freebsd/bhyve/rctl`
+# (`Spec#limit`, `Guest#rctl`) and `freebsd/bhyve/cpuset` (`Spec#numa`, `#pin`,
+# `#host_cpus`, `Guest#cpuset`), or `freebsd/bhyve/all` for both.
+#
+# require "freebsd/bhyve/all"
 #
 # guest = FreeBSD::Bhyve.create "web" do
 #   cpus 2
@@ -30,8 +34,6 @@ module FreeBSD::Bhyve
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
-require "./rctl"
-require "./cpuset"
 require "./sysctl"
 require "./kld"
 require "./bhyve/errors"

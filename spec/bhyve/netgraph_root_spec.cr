@@ -1,5 +1,5 @@
 require "./spec_helper"
-require "../../src/freebsd/netgraph"
+require "../../src/freebsd/netgraph/all"
 
 # Root-only (CI): a bhyve guest whose network interface attaches to a
 # netgraph bridge hook (`network :netgraph, path:, peerhook:`).

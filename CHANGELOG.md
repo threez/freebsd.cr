@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.12] - 2026-12-22
+
+### Changed (breaking for code that relied on implicit loading)
+
+- `freebsd/bhyve` no longer loads rctl and cpuset. `Spec#limit` / `#limits`
+  and `Guest#rctl` need `require "freebsd/bhyve/rctl"`; `Spec#numa`, `#pin`,
+  `#host_cpus` and `Guest#cpuset` need `require "freebsd/bhyve/cpuset"`.
+  `freebsd/bhyve/all` loads both.
+- `freebsd/netgraph` no longer loads `freebsd/net`. Naming the interface
+  `add_eiface`, `create_eiface` and `eiface_pair` create raises
+  `ArgumentError` unless `require "freebsd/netgraph/rename"` is there.
+  `freebsd/netgraph/all` loads it.
+- `freebsd/zfs` no longer loads `freebsd/host`: the swap listing it uses for
+  the busy-device check is `freebsd/host/swap` (libc only, so zfs programs no
+  longer link libdevstat, libmemstat and libkvm).
+
 ## [15.2.11] - 2026-12-21
 
 ### Changed (breaking)

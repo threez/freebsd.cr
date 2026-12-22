@@ -100,7 +100,7 @@ module FreeBSD::Netgraph
       ifname = Netgraph.eiface_name(eiface)
       if name && name != ifname
         begin
-          FreeBSD::Net.interface(ifname).rename(name)
+          Netgraph.rename_interface(ifname, name)
         rescue ex
           eiface.shutdown rescue nil
           raise ex
@@ -204,6 +204,10 @@ module FreeBSD::Netgraph
   end
 
   # :nodoc:
+  def self.rename_interface(ifname : String, name : String) : Nil
+    raise ArgumentError.new("renaming #{ifname} to #{name}: add require \"freebsd/netgraph/rename\"")
+  end
+
   def self.eiface_name(node : Node) : String
     unquote(node.msg("getifname") || raise SystemError.new("getifname", "#{node} did not say its interface name"))
   end
@@ -227,7 +231,7 @@ module FreeBSD::Netgraph
     node = create("eiface", "crtmp", "ether")
     ifname = eiface_name(node)
     release("crtmp") # eifaces live on without hooks
-    FreeBSD::Net.interface(ifname).rename(name) if name && name != ifname
+    Netgraph.rename_interface(ifname, name) if name && name != ifname
     name || ifname
   end
 
@@ -244,8 +248,8 @@ module FreeBSD::Netgraph
       second = first.mkpeer("eiface", "ether", "ether")
       ends = {eiface_name(first), eiface_name(second)}
       if names
-        FreeBSD::Net.interface(ends[0]).rename(names[0]) if names[0] != ends[0]
-        FreeBSD::Net.interface(ends[1]).rename(names[1]) if names[1] != ends[1]
+        Netgraph.rename_interface(ends[0], names[0]) if names[0] != ends[0]
+        Netgraph.rename_interface(ends[1], names[1]) if names[1] != ends[1]
         ends = names
       end
       ends

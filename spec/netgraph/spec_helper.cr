@@ -1,6 +1,6 @@
 require "../spec_helper"
 require "file_utils"
-require "../../src/freebsd/netgraph"
+require "../../src/freebsd/netgraph/all"
 
 # Root (CI) runs build throw-away graphs (never touching the VM's NIC);
 # other runs check parsing and struct layouts.

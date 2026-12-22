@@ -18,6 +18,10 @@ private POLICY = {
   "jail/mount"    => ["rctl", "devfs", "cpuset", "net", "mac", "pf", "dummynet", "procstat", "kqueue", "rc"],
   "jail/cpuset"   => ["rctl", "mount", "devfs", "net", "mac", "pf", "dummynet", "procstat"],
   "jail/net"      => ["rctl", "mount", "devfs", "cpuset", "mac", "pf", "dummynet", "procstat"],
+  "bhyve"         => ["rctl", "cpuset", "net", "jail"],
+  "bhyve/rctl"    => ["cpuset", "net", "jail"],
+  "netgraph"      => ["net", "netlink", "jail"],
+  "zfs"           => ["procstat", "rctl", "jail", "net"],
   "services/pkg"  => %w[jail rc],
   "services/host" => %w[jail rc],
 }

@@ -5,7 +5,11 @@
 # alternative to if_bridge + tap/epair.
 #
 # ```
-# require "freebsd/netgraph"
+# The core does not load `FreeBSD::Net`; naming the interfaces `add_eiface`,
+# `create_eiface` and `eiface_pair` create needs `freebsd/netgraph/rename`
+# (`freebsd/netgraph/all` loads it).
+#
+# require "freebsd/netgraph/all"
 #
 # FreeBSD::Netgraph.nodes.map(&.type) # ngctl list
 # switch = FreeBSD::Netgraph::Bridge.create("vmswitch") { eiface "jail0" }
@@ -19,7 +23,6 @@ module FreeBSD::Netgraph
   SUPPORTED = {{ flag?(:freebsd) }}
 end
 
-require "./net"
 require "./kld"
 require "./fiber_poll"
 require "./netgraph/errors"

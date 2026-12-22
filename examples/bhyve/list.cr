@@ -2,7 +2,7 @@
 # Must run as root with vmm.ko loaded.
 #
 #   crystal run examples/bhyve/list.cr
-require "../../src/freebsd/bhyve"
+require "../../src/freebsd/bhyve/all"
 
 abort "vmm.ko is not loaded (kldload vmm)" unless FreeBSD::Bhyve.available?
 FreeBSD::Bhyve.all.each do |vm|
