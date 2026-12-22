@@ -54,7 +54,6 @@ private def wire_case(rng : Random, scratch : String) : {String, String}?
   end
   descriptors.each { |handle| LibC.close(handle) } # the sender's copies
   a.close
-  verdict = nil
   wire = FreeBSD::Privsep::Wire.new(b, max_frame: 1 << 16, max_fds: 4)
   done = Channel({String, String}?).new(1)
   spawn do
