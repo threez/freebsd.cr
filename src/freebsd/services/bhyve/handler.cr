@@ -250,7 +250,7 @@ module FreeBSD::Services::Bhyve
       reason = "failed: unknown"
       begin
         loop do
-          guest = ::FreeBSD::Bhyve::Guest.launch(spec, Process::Redirect::Pipe, Process::Redirect::Close, 10.seconds, reuse: reuse)
+          guest = launch(spec, reuse)
           entry.guest = guest
           entry.pid = guest.pid
           if first
@@ -282,6 +282,13 @@ module FreeBSD::Services::Bhyve
       entry.done.close
       STDERR.puts "bhyve service: #{entry.name} stopped: #{reason}" unless first && reason == "failed: unknown"
       emit_stopped(entry.name, reason) unless first && reason == "failed: unknown"
+    end
+
+    # Starts bhyve for *spec*; the one place a guest is launched (the specs
+    # replace it with a fake that starts no VM).
+    # :nodoc:
+    protected def launch(spec : ::FreeBSD::Bhyve::Spec, reuse : Bool) : ::FreeBSD::Bhyve::Guest
+      ::FreeBSD::Bhyve::Guest.launch(spec, Process::Redirect::Pipe, Process::Redirect::Close, 10.seconds, reuse: reuse)
     end
 
     # ACPI, then (with *force*) power off, then kill; true when it is gone.

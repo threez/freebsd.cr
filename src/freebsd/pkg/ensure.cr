@@ -94,10 +94,10 @@ module FreeBSD::Pkg
       installed = [] of String
       init(sanitize_env: sanitize_env, env_passthrough: env_passthrough) do
         EventCallbacks.register(&on_event) if on_event
+        # Before the database is opened: libpkg aborts when a catalog is
+        # refreshed while a remote database is open.
+        Repo.all.each { |repo| Database.update_repo(repo) if repo.enabled? } if update
         Database.open(Database::Type::MaybeRemote) do |db|
-          if update
-            Repo.all.each { |repo| db.update_repo(repo) if repo.enabled? }
-          end
           missing = Ensure.missing(names, names.select { |n| db.installed?(n) })
           next if missing.empty?
           db.with_advisory_lock do

@@ -4,6 +4,54 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.17] - 2026-12-22
+
+### Added
+
+- Branch coverage for the service and privsep code: `tools/branch_cov.cr` rewrites a copy
+  of the tree so every branch records a hit in a shared, file-backed map (children that are
+  forked, sandboxed or re-executed write to it too), and `make coverage` runs the specs on
+  it and lists the branches no spec reached. With the new specs, branch coverage of
+  `services` and `privsep` went from 77.8% to 95.8% when the specs run as root.
+- About 30 `*_paths_spec.cr` specs for the paths the old specs missed: hostile names and
+  values, limits exactly at and one over, unmanaged objects, kernel errors mapped to declared
+  errors, concurrent requests at the limits, malformed frames and descriptors, hostile daemon
+  clients and socket paths.
+- Fuzzers (`spec/fuzz_support.cr`): `spec/services/fuzz_spec.cr` calls `dispatch` of every
+  service handler with generated, mutated and hostile payloads (rpcs and parameter types come
+  from the API signature) and checks the contract: an `Outcome` or a `ProtocolError`, no other
+  exception, no hang, no leaked descriptor; `spec/privsep/fuzz_wire_spec.cr` does the same for
+  `Wire#receive` with damaged messages and real descriptors. `FUZZ_SEED`, `FUZZ_ITERATIONS`,
+  `FUZZ_TRACE` and `FUZZ_ROOT` control a run (see the README).
+- `Pkg::Database.update_repo(repo)`: refreshes a catalog with no database open.
+
+### Fixed
+
+- `Services::Pkg`: refreshing a catalog while a remote database was open aborted the whole
+  process (an assertion in libpkg's `pkg_repo_binary_close`), and the server did that by
+  default. `Pkg.ensure(update: true)` and the service now refresh before the database is opened.
+- `Privsep::Edge#send_control` leaked the descriptors it was given when the edge was already
+  closed.
+- `Privsep::Edge` kept the ids of timed-out calls in a list that only shrank when a reply came,
+  so a peer that never replied let it grow without bound; it is trimmed when an id is added.
+- `Privsep::Daemon` accepted `socket: "/"`, which handed a name containing a slash to
+  `bindat`/`connectat`.
+- `Services::Sqlite`: a `RETURNING` write cut short by `max_rows` stayed committed while the
+  client got `TooLarge`; such writes now run under a savepoint and roll back. `checkpoint`,
+  `optimize`, `integrity_check` and `user_version` answer `BadRequest` on a closed session
+  instead of using a closed connection.
+- `Release::Image`, `Release::Checksum` and `CloudInit::Crypt`: Crystal's `\d` and `\w` match
+  Unicode digits and letters, so a version like `１５.２` passed validation and reached URLs
+  and file names; the patterns use ASCII classes.
+
+### Changed
+
+- `RC::Conf` service names (`rc.conf.d` file names, `RcConf` and `RcService` requests) must
+  match `[A-Za-z0-9_+-][A-Za-z0-9_.+-]*`. Before, only empty names, `/`, NUL, a leading dot and
+  whitespace were refused, so `;`, `$()` or quotes got into a file name.
+- `Services::Bhyve::Server` starts guests through a protected `launch` (the specs replace it
+  with a fake guest); behaviour is unchanged.
+
 ## [15.2.16] - 2026-12-22
 
 ### Added

@@ -265,7 +265,7 @@ module FreeBSD::Privsep
             frame || raise gone_error("edge to #{@peer} closed while waiting for reply")
           when timeout(remaining(deadline))
             @pending.delete(id)
-            @late_ids << id
+            remember_late(id)
             raise TimeoutError.new("call #{op} to #{@peer} timed out after #{timeout}")
           end
         ensure
@@ -296,11 +296,9 @@ module FreeBSD::Privsep
     # `fds` (closed once sent, or on failure).
     def send_control(op : String, payload : Bytes, fds : Array(Int32)) : Nil
       raise gone_error("edge to #{@peer} is closed") if @closed
-      begin
-        @wire.send(FrameKind::Control, 0_u32, op, payload, fds)
-      ensure
-        fds.each { |handle| LibC.close(handle) }
-      end
+      @wire.send(FrameKind::Control, 0_u32, op, payload, fds)
+    ensure
+      fds.each { |handle| LibC.close(handle) }
     end
 
     # Trap this edge for a protocol violation detected outside the reader
@@ -460,6 +458,12 @@ module FreeBSD::Privsep
       else
         violation!(frame, "#{frame.kind} for unknown request id #{frame.id}")
       end
+    end
+
+    # Remember a request id that timed out, bounded so a flood of timeouts
+    # cannot grow it (a reply to a forgotten id is a violation).
+    private def remember_late(id : UInt32) : Nil
+      @late_ids << id
       while @late_ids.size > @limits.max_in_flight * 4
         @late_ids.shift
       end

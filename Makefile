@@ -1,4 +1,4 @@
-.PHONY: all clean fmt fmtcheck lint fix docs spec version tag
+.PHONY: all clean fmt fmtcheck lint fix docs spec coverage version tag
 
 all: clean fmt lint docs spec
 
@@ -10,6 +10,15 @@ fmtcheck:
 
 spec:
 	crystal spec -v -D without_mt
+
+# Branch coverage of the services and privsep code (tools/branch_cov.cr): runs
+# the specs of those directories on an instrumented copy of the tree and lists
+# every branch no spec reached. Root-only branches need `sudo make coverage`.
+COVERAGE_DIR ?= /tmp/freebsd-cr-coverage
+coverage:
+	crystal run tools/branch_cov.cr -- instrument $(COVERAGE_DIR) src/freebsd/services src/freebsd/privsep
+	cd $(COVERAGE_DIR) && crystal spec -D without_mt spec/services spec/privsep
+	crystal run tools/branch_cov.cr -- report $(COVERAGE_DIR) --uncovered
 
 lib/ameba/bin/ameba:
 	shards install

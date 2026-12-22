@@ -65,7 +65,7 @@ module FreeBSD::Release
   # ```
   struct Image
     DEFAULT_MIRROR = "https://download.freebsd.org"
-    NAME_PATTERN   = /\AFreeBSD-(\d+\.\d+)-([A-Z]+[0-9]*)-(amd64|arm64-aarch64|riscv-riscv64)(-BASIC-CLOUDINIT)?(?:-\d{8}-[0-9a-f]+-\d+)?-(ufs|zfs)\.(raw|qcow2|vhd|vmdk)\.xz\z/
+    NAME_PATTERN   = /\AFreeBSD-([0-9]+\.[0-9]+)-([A-Z]+[0-9]*)-(amd64|arm64-aarch64|riscv-riscv64)(-BASIC-CLOUDINIT)?(?:-[0-9]{8}-[0-9a-f]+-[0-9]+)?-(ufs|zfs)\.(raw|qcow2|vhd|vmdk)\.xz\z/
 
     # `"15.2"`
     getter version : String
@@ -82,7 +82,7 @@ module FreeBSD::Release
                    @flavor : Flavor = Flavor::Plain, @fs : Fs = Fs::Ufs, @format : DiskFormat = DiskFormat::Raw,
                    mirror : String = DEFAULT_MIRROR)
       @mirror = mirror.chomp('/')
-      raise ParseError.new("invalid version #{@version.inspect}") unless @version.matches?(/\A\d+\.\d+\z/)
+      raise ParseError.new("invalid version #{@version.inspect}") unless @version.matches?(/\A[0-9]+\.[0-9]+\z/)
       raise ParseError.new("invalid branch #{@branch.inspect}") unless @branch.matches?(/\A[A-Z]+[0-9]*\z/)
     end
 

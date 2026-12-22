@@ -120,7 +120,11 @@ module FreeBSD::Services::Sqlite
             stmt.bind(params, config.max_value_bytes)
             # A statement that is configured (or allowed) as a read must be one.
             raise Api::Denied.new(what: "write") if !write && !stmt.read_only?
-            conn.timed(config.statement_timeout) { collect(conn, stmt, max_rows) }
+            conn.timed(config.statement_timeout) do
+              # `RETURNING` does all of its changes in the first step: a write
+              # that is cut short would stay, so it runs under a savepoint.
+              write && stmt.columns.size > 0 ? collect_atomic(conn, stmt, max_rows) : collect(conn, stmt, max_rows)
+            end
           ensure
             stmt.close
           end
@@ -131,11 +135,25 @@ module FreeBSD::Services::Sqlite
       end
     end
 
+    private def collect_atomic(conn : Connection, stmt : Stmt, max_rows : Int32) : Result
+      conn.exec("SAVEPOINT returning_cap")
+      begin
+        result = collect(conn, stmt, max_rows)
+      rescue ex
+        stmt.close
+        conn.exec("ROLLBACK TO returning_cap") rescue nil
+        conn.exec("RELEASE returning_cap") rescue nil
+        raise ex
+      end
+      conn.exec("RELEASE returning_cap")
+      result
+    end
+
     private def collect(conn : Connection, stmt : Stmt, max_rows : Int32) : Result
       columns = stmt.columns
       rows, done = stmt.rows(max_rows, config.max_reply_bytes)
       if !done && !stmt.read_only?
-        # A write cut short would be undone by closing the statement.
+        # A write cut short is undone by `collect_atomic`.
         raise Api::TooLarge.new(what: "rows")
       end
       if stmt.read_only?
@@ -367,6 +385,12 @@ module FreeBSD::Services::Sqlite
       check_expired!
     end
 
+    # A session whose core was closed (or whose edge is gone) must not touch
+    # the connections: they are closed.
+    private def check_open! : Nil
+      raise Api::BadRequest.new(reason: "session closed") if @ended
+    end
+
     private def check_expired! : Nil
       if @tx_expired
         @tx_expired = false
@@ -391,6 +415,7 @@ module FreeBSD::Services::Sqlite
 
     def user_version : Int64
       raise Api::Denied.new(what: "user_version") unless config.allow_user_version?
+      check_open!
       with_connection(false) do |conn|
         conn.scalar_int("PRAGMA user_version").to_i32!.to_u32!.to_i64
       end
@@ -398,6 +423,7 @@ module FreeBSD::Services::Sqlite
 
     def checkpoint(mode : String) : Checkpoint
       raise Api::Denied.new(what: "checkpoint") unless config.allow_checkpoint?
+      check_open!
       kind = case mode
              when "passive"  then Native::CHECKPOINT_PASSIVE
              when "full"     then Native::CHECKPOINT_FULL
@@ -421,6 +447,7 @@ module FreeBSD::Services::Sqlite
 
     def optimize : Nil
       raise Api::Denied.new(what: "optimize") unless config.allow_optimize?
+      check_open!
       raise Api::BadRequest.new(reason: "optimize inside a transaction") if @tx
       conn = @core.acquire_writer(self)
       begin
@@ -432,6 +459,7 @@ module FreeBSD::Services::Sqlite
 
     def integrity_check : Bool
       raise Api::Denied.new(what: "integrity_check") unless config.allow_integrity_check?
+      check_open!
       with_connection(false) do |conn|
         conn.timed(config.maintenance_timeout) { conn.scalar_text("PRAGMA integrity_check(1)") == "ok" }
       end

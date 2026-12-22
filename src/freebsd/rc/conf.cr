@@ -472,7 +472,9 @@ module FreeBSD::RC
 
     # :nodoc:
     def self.check_service(service : String) : Nil
-      if service.empty? || service.includes?('/') || service.includes?('\0') || service.starts_with?('.') || service.each_char.any?(&.whitespace?)
+      # A service name becomes a file name below rc.conf.d and part of a
+      # variable name: letters, digits and `_ . + -` only, no leading dot.
+      unless service.matches?(/\A[A-Za-z0-9_+-][A-Za-z0-9_.+-]*\z/)
         raise InvalidNameError.new("invalid service name: #{service.inspect}")
       end
     end
