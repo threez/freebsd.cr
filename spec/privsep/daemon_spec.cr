@@ -60,6 +60,23 @@ describe FreeBSD::Privsep::Daemon do
     end
   end
 
+  it_on_capsicum "keeps a client alive when its daemon goes away (the connection is its own, not a graph edge)" do
+    with_trap_capture do |traps|
+      with_daemon_dir do |dir|
+        path = File.join(dir, "d.sock")
+        daemon = start_daemon(path)
+        client = DaemonSvc::Client.connect(path)
+        closed = Channel(Nil).new(1)
+        client.edge.on_close { closed.send(nil) }
+        client.ping.should be_nil
+        daemon.stop
+        closed.receive
+        expect_raises(FreeBSD::Privsep::PeerGoneError) { client.ping }
+        traps.none?.should be_true
+      end
+    end
+  end
+
   it_on_capsicum "refuses a client whose uid is not allowed, before any handshake" do
     with_daemon_dir do |dir|
       path = File.join(dir, "d.sock")

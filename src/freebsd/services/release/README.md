@@ -21,6 +21,13 @@ resume, redirects, checksum and rename logic are that module's.
 | `fetch` | `spec`, `dest : IO::FileDescriptor` (a directory), `verify : Bool` | `FetchResult` (`file_name`, `size`, `sha256`) | event `progress(done, total)` meanwhile; total 0 when unknown |
 | `verify` | `dir : IO::FileDescriptor` (a directory), `file_name`, `sha256` | `FetchResult` | hashes a published image name in `dir` |
 
+`Server.new(…, file_mode: 0o640)` sets the mode of a *finished* image (default
+`0o600`; only `0o600` and `0o640` are accepted, so a policy can never make an
+image world-readable or writable). The `.part` file stays `0600`; the mode is
+applied through the verified descriptor of the renamed file, also when a
+verified file was there already. Use `0o640` when the download directory
+belongs to the group of the process that reads the image.
+
 `ImageSpec` is a `Privsep::Fields` record: `version`, `branch`, `arch`
 (`FreeBSD::Release::Arch`), `flavor` (`Flavor`), `fs` (`Fs`), `format`
 (`DiskFormat`; the enums go over the wire by member name, so an unknown value

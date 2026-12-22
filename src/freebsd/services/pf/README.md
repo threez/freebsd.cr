@@ -1,0 +1,49 @@
+# FreeBSD::Services::PF
+
+Port forwards for guests in **one pf anchor**, as a privsep service. A root
+process (`/dev/pf` is open to root only) takes typed forwards from a less trusted
+client, checks them against a `Policy`, and swaps the anchor in one
+transaction. The client never sends rule text. It wraps `FreeBSD::PF` (`load`,
+`anchor_called?`, `enable`), `FreeBSD::Kld` and `FreeBSD::RC::Conf`.
+
+```crystal
+require "freebsd/services/pf"
+
+policy = FreeBSD::Services::PF::Policy.new(
+  anchor: "fbsd-hv", uplink: "em0", bridge: "vmswitch",
+  network: "10.77.0.0/24", gateway: "10.77.0.1",
+  max_forwards: 1024,
+  reserved_ports: {22 => "used by SSH", 53 => "used by DNS", 67 => "used by DHCP"},
+  guest_ports: {"tcp" => [53], "udp" => [53, 67, 123]},   # what guests may reach on the host
+  nat_out: true, icmp_to_host: true, isolate_host: true)
+server = FreeBSD::Services::PF::Server.new(policy)
+```
+
+## API
+
+| Command | Arguments | What it does |
+| --- | --- | --- |
+| `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor), loads it natively, enables pf. False when an existing main rule set does not call the anchor: the forwards would load but never apply (an operator's own file needs `pfctl`; a pf.conf parser is out of scope) |
+| `forwards(forwards : Array(Forward))` | `Forward(proto, host_port, address, port)` | Replaces the whole anchor atomically: the fixed rules of the policy plus one `rdr` per forward |
+
+Errors: `Denied(reason)` (`unconfigured`), `Invalid(reason)` (readable:
+"host port 2222/tcp is forwarded twice", "host port 53 is used by DNS",
+"address is the gateway", ...), `LimitExceeded("forwards")`, `Failed(operation)`.
+
+## Checks on every forward
+
+`max_forwards`; protocol `tcp` or `udp`; host port and port in 1..65535; the
+host port not in `reserved_ports` and unique per protocol; the address an IPv4
+address inside `network` that is not the network, broadcast or gateway address.
+
+## The fixed rules
+
+Written by the root side, never by the client: `nat on <uplink> from <network>
+-> (<uplink>)` (`nat_out`); on the bridge, with `isolate_host`, pass to
+`(<bridge>)` the `guest_ports` (and ICMP with `icmp_to_host`), block quick to
+`(<bridge>)` and `(<uplink>)`; then pass in and out on the bridge.
+
+`FreeBSD::PF.anchor_called?(anchor)` (new) tells whether the main rule set
+calls an anchor, for programs that own one.
+
+See [THREAT.md](THREAT.md).

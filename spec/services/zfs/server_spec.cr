@@ -34,6 +34,7 @@ private def each_rpc(client : ZSvcApi::Client, name : String = "tank/vm/a", &)
     yield "clone_snapshot", -> { client.clone_snapshot("#{name}@s", "tank/vm/b", "") }
     yield "snapshots", -> { client.snapshots(name) }
     yield "usage", -> { client.usage("") }
+    yield "exists", -> { client.exists(name) }
     yield "adopt", -> { client.adopt(name) }
   ensure
     null.close
@@ -50,7 +51,7 @@ describe FreeBSD::Services::Zfs::Server do
         ex.reason.should eq("unconfigured")
         count += 1
       end
-      count.should eq(16)
+      count.should eq(17)
       traps.none?.should be_true
     end
   end
@@ -110,6 +111,7 @@ describe FreeBSD::Services::Zfs::Server do
       expect_raises(ZSvcApi::Denied) { client.destroy_deferred("tank/other/a@s") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Denied) { client.clone_snapshot("tank/other/a@s", "tank/vm/b", "") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Denied) { client.clone_snapshot("tank/vm/a@s", "tank/other/b", "") }.reason.should eq("prefix")
+      expect_raises(ZSvcApi::Denied) { client.exists("tank/other/a") }.reason.should eq("operation")
       expect_raises(ZSvcApi::Denied) { client.snapshots("tank/other/a") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Denied) { client.usage("tank/other") }.reason.should eq("prefix")
       expect_raises(ZSvcApi::Invalid) { client.destroy_deferred("tank/vm/a") }.reason.should eq("snapshot name")

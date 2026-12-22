@@ -133,6 +133,21 @@ describe FreeBSD::Services::Zfs::Server do
     end
   end
 
+  it "answers exists without an error and stays silent about misses" do
+    next unless ZFS_ROOT
+    with_service_prefix do |base, client|
+      client.exists("#{base}/t").should be_false
+      client.create_template("#{base}/t", "1M", "golden")
+      client.exists("#{base}/t").should be_true
+      client.exists("#{base}/t@golden").should be_true
+      client.exists("#{base}/t@nope").should be_false
+      zcmd("zfs", "create", "-V", "1M", "#{base}/foreign")
+      client.exists("#{base}/foreign").should be_false # not managed
+      expect_raises(RApi::Denied) { client.exists("#{base}-other/t") }
+      expect_raises(RApi::NotFound) { client.snapshots("#{base}/missing") }
+    end
+  end
+
   it "adopts volumes that existed before the service" do
     next unless ZFS_ROOT
     with_service_prefix do |base, client|

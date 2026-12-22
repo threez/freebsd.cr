@@ -38,6 +38,7 @@ size strings (`"20G"`, `"512M"`, `"4096"`).
 | `destroy` | `name` (volume or `volume@snap`) | `nil` | Destroys a managed volume (with its snapshots), or one snapshot |
 | `list` | `prefix` (`""` = the configured prefix) | `Array(Entry)` | Volumes and filesystems at and below the prefix; `managed` is the marker |
 | `dependents` | `volume` | `Hash(String, Array(String))` | snapshot name to clone names, for snapshots that have clones |
+| `exists` | `name` (volume or `volume@snap`) | `Bool` | True when it exists and is managed (a snapshot through its volume); never an error, never logged. Behind `List` |
 | `rollback` | `volume`, `snapshot` | `nil` | `zfs rollback -r` of a managed volume: newer snapshots are destroyed (`Busy` when one has clones) |
 | `promote` | `volume` | `nil` | `zfs promote` of a managed clone whose origin volume is managed and below the prefix |
 | `destroy_deferred` | `snapshot` (`volume@name`) | `nil` | `zfs destroy -d`: a snapshot clones still need goes with the last clone |
@@ -52,6 +53,10 @@ read at most `size` bytes; more data than the volume holds fails with
 `LimitExceeded("image_size")` and the half-made volume is destroyed again.
 The service opens the zvol itself (`/dev/zvol/<validated name>`); no client
 path is ever opened.
+
+The service logs `Busy`, `Failed` and unmapped errors only; `NotFound`, `Exists`,
+`Denied`, `Invalid` and `LimitExceeded` describe the client's request and are
+not logged.
 
 Declared errors (the client re-raises them as the same class; only the fields
 cross the wire, never a message): `Denied(reason)` with reason `unconfigured`,

@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.14] - 2026-12-22
+
+### Added
+
+- **Four services** with a `Policy`, an nvlist API, a README and a THREAT.md
+  each: `Services::Bhyve` (runs guests for an unprivileged manager: builds the
+  spec itself, checks the guest's tap, copies the seed image from a descriptor,
+  supervises, rctl limits, events, adopts running guests after a restart),
+  `Services::Console` (captures guest serial consoles in capability mode: ring
+  buffer, log, events, `type`, `login`, history and stripped text),
+  `Services::Switch` (a bridge and taps owned by interface description) and
+  `Services::PF` (port forwards in one anchor from typed forwards, with the
+  fixed NAT and filter rules written by the service).
+- `Services::Release::Server.new(file_mode: 0o640)`: the mode of a finished
+  image (0o600 by default; only 0o600 and 0o640 are accepted).
+- `Services::Zfs` `exists` (behind `List`): a lookup that cannot fail.
+- `FreeBSD::PF.anchor_called?(anchor)`, `Privsep.keep_fd(fd)`,
+  `SafeFS::LibSafeFS.fchmodat`.
+
+### Changed
+
+- `Services::Zfs` no longer logs `NotFound`, `Exists`, `Denied`, `Invalid` and
+  `LimitExceeded` (they describe the client's request); `Busy`, `Failed` and
+  unmapped errors are still logged.
+- An edge from `Privsep::Daemon.connect` / `Api::Client.connect` no longer ends
+  the process when the daemon goes away (or breaks the protocol), also in a
+  graph child: the edge is closed, calls raise `PeerGoneError`, `Edge#on_close`
+  runs. The "exit on peer loss" rule stays for graph edges.
+
 ## [15.2.13] - 2026-12-22
 
 ### Added

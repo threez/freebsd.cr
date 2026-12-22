@@ -221,6 +221,13 @@ module FreeBSD::Privsep
     # Connect to a daemon at `path` and return the edge (not started: build the
     # client with it, then `#start`; `Api::Client.connect` does that).
     # `server_uid` refuses a daemon that does not run as that user.
+    #
+    # The edge does not take part in the "exit on peer loss" rule of graph
+    # edges (`Privsep.on_peer_gone`, the supervisor of a graph child): the
+    # program chose to open it and can open it again. When the daemon goes
+    # away, or breaks the protocol, the edge is closed, pending and later
+    # calls raise `PeerGoneError`, and `Edge#on_close` runs; the process keeps
+    # going. Replace that with `Edge#on_peer_gone` / `#on_trap` if needed.
     def self.connect(path : String, *, limits : Limits = Limits.new, local : String = "client",
                      server_uid : Int? = nil) : Edge
       socket = UNIXSocket.new(path, Socket::Type::SEQPACKET)
@@ -231,7 +238,10 @@ module FreeBSD::Privsep
           raise Error.new("the daemon at #{path} runs as uid #{peer.uid}, not #{server_uid}")
         end
       end
-      Edge.new(socket, peer: "daemon", local: local, limits: limits, any_peer: true)
+      edge = Edge.new(socket, peer: "daemon", local: local, limits: limits, any_peer: true)
+      edge.on_peer_gone { |event| STDERR.puts "privsep[#{event.process}]: daemon connection closed (#{event.reason})" }
+      edge.on_trap { |event| STDERR.puts "privsep[#{event.process}]: daemon connection closed (#{event.kind.to_s.downcase}): #{event.reason}" }
+      edge
     end
 
     # Whether the kernel's view of `peer` passes the allow-lists.

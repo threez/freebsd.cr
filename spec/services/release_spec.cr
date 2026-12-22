@@ -150,6 +150,25 @@ describe "FreeBSD::Services::Release" do
         end
       end
 
+      it "gives a finished image the configured file_mode (0600 by default)" do
+        with_svc_mirror do |mirror, base|
+          [{nil, 0o600}, {0o640, 0o640}].each do |(mode, expected)|
+            svc_rel_tmpdir do |dir|
+              server = mode ? SR::Server.new(mirrors: [base], versions: /15\.\d+/, branches: ["RELEASE"], max_bytes: 10_i64 << 20, file_mode: mode) : svc_rel_server(base)
+              directory = File.open(dir)
+              svc_rel_client(server).fetch(svc_rel_spec, directory, true)
+              directory.close
+              (File.info(File.join(dir, SVC_REL_NAME)).permissions.value & 0o777).should eq(expected)
+            end
+          end
+        end
+      end
+
+      it "refuses a file_mode other than 0600 and 0640" do
+        expect_raises(ArgumentError) { SR::Server.new(file_mode: 0o644) }
+        expect_raises(ArgumentError) { SR::Server.new(file_mode: 0o666) }
+      end
+
       it "reuses a verified file that is already there" do
         with_svc_mirror do |mirror, base|
           svc_rel_tmpdir do |dir|

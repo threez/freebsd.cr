@@ -58,6 +58,7 @@ module FreeBSD::SafeFS
     fun fstatat(fd : Int32, path : UInt8*, buf : LibC::Stat*, flag : Int32) : Int32
     fun unlinkat(fd : Int32, path : UInt8*, flag : Int32) : Int32
     fun renameat(from_fd : Int32, from : UInt8*, to_fd : Int32, to : UInt8*) : Int32
+    fun fchmodat(fd : Int32, path : UInt8*, mode : UInt16, flag : Int32) : Int32
     fun mkdirat(fd : Int32, path : UInt8*, mode : UInt16) : Int32
     fun fdopendir(fd : Int32) : LibC::DIR*
   end
