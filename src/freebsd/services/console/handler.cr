@@ -124,7 +124,7 @@ module FreeBSD::Services::Console
 
     def text(name : String, max_chars : Int32) : String
       raise Api::Refused.new(text: "max_chars must be positive") unless max_chars > 0
-      stripped = Stripper.strip(capture(name).ring.to_slice).rstrip
+      stripped = Stripper.strip(capture(name).ring.to_slice, normalize: true).rstrip
       stripped.size > max_chars ? stripped[stripped.size - max_chars..] : stripped
     end
 

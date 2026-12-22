@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.2.15] - 2026-12-22
+
+### Fixed
+
+- `Services::Bhyve`: the seed directory check compared the owner (a `String`)
+  with `0`, so every `start` failed; guests could not start.
+- `Services::Bhyve`: `adopt: true` found no guest (a running bhyve sets its
+  process title to `bhyve: <name>`). `start` also refuses a guest whose bhyve
+  process the service does not know instead of destroying its VM, and the
+  service logs when a guest stops.
+- `Services::Switch` and `Services::PF`: `Failed` is benign like the other
+  services' (a host failure no longer spends the client's error budget).
+- `Services::PF` `prepare` loads a main rule set it wrote earlier when pf does
+  not run yet.
+
+### Changed
+
+- `Services::Console` `text` returns `\n` line ends without runs of blank
+  lines (`Stripper.strip(bytes, normalize: true)`).
+
 ## [15.2.14] - 2026-12-22
 
 ### Added

@@ -24,7 +24,7 @@ server = FreeBSD::Services::Console::Server.new(policy)
 | `type` | `name`, `text` | Writes the bytes as given (`"\r"` is Enter), at most `max_type` bytes |
 | `login` | `name`, `user`, `password` | Only when the last 128 bytes end at a `login:` prompt; types the user, waits up to `login_timeout` (10 s) for `Password:`, types the password |
 | `history` | `name` → `Bytes` | The ring buffer, raw (replay it to a viewer) |
-| `text` | `name`, `max_chars` → `String` | The history without escape sequences, right-trimmed, the last `max_chars` characters |
+| `text` | `name`, `max_chars` → `String` | The history without escape sequences, with `\n` line ends and no runs of blank lines, right-trimmed, the last `max_chars` characters |
 
 Events: `output(name, data)` as data arrives; `closed(name)` when the guest end
 goes away (only for the capture that is current under that name, not after

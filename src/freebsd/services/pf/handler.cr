@@ -35,11 +35,21 @@ module FreeBSD::Services::PF
           if File.info?(conf, follow_symlinks: false).nil?
             File.write(conf, @policy.main_conf_text, perm: 0o644)
             ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
+          elsif ours?(conf)
+            # Written by an earlier run, but pf may not run yet (first
+            # pf_enable, no reboot): load it so enabling pf does not start
+            # with an empty main rule set.
+            ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
           end
           ::FreeBSD::PF.enable
           ::FreeBSD::PF.anchor_called?(anchor)
         end
       end
+    end
+
+    private def ours?(conf : String) : Bool
+      info = File.info?(conf, follow_symlinks: false)
+      !info.nil? && info.file? && File.read(conf) == @policy.main_conf_text
     end
 
     def forwards(forwards : Array(Forward)) : Nil

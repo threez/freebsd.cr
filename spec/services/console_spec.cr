@@ -61,6 +61,12 @@ describe FreeBSD::Services::Console do
       CSvc::Stripper.strip(raw.to_slice).should eq("red ok\r\ndone")
     end
 
+    it "normalizes line ends and blank-line runs on request" do
+      raw = "a\r\nb\rc\r\n\r\n\r\n\r\nd".to_slice
+      CSvc::Stripper.strip(raw, normalize: true).should eq("a\nb\nc\n\nd")
+      CSvc::Stripper.strip(raw).should contain("\r\n")
+    end
+
     it "keeps text and tabs, survives invalid UTF-8 and cut escapes" do
       CSvc::Stripper.strip("a\tb\xFFc".to_slice).should eq("a\tb�c")
       CSvc::Stripper.strip(Bytes.empty).should eq("")

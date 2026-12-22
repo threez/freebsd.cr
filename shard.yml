@@ -1,5 +1,5 @@
 name: freebsd
-version: 15.2.14
+version: 15.2.15
 
 authors:
   - Vincent Landgraf <vincent@landgrafx.de>

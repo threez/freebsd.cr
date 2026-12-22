@@ -67,6 +67,7 @@ module FreeBSD::Services::Bhyve
       end
       begin
         copy_seed(machine.name, seed)
+        refuse_foreign(machine.name)
         destroy_leftover(machine.name)
         wait_for_disk(machine.name)
         warn_racct
@@ -158,9 +159,10 @@ module FreeBSD::Services::Bhyve
 
     # Copies at most `max_seed` bytes of *seed* into the service's own
     # directory (root-only): no path of the client is opened.
-    private def copy_seed(name : String, seed : IO::FileDescriptor) : Nil
+    # :nodoc:
+    def copy_seed(name : String, seed : IO::FileDescriptor) : Nil
       info = File.info(@policy.seed_dir)
-      unless info.directory? && info.owner_id == 0 && (info.permissions.value & 0o077) == 0
+      unless info.directory? && info.owner_id == "0" && (info.permissions.value & 0o077) == 0
         log("seed_dir", name, RuntimeError.new("#{@policy.seed_dir} must be a directory of root with mode 0700"))
         raise Api::Failed.new(operation: "start")
       end
@@ -182,6 +184,27 @@ module FreeBSD::Services::Bhyve
     rescue ex : IO::Error | File::Error
       log("seed", name, ex)
       raise Api::Failed.new(operation: "start")
+    end
+
+    # A bhyve process the service does not know still runs this guest:
+    # destroying its VM would power it off hard.
+    private def refuse_foreign(name : String) : Nil
+      if bhyve_process(name)
+        raise Api::Invalid.new(reason: "#{name} runs outside the service")
+      end
+    rescue ex : ::FreeBSD::Procstat::Error
+      log("refuse_foreign", name, ex)
+    end
+
+    # The bhyve process of guest *name*. Once running, bhyve sets its process
+    # title to "bhyve: <name>", so the arguments are that one string (or its
+    # words); before that the name is the last argument.
+    # :nodoc:
+    def bhyve_process(name : String, processes = ::FreeBSD::Procstat.processes.select { |process| process.command == "bhyve" })
+      processes.find do |candidate|
+        arguments = candidate.arguments
+        arguments.last? == name || arguments.join(' ') == "bhyve: #{name}"
+      end
     end
 
     # A VM left behind by a killed bhyve (no process of ours runs it).
@@ -248,6 +271,7 @@ module FreeBSD::Services::Bhyve
       end
       @lock.synchronize { @guests.delete(entry.name) }
       entry.done.close
+      STDERR.puts "bhyve service: #{entry.name} stopped: #{reason}" unless first && reason == "failed: unknown"
       emit_stopped(entry.name, reason) unless first && reason == "failed: unknown"
     end
 
@@ -291,7 +315,7 @@ module FreeBSD::Services::Bhyve
       ::FreeBSD::Bhyve.all.each do |machine|
         name = machine.name
         next unless @policy.name.match(name).try { |found| found.begin == 0 && found.end == name.size }
-        process = processes.find { |candidate| candidate.arguments.last? == name } || next
+        process = bhyve_process(name, processes) || next
         entry = Entry.new(name)
         entry.pid = process.pid.to_i64
         @guests[name] = entry
@@ -309,6 +333,7 @@ module FreeBSD::Services::Bhyve
       entry.pid = 0_i64
       @lock.synchronize { @guests.delete(entry.name) }
       entry.done.close
+      STDERR.puts "bhyve service: #{entry.name} stopped: adopted guest exited"
       emit_stopped(entry.name, "adopted guest exited")
     end
 
