@@ -38,6 +38,14 @@ README with its findings, the controls in place and what remains; the
 threat model and the rules they follow are in the root
 [`THREAT.md`](../../../THREAT.md).
 
+Services marked `sandbox false` need what capability mode forbids: opening
+paths (`/dev/zfs`, `/dev/pf`, `rc.conf`), `kldload`, creating sockets for
+interface ioctls, exec (pkg scripts, rc scripts, bhyve) or new network
+connections (`release`, which could only use Casper DNS and still connects).
+They run as small, hardened processes (`harden`) and are policy-checked; the
+Capsicum ones (`archive`, `cloud_init`, `rc_conf`, `unbound`, `console`,
+`sqlite`) need only descriptors.
+
 ## Running a service
 
 Each service is a library class (`Api`, `Server` or `Handler`, plus a typed

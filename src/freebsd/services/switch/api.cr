@@ -30,6 +30,6 @@ module FreeBSD::Services::Switch
     # `max_taps` would be exceeded.
     error LimitExceeded, limit : String, benign: true
     # Any other failure; the details stay in the service's log.
-    error Failed, operation : String
+    error Failed, operation : String, benign: true
   end
 end

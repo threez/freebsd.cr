@@ -68,8 +68,12 @@ is already running"), `Failed(operation)` (details in the service's log).
 `on_edge_closed` leaves the guests running: a restarted client calls
 `running` and takes them over. With `adopt: true`, guests that run when the
 service itself starts are found again (the VM in `/dev/vmm/<name>` whose bhyve
-process carries the name as its last argument) and supervised, so the service
+process is titled `bhyve: <name>`, or has the name as its last argument) and supervised, so the service
 can be a `restart: :on_failure` process without orphaning guests. An adopted
 guest has no `Guest` handle: `stop` powers the VM off and signals the process.
+
+`start` refuses a guest whose bhyve process the service does not know
+(`Invalid("<name> runs outside the service")`) instead of destroying its VM
+under it. The service logs a line when a guest stops.
 
 See [THREAT.md](THREAT.md).

@@ -53,7 +53,14 @@ module FreeBSD::Services::Console
   # OSC (`ESC ] … BEL` or `ESC \`, window titles), other two-byte escapes, and
   # stray control characters except newline, carriage return and tab.
   module Stripper
-    def self.strip(bytes : Bytes) : String
+    # With *normalize*, line ends become `\n` (`\r\n` and a bare `\r`) and runs
+    # of blank lines shrink to one.
+    def self.strip(bytes : Bytes, normalize : Bool = false) : String
+      text = strip_escapes(bytes)
+      normalize ? text.gsub("\r\n", "\n").gsub('\r', '\n').gsub(/\n{3,}/, "\n\n") : text
+    end
+
+    private def self.strip_escapes(bytes : Bytes) : String
       buf = IO::Memory.new
       i = 0
       while i < bytes.size

@@ -1,5 +1,6 @@
 require "../spec_helper"
 require "../privsep/spec_helper"
+require "file_utils"
 require "../../src/freebsd/services/bhyve"
 
 private alias BSvc = FreeBSD::Services::Bhyve
@@ -124,6 +125,28 @@ describe FreeBSD::Services::Bhyve do
   end
 
   {% if flag?(:freebsd) %}
+    it "copies the seed into a root-only directory, and refuses any other" do
+      next unless LibC.getuid == 0
+      dir = File.join(Dir.tempdir, "crseed#{Random.rand(100_000)}")
+      Dir.mkdir(dir, 0o700)
+      begin
+        server = BSvc::Server.new(bhyve_policy(seed_dir: dir))
+        src = File.tempfile("seed")
+        src.print("image")
+        src.rewind
+        server.copy_seed("t1", src)
+        File.read(File.join(dir, "t1.iso")).should eq("image")
+        File.chmod(dir, 0o755)
+        src.rewind
+        with_trap_capture do |_traps|
+          expect_raises(BApi::Failed) { server.copy_seed("t1", src) }
+        end
+        src.delete
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
     it "hands over the host end of the console, raw and non-blocking" do
       next unless LibC.getuid == 0
       FreeBSD::Kld.ensure_loaded("nmdm")
