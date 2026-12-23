@@ -2,6 +2,7 @@ require "digest/sha256"
 require "./api"
 require "./policy"
 require "../../safe_fs"
+require "../trusted_root"
 
 module FreeBSD::Services::Files
   # The files service: wraps `FreeBSD::SafeFS`. It runs as a root process
@@ -83,34 +84,12 @@ module FreeBSD::Services::Files
       nil
     end
 
-    # *path* is reached from `/` through real directories only (no symlink),
-    # and every directory above it belongs to root and cannot be written by
-    # group or others. Without that, whoever can change a parent could point
-    # the writes at another place.
+    # The jail root and everything above it must be trusted (see `TrustedRoot`).
     private def trusted_directory!(path : String) : Nil
-      parts = ::FreeBSD::SafeFS.components(path)
-      current = ::FreeBSD::SafeFS.open_dir("/")
-      begin
-        parts.each do |part|
-          trusted_owner!(current, path)
-          child = ::FreeBSD::SafeFS.walk(current, [part])
-          LibC.close(current)
-          current = child
-        end
-        trusted_owner!(current, path) # the jail root itself
-      ensure
-        LibC.close(current)
-      end
-    rescue ::FreeBSD::SafeFS::SymlinkError | ::FreeBSD::SafeFS::PathError
-      raise Api::Denied.new(reason: "symlink or bad path")
-    end
-
-    private def trusted_owner!(fd : Int32, path : String) : Nil
-      stat = uninitialized LibC::Stat
-      raise Api::Failed.new(operation: "stat") if LibC.fstat(fd, pointerof(stat)) != 0
-      return if stat.st_uid == 0 && (stat.st_mode & 0o022) == 0
-      STDERR.puts "files service: untrusted directory at or above #{path}"
-      raise Api::Denied.new(reason: "untrusted path")
+      reason = TrustedRoot.verify(path)
+      return unless reason
+      STDERR.puts "files service: #{reason} at or above #{path}"
+      raise Api::Denied.new(reason: reason)
     end
 
     private def guarded(operation : String, &)
