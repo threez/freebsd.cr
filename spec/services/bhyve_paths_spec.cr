@@ -37,7 +37,7 @@ private class FakeGuest < FreeBSD::Bhyve::Guest
   end
 
   def pid : Int64
-    4242_i64
+    2_000_000_000_i64
   end
 
   def wait : FreeBSD::Bhyve::ExitReason
@@ -267,7 +267,7 @@ describe "FreeBSD::Services::Bhyve (paths)" do
         File.exists?(File.join(dir, "t1.json")).should be_false
         File.exists?(File.join(dir, "t2.iso")).should be_true # another guest's
         # running: left alone
-        server.t_add("t2", 4242_i64)
+        server.t_add("t2", 2_000_000_000_i64)
         server.destroy("t2")
         File.exists?(File.join(dir, "t2.iso")).should be_true
         expect_raises(BhpApi::Invalid) { server.destroy("../t2") }
@@ -282,9 +282,9 @@ describe "FreeBSD::Services::Bhyve (paths)" do
       server.t_add("starting", 0_i64) # no process yet
       finished = server.t_add("done", 99_i64)
       finished.done.close
-      server.t_add("up", 4242_i64)
+      server.t_add("up", 2_000_000_000_i64)
       server.running.map(&.name).should eq(["up"])
-      server.running.first.pid.should eq(4242)
+      server.running.first.pid.should eq(2_000_000_000)
     end
 
     it "waits for the disk to show up, and only so long" do
