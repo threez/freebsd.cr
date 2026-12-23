@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `Services::Switch#bind_tap` no longer refuses a guest because of entries the
+  kernel only learned (its own MAC on its own tap, another guest's single frame
+  with its MAC, an ARP entry or an incomplete one for its address): only static
+  bridge entries on another member and permanent neighbor entries with another
+  MAC count as bound; the learned ones are replaced (ISSUES 30).
+
 ### Added
 
 - `Services::Accounts` (the Users service of the roadmap): users, groups, group
@@ -16,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   when `etc` or a file in it is a link.
 - `Services::TrustedRoot`: the "root and every parent are root-owned and not
   group/world-writable" check, shared by Files and Accounts.
+- `Services::PF` policy option `block_tap_frames`: `ether block in quick on tap` in
+  the main rule set, which stops a guest's broadcast frame from reaching the host
+  around the bridge rules (`isolate_host`, `guest_ports`, `drop_broadcast`). Older
+  `pf.conf` texts of the service are recognised and rewritten; an operator's file
+  gets a hint in the log (ISSUES 31).
 - `Services::Files`: installs bytes a less trusted process rendered at allow-listed
   paths below a jail root as a privsep service (`install`, `remove`, `digest`).
   Policy: root prefixes and path rules with modes, owners and a size limit; no

@@ -152,11 +152,11 @@ describe "FreeBSD::Services::PF (paths)" do
       policy.reassemble?.should be_true
       policy.main_conf_text.should contain("set reassemble yes\n")
       old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n"
-      policy.main_conf_texts.should eq([policy.main_conf_text, old])
+      policy.main_conf_texts.first(2).should eq([policy.main_conf_text, old])
       plain = pfp_policy(reassemble: false)
       plain.reassemble?.should be_false
       plain.main_conf_text.should eq(old)
-      plain.main_conf_texts.should eq([policy.main_conf_text, old])
+      plain.main_conf_texts.first(2).should eq([policy.main_conf_text, old])
       # the option is a line before the rules: pf.conf wants options first
       text = policy.main_conf_text
       (text.index!("set reassemble") < text.index!("nat-anchor")).should be_true
@@ -185,6 +185,25 @@ describe "FreeBSD::Services::PF (paths)" do
       server = PfpSvc::Server.new(pfp_policy)
       expect_raises(PfpApi::Invalid) { server.forwards([pfp_fwd(80, "10.77.0.5; pass all")]) }
       expect_raises(PfpApi::LimitExceeded) { server.forwards((1..4).map { |i| pfp_fwd(i) }) }
+    end
+
+    it "adds an Ethernet block on the taps only when asked, and knows every text it wrote" do
+      off = pfp_policy
+      off.block_tap_frames?.should be_false
+      off.main_conf_text.should_not contain("ether")
+      off.main_definition.to_s.should_not contain("ether")
+      on = pfp_policy(block_tap_frames: true)
+      on.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nether block in quick on tap\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      on.main_definition.to_s.should contain("ether block in quick on tap")
+      # a file of any earlier shape is still recognised, so it is rewritten
+      [off, on, pfp_policy(reassemble: false), pfp_policy(reassemble: false, block_tap_frames: true)].each do |policy|
+        on.main_conf_texts.should contain(policy.main_conf_text)
+        off.main_conf_texts.should contain(policy.main_conf_text)
+      end
+      # pf.conf order: options, Ethernet rules, translation
+      text = on.main_conf_text
+      (text.index!("set reassemble") < text.index!("ether block")).should be_true
+      (text.index!("ether block") < text.index!("nat-anchor")).should be_true
     end
   end
 
@@ -225,6 +244,14 @@ describe "FreeBSD::Services::PF (paths)" do
           server.prepare.should be_true
           File.read(conf).should contain("set reassemble yes")
           FreeBSD::PF.reassemble?.should be_true
+          # the Ethernet rule on the taps comes and goes with the option
+          tapped = PfpSvc::Server.new(pfp_policy(anchor: anchor, main_conf: conf, block_tap_frames: true))
+          tapped.prepare.should be_true
+          File.read(conf).should eq(tapped.policy.main_conf_text)
+          FreeBSD::PF.ether_rules.map(&.interface).should contain("tap")
+          server.prepare.should be_true
+          File.read(conf).should_not contain("ether")
+          FreeBSD::PF.ether_rules.should be_empty
           # a foreign file (also a symlink and a directory) is never overwritten or followed
           FreeBSD::PF.load(FreeBSD::PF.ruleset { }, anchor: "") # the kernel no longer calls the anchor
           FreeBSD::PF.set_reassemble(false)

@@ -45,13 +45,24 @@ module FreeBSD::Services::PF
             write_conf(conf) unless File.read(conf) == @policy.main_conf_text
             ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
             apply_reassemble
-          elsif @policy.reassemble?
-            STDERR.puts "pf service: #{conf} is not the service's own: add `set reassemble yes` to it, " \
-                        "or large fragmented packets from guests are lost"
+          else
+            operator_hints(conf)
           end
           ::FreeBSD::PF.enable
           ::FreeBSD::PF.anchor_called?(anchor)
         end
+      end
+    end
+
+    # A main rule set that is not the service's own is left alone; say what it lacks.
+    private def operator_hints(conf : String) : Nil
+      if @policy.reassemble?
+        STDERR.puts "pf service: #{conf} is not the service's own: add `set reassemble yes` to it, " \
+                    "or large fragmented packets from guests are lost"
+      end
+      if @policy.block_tap_frames?
+        STDERR.puts "pf service: #{conf} is not the service's own: add `ether block in quick on tap` to it, " \
+                    "or a guest's broadcast frames reach the host around the bridge rules"
       end
     end
 

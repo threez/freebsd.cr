@@ -23,6 +23,7 @@ module FreeBSD::Services::PF
     getter max_guests : Int32
     getter? block_ipv6 : Bool
     getter? fail_closed : Bool
+    getter? block_tap_frames : Bool
     getter? protect_network : Bool
     getter? isolate_self : Bool
     getter? drop_broadcast : Bool
@@ -60,6 +61,14 @@ module FreeBSD::Services::PF
     # fragments are collected before NAT looks for ports (without it a large
     # fragmented packet from a guest is lost). It is only applied to a main
     # rule set the service wrote; an operator's own file is left alone.
+    # *block_tap_frames*: `ether block in quick on tap` in the main rule set.
+    # The bridge hands the host an extra copy of a broadcast frame, which
+    # arrives on the tap itself and passes the tap's rules, whatever the
+    # bridge rules say (a guest reaches any UDP service of the host and the
+    # limited broadcast); only that copy meets pf's Ethernet hook on a tap.
+    # Frames for other guests and for the host take the bridge's path and are
+    # not touched. It hits every interface of the group `tap`, also those of
+    # other programs, so it is off by default.
     def initialize(@anchor : String? = nil, @uplink : String = "", @bridge : String = "", @network : String = "", # ameba:disable Metrics/CyclomaticComplexity
                    @gateway : String? = nil, @max_forwards : Int32 = 0,
                    @reserved_ports : Hash(Int32, String) = {} of Int32 => String,
@@ -68,7 +77,7 @@ module FreeBSD::Services::PF
                    @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true,
                    @guest_taps : Regex? = nil, @max_guests : Int32 = 0, @block_ipv6 : Bool = true,
                    @fail_closed : Bool = false, @protect_network : Bool = false, @isolate_self : Bool = false,
-                   @drop_broadcast : Bool = false)
+                   @drop_broadcast : Bool = false, @block_tap_frames : Bool = false)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -239,7 +248,9 @@ module FreeBSD::Services::PF
     # and call the anchor.
     def main_definition : ::FreeBSD::PF::Definition
       name = anchor!
+      block_taps = @block_tap_frames
       ::FreeBSD::PF.ruleset do
+        ether :block, :in, on: "tap", quick: true if block_taps
         nat_anchor name
         rdr_anchor name
         pass quick: true, on: "lo0"
@@ -249,19 +260,21 @@ module FreeBSD::Services::PF
 
     # `main_definition` as pf.conf text.
     def main_conf_text : String
-      conf_text(@reassemble)
+      conf_text(@reassemble, @block_tap_frames)
     end
 
     # Every text a main rule set of this service may have: with and without
-    # the reassemble line (versions before it wrote the second), so a file
-    # written by an older version is still recognised and then rewritten.
+    # the reassemble line and the Ethernet rule (older versions wrote fewer
+    # lines), so a file written by an older version, or with another option, is
+    # still recognised and then rewritten.
     def main_conf_texts : Array(String)
-      [conf_text(true), conf_text(false)]
+      [conf_text(true, false), conf_text(false, false), conf_text(true, true), conf_text(false, true)]
     end
 
-    private def conf_text(reassemble : Bool) : String
+    private def conf_text(reassemble : Bool, block_taps : Bool) : String
       name = anchor!
       options = reassemble ? "set reassemble yes\n" : ""
+      options += "ether block in quick on tap\n" if block_taps
       "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
     end
   end

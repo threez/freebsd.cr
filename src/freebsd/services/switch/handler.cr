@@ -253,15 +253,29 @@ module FreeBSD::Services::Switch
       end
     end
 
-    # Denied when *mac* or *address* is bound to something other than *tap*.
+    # Denied when *mac* or *address* is bound to something other than *tap*:
+    # a static bridge entry for the MAC on another member, or a permanent
+    # neighbor entry for the address with another MAC. What the kernel only
+    # learned (a bridge entry on any member, an ARP entry, also an incomplete
+    # one) is no binding: it is dropped, so a guest's own traffic from before
+    # the binding, or another guest's single frame with its MAC, neither
+    # blocks nor survives it.
     private def check_free(bridge : ::FreeBSD::Net::Interface, tap : String, mac : String, address : String) : Nil
       entries = bridge.bridge_addresses
       mine = entries.select { |entry| entry.static && entry.member == tap }.map(&.mac.to_s)
-      raise Api::Denied.new(reason: "mac in use") if entries.any? { |entry| entry.mac.to_s == mac && !mine.includes?(mac) }
-      taken = ::FreeBSD::Net.neighbors(family: :inet, interface: bridge).any? do |entry|
-        entry.address == address && !mine.includes?(entry.mac.to_s)
+      raise Api::Denied.new(reason: "mac in use") if entries.any? { |entry| entry.static && entry.member != tap && entry.mac.to_s == mac }
+      neighbors = ::FreeBSD::Net.neighbors(family: :inet, interface: bridge).select { |entry| entry.address == address }
+      taken = neighbors.any? do |entry|
+        entry.permanent? && (other = entry.mac) && other.to_s != mac && !mine.includes?(other.to_s)
       end
       raise Api::Denied.new(reason: "address in use") if taken
+      drop_learned(bridge, mac, address, entries, neighbors)
+    end
+
+    private def drop_learned(bridge : ::FreeBSD::Net::Interface, mac : String, address : String,
+                             entries : Array(::FreeBSD::Net::BridgeAddress), neighbors : Array(::FreeBSD::Net::Neighbor)) : Nil
+      bridge.delete_address(mac) rescue nil if entries.any? { |entry| !entry.static && entry.mac.to_s == mac }
+      ::FreeBSD::Net.delete_neighbor(address, bridge) rescue nil if neighbors.any? { |entry| !entry.permanent? }
     end
 
     # Makes *tap* a private port when the policy asks for it.
