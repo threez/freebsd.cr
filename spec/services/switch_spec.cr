@@ -67,6 +67,33 @@ describe FreeBSD::Services::Switch do
     end
   end
 
+  describe "epair and eiface names" do
+    it "validates the patterns and the limits" do
+      policy = SwSvc::Policy.new(bridge: "br", ng_bridge: "ngbr", max_epairs: 1, max_eifaces: 1)
+      policy.epair!("epair12a").should eq("epair12a")
+      ["epair12b", "epair12", "tap0", "epair12a ", "epair1234567890a"].each { |bad| expect_raises(SwApi::Invalid) { policy.epair!(bad) }.reason.should eq("epair") }
+      policy.eiface!("ngeth3").should eq("ngeth3")
+      ["ngeth", "em0", "ngeth3 "].each { |bad| expect_raises(SwApi::Invalid) { policy.eiface!(bad) }.reason.should eq("eiface") }
+      expect_raises(ArgumentError) { SwSvc::Policy.new(bridge: "br", max_epairs: -1) }
+      expect_raises(ArgumentError) { SwSvc::Policy.new(bridge: "br", max_eifaces: -1) }
+      expect_raises(ArgumentError) { SwSvc::Policy.new(bridge: "br", ng_bridge: "bad name") }
+      expect_raises(SwApi::Denied) { SwSvc::Policy.new(bridge: "br").ng_bridge! }
+    end
+  end
+
+  it_on_capsicum "refuses epair and eiface requests before touching an interface" do
+    with_trap_capture do |_traps|
+      client = switch_client(SwSvc::Policy.new(bridge: "crsw0", owner: /[a-z]+/, max_epairs: 1, max_eifaces: 1))
+      expect_raises(SwApi::Invalid) { client.epair("Bad", "") }.reason.should eq("owner")
+      expect_raises(SwApi::Invalid) { client.epair("web", "tap0") }.reason.should eq("epair")
+      expect_raises(SwApi::Invalid) { client.destroy_epair("web", "epair0b") }.reason.should eq("epair")
+      expect_raises(SwApi::Denied) { client.eiface("web", "") }.reason.should eq("unconfigured") # no ng_bridge
+      expect_raises(SwApi::Denied) { client.destroy_eiface("web", "ngeth0") }.reason.should eq("unconfigured")
+      with_ng = switch_client(SwSvc::Policy.new(bridge: "crsw0", ng_bridge: "crng0", owner: /[a-z]+/, max_eifaces: 1))
+      expect_raises(SwApi::Invalid) { with_ng.eiface("web", "em0") }.reason.should eq("eiface")
+    end
+  end
+
   it_on_capsicum "refuses bind_tap when private ports are off or arguments are bad" do
     with_trap_capture do |_traps|
       client = switch_client(switch_policy)
@@ -142,6 +169,67 @@ describe FreeBSD::Services::Switch do
           FreeBSD::Net.interfaces.each do |iface|
             iface.destroy if iface.kind == "tap" && iface.description.to_s.starts_with?("cr-test:")
           end
+          FreeBSD::Net.interface?(bridge).try(&.destroy)
+        end
+      end
+    end
+
+    it "creates epairs and netgraph eifaces, tagged, limited and bound" do
+      next unless LibC.getuid == 0
+      bridge = "crsw#{Random.rand(100_000)}"
+      ng = "crng#{Random.rand(100_000)}"
+      policy = SwSvc::Policy.new(bridge: bridge, address: "10.99.0.1/24", description_prefix: "cr-test:",
+        owner: /[a-z][a-z0-9-]{0,20}/, max_taps: 1, modules: %w[if_bridge if_tap if_epair ng_bridge ng_eiface ng_ether],
+        private_ports: true, max_epairs: 2, ng_bridge: ng, max_eifaces: 1)
+      with_trap_capture do |_traps|
+        client = switch_client(policy)
+        begin
+          client.prepare
+          net = FreeBSD::Net.interface(bridge)
+          net.update { mtu 1400 }
+          host = client.epair("web", "")
+          host.should match(/\Aepair\d+a\z/)
+          jail = host.rchop('a') + "b"
+          {host, jail}.each do |name|
+            FreeBSD::Net.interface(name).description.should eq("cr-test:web")
+            FreeBSD::Net.interface(name).mtu.should eq(1400)
+          end
+          net.members.should contain(host)
+          net.bridge_member(host).flags.private?.should be_true
+          client.epair("web", host).should eq(host) # kept
+          second = client.epair("db", host)         # not db's: a new one
+          second.should_not eq(host)
+          expect_raises(SwApi::LimitExceeded) { client.epair("cache", "") }.limit.should eq("epairs")
+
+          client.bind_tap("web", host, "02:00:00:00:00:B1", "10.99.0.20")
+          FreeBSD::Net.interface(jail).mac.to_s.should eq("02:00:00:00:00:b1")
+          net.bridge_addresses.any? { |e| e.static && e.member == host }.should be_true
+          expect_raises(SwApi::Denied) { client.bind_tap("db", host, "02:00:00:00:00:b2", "10.99.0.21") }.reason.should eq("not owned")
+
+          expect_raises(SwApi::Denied) { client.destroy_epair("web", second) }.reason.should eq("not owned")
+          client.destroy_epair("web", host)
+          FreeBSD::Net.exists?(host).should be_false
+          FreeBSD::Net.exists?(jail).should be_false
+          FreeBSD::Net.neighbor?("10.99.0.20", net).should be_nil
+          client.destroy_epair("web", host) # gone: no error
+          client.destroy_epair("db", second)
+
+          eif = client.eiface("web", "")
+          eif.should match(/\Angeth\d+\z/)
+          FreeBSD::Net.interface(eif).description.should eq("cr-test:web")
+          FreeBSD::Net.interface(eif).mtu.should eq(1400)
+          FreeBSD::Netgraph::Bridge.find(ng).not_nil!.eifaces.should contain(eif)
+          client.eiface("web", eif).should eq(eif)
+          expect_raises(SwApi::LimitExceeded) { client.eiface("db", "") }.limit.should eq("eifaces")
+          expect_raises(SwApi::Denied) { client.destroy_eiface("db", eif) }.reason.should eq("not owned")
+          client.destroy_eiface("web", eif)
+          FreeBSD::Net.exists?(eif).should be_false
+          client.destroy_eiface("web", eif) # gone: no error
+        ensure
+          FreeBSD::Net.interfaces.each do |iface|
+            iface.destroy if {"tap", "epair"}.includes?(iface.kind) && iface.description.to_s.starts_with?("cr-test:")
+          end
+          FreeBSD::Netgraph::Bridge.find(ng).try(&.destroy)
           FreeBSD::Net.interface?(bridge).try(&.destroy)
         end
       end

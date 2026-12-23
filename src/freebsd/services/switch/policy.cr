@@ -15,6 +15,11 @@ module FreeBSD::Services::Switch
     getter sysctls : Hash(String, Int32)
     getter? private_ports : Bool
     getter mac : Regex
+    getter epair : Regex
+    getter max_epairs : Int32
+    getter ng_bridge : String?
+    getter eiface : Regex
+    getter max_eifaces : Int32
 
     BRIDGE_NAME = /\A[A-Za-z][A-Za-z0-9_]{0,14}\z/
 
@@ -24,17 +29,28 @@ module FreeBSD::Services::Switch
     # *private_ports*: every tap is a private port (guests cannot reach each
     # other directly) and `bind_tap` ties a tap to a MAC and an address.
     # *mac*: the pattern a bound MAC (lower case) must match entirely.
+    # *epair*: the host side names accepted, *max_epairs*: how many epairs may
+    # exist (0: none). *ng_bridge*: the netgraph bridge `eiface` uses (made by
+    # `prepare`), *eiface*: the interface names accepted, *max_eifaces*: how
+    # many may exist (0: none).
     # *owner*: the pattern owner names must match entirely. *tap*: the tap
     # names that are accepted. *modules* and *sysctls*: what `prepare` loads
     # and sets (names are checked as plain words).
     def initialize(@bridge : String? = nil, @address : String? = nil, @description_prefix : String = "",
                    @owner : Regex = /\A\z/, @tap : Regex = /\Atap\d+\z/, @max_taps : Int32 = 0,
                    @modules : Array(String) = [] of String, @sysctls : Hash(String, Int32) = {} of String => Int32,
-                   @private_ports : Bool = false, @mac : Regex = /02(:[0-9a-f]{2}){5}/)
+                   @private_ports : Bool = false, @mac : Regex = /02(:[0-9a-f]{2}){5}/,
+                   @epair : Regex = /epair\d+a/, @max_epairs : Int32 = 0,
+                   @ng_bridge : String? = nil, @eiface : Regex = /ngeth\d+/, @max_eifaces : Int32 = 0)
       if name = @bridge
         raise ArgumentError.new("invalid bridge #{name.inspect}") unless BRIDGE_NAME.matches?(name)
       end
       raise ArgumentError.new("negative max_taps") if @max_taps < 0
+      raise ArgumentError.new("negative max_epairs") if @max_epairs < 0
+      raise ArgumentError.new("negative max_eifaces") if @max_eifaces < 0
+      if name = @ng_bridge
+        raise ArgumentError.new("invalid ng_bridge #{name.inspect}") unless name.matches?(/\A[A-Za-z][A-Za-z0-9_]{0,14}\z/)
+      end
       raise ArgumentError.new("description_prefix has a control character") if @description_prefix.each_char.any?(&.ascii_control?)
       @modules.each { |mod| raise ArgumentError.new("invalid module #{mod.inspect}") unless mod.matches?(/\A[A-Za-z0-9_]+\z/) }
       @sysctls.each_key { |key| raise ArgumentError.new("invalid sysctl #{key.inspect}") unless key.matches?(/\A[A-Za-z0-9_.]+\z/) }
@@ -55,6 +71,23 @@ module FreeBSD::Services::Switch
     def tap!(name : String) : String
       raise Api::Invalid.new(reason: "tap") unless name.bytesize <= 15 && whole?(@tap, name)
       name
+    end
+
+    # *name* as the host side of an epair: matches `epair` entirely.
+    def epair!(name : String) : String
+      raise Api::Invalid.new(reason: "epair") unless name.bytesize <= 15 && whole?(@epair, name) && name.ends_with?('a')
+      name
+    end
+
+    # *name* as an eiface: matches `eiface` entirely.
+    def eiface!(name : String) : String
+      raise Api::Invalid.new(reason: "eiface") unless name.bytesize <= 15 && whole?(@eiface, name)
+      name
+    end
+
+    # The netgraph bridge, `Denied("unconfigured")` without one.
+    def ng_bridge! : String
+      @ng_bridge || raise Api::Denied.new(reason: "unconfigured")
     end
 
     # *text* as a bindable MAC: lower case `aa:bb:cc:dd:ee:ff`, unicast, not

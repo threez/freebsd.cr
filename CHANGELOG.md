@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::Switch`: epairs for jails (`epair`, `destroy_epair`; policy `epair`,
+  `max_epairs`) and the netgraph equivalent, an `ng_eiface` on an `ng_bridge`
+  (`eiface`, `destroy_eiface`; policy `ng_bridge`, `eiface`, `max_eifaces`).
+  Both are owned by description, take the bridge's MTU and are limited;
+  `bind_tap` also accepts an epair host side and sets the MAC on its jail side.
 - `Services::Switch`: policy options `private_ports` and `mac`, and the rpc
   `bind_tap(owner, tap, mac, address)` that ties an owned tap to one MAC (static
   bridge entry) and one IPv4 address (permanent neighbor entry); taps become
