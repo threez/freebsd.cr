@@ -138,13 +138,28 @@ describe "FreeBSD::Services::PF (paths)" do
 
     it "writes the main rule set text and definition for the anchor" do
       policy = pfp_policy
-      policy.main_conf_text.should eq("set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n")
       text = policy.main_definition.to_s
       text.should contain("nat-anchor \"crpfp\"")
       text.should contain("rdr-anchor \"crpfp\"")
       text.should contain("anchor \"crpfp\"")
       expect_raises(PfpApi::Denied) { PfpSvc::Policy.new.main_definition }
       expect_raises(PfpApi::Denied) { PfpSvc::Policy.new.main_conf_text }
+    end
+
+    it "asks for fragment reassembly unless told not to, and still knows the text without it" do
+      policy = pfp_policy
+      policy.reassemble?.should be_true
+      policy.main_conf_text.should contain("set reassemble yes\n")
+      old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n"
+      policy.main_conf_texts.should eq([policy.main_conf_text, old])
+      plain = pfp_policy(reassemble: false)
+      plain.reassemble?.should be_false
+      plain.main_conf_text.should eq(old)
+      plain.main_conf_texts.should eq([policy.main_conf_text, old])
+      # the option is a line before the rules: pf.conf wants options first
+      text = policy.main_conf_text
+      (text.index!("set reassemble") < text.index!("nat-anchor")).should be_true
     end
   end
 
@@ -195,11 +210,28 @@ describe "FreeBSD::Services::PF (paths)" do
           FreeBSD::RC::Conf.get("pf_enable").should eq("YES")
           # our own file: loaded again
           server.prepare.should be_true
+          # a file an older version wrote (no reassemble line) is brought up to date
+          File.write(conf, "set skip on lo0\nnat-anchor \"#{anchor}\"\nrdr-anchor \"#{anchor}\"\nanchor \"#{anchor}\"\n")
+          server.prepare.should be_true
+          File.read(conf).should eq(server.policy.main_conf_text)
+          File.read(conf).should contain("set reassemble yes")
+          FreeBSD::PF.reassemble?.should be_true # and pf runs with it
+          # with reassemble off the file keeps the plain text
+          plain = PfpSvc::Server.new(pfp_policy(anchor: anchor, main_conf: conf, reassemble: false))
+          plain.prepare.should be_true
+          File.read(conf).should eq(plain.policy.main_conf_text)
+          File.read(conf).should_not contain("reassemble")
+          FreeBSD::PF.reassemble?.should be_false
+          server.prepare.should be_true
+          File.read(conf).should contain("set reassemble yes")
+          FreeBSD::PF.reassemble?.should be_true
           # a foreign file (also a symlink and a directory) is never overwritten or followed
           FreeBSD::PF.load(FreeBSD::PF.ruleset { }, anchor: "") # the kernel no longer calls the anchor
+          FreeBSD::PF.set_reassemble(false)
           File.write(conf, "# mine\n")
           server.prepare.should be_false
           File.read(conf).should eq("# mine\n")
+          FreeBSD::PF.reassemble?.should be_false # an operator's rule set decides for itself
           File.delete(conf)
           File.symlink(File.join(dir, "elsewhere"), conf)
           server.prepare.should be_false

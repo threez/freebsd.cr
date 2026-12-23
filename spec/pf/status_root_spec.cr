@@ -57,6 +57,27 @@ describe "FreeBSD::PF status (root)" do
     end
   end
 
+  it "turns fragment reassembly on and off and reads it back" do
+    pending!("requires root") unless PF_ROOT
+    was = {FreeBSD::PF.reassemble?, FreeBSD::PF.reassemble_no_df?}
+    begin
+      FreeBSD::PF.set_reassemble(false)
+      FreeBSD::PF.reassemble?.should be_false
+      FreeBSD::PF.reassemble_no_df?.should be_false
+      FreeBSD::PF.set_reassemble(true)
+      FreeBSD::PF.reassemble?.should be_true
+      FreeBSD::PF.reassemble_no_df?.should be_false
+      FreeBSD::PF.set_reassemble(true, no_df: true)
+      FreeBSD::PF.reassemble?.should be_true
+      FreeBSD::PF.reassemble_no_df?.should be_true
+      FreeBSD::PF.set_reassemble(false, no_df: true) # off wins: the flag alone means nothing
+      FreeBSD::PF.reassemble?.should be_false
+      FreeBSD::PF.reassemble_no_df?.should be_false
+    ensure
+      FreeBSD::PF.set_reassemble(was[0], no_df: was[1])
+    end
+  end
+
   it "lists interfaces and sets skip" do
     pending!("requires root") unless PF_ROOT
     names = FreeBSD::PF.interfaces.map(&.name)

@@ -107,6 +107,43 @@ module FreeBSD::PF
     level
   end
 
+  # Turns fragment reassembly on or off (`set reassemble yes|no`). With it
+  # on, pf collects the fragments of a packet before it filters and
+  # translates, so NAT sees the ports or ICMP id that only the first
+  # fragment carries. `no_df` also reassembles packets that have the
+  # don't-fragment bit set (`set reassemble yes no-df`). The setting is
+  # global and lasts until the next rule set load that says otherwise.
+  def self.set_reassemble(enabled : Bool, *, no_df : Bool = false) : Nil
+    value = 0_u32
+    if enabled
+      value |= K::PF_REASS_ENABLED
+      value |= K::PF_REASS_NODF if no_df
+    end
+    ioctl("DIOCSETREASS", IOC::DIOCSETREASS, pointerof(value))
+  end
+
+  # True while fragment reassembly is on (`set reassemble yes`).
+  def self.reassemble? : Bool
+    reassembly & K::PF_REASS_ENABLED != 0
+  end
+
+  # True while reassembly also takes packets with the don't-fragment bit
+  # (`set reassemble yes no-df`).
+  def self.reassemble_no_df? : Bool
+    reassembly & K::PF_REASS_NODF != 0
+  end
+
+  private def self.reassembly : UInt32
+    input = NVList::Builder.new
+    begin
+      nv_ioctl("DIOCGETSTATUSNV", IOC::DIOCGETSTATUSNV, input) do |reply|
+        (reply.read_number?("reass") || 0_u64).to_u32!
+      end
+    ensure
+      input.close
+    end
+  end
+
   # Sets the host id pfsync uses (`set hostid`); 0 picks a random one.
   def self.hostid=(id : UInt32) : UInt32
     value = id

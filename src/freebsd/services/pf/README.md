@@ -23,7 +23,7 @@ server = FreeBSD::Services::PF::Server.new(policy)
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor) and loads it natively, also when an earlier run wrote it and pf does not run yet, enables pf. False when an existing main rule set does not call the anchor: the forwards would load but never apply (an operator's own file needs `pfctl`; a pf.conf parser is out of scope) |
+| `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor) and loads it natively, also when an earlier run wrote it and pf does not run yet, enables pf. With `reassemble: true` (the default) the file also says `set reassemble yes` and pf is told so at once, so fragments are collected before NAT looks for ports (without it large fragmented packets from a guest are lost, e.g. 4000 byte pings); a file an older version wrote is recognised and rewritten, an operator's own file is not touched (the service logs a hint). False when an existing main rule set does not call the anchor: the forwards would load but never apply (an operator's own file needs `pfctl`; a pf.conf parser is out of scope) |
 | `forwards(forwards : Array(Forward))` | `Forward(proto, host_port, address, port)` | Replaces the whole anchor atomically: the fixed rules of the policy plus one `rdr` per forward |
 
 Errors: `Denied(reason)` (`unconfigured`), `Invalid(reason)` (readable:

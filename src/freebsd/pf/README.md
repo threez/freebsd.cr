@@ -251,6 +251,8 @@ FreeBSD::PF.enable                 # => false if it was already running (pfctl -
 FreeBSD::PF.disable                # pfctl -d
 FreeBSD::PF.status                 # running, since, states, counters (pfctl -si)
 FreeBSD::PF.timeout("tcp.established"); FreeBSD::PF.set_timeout("tcp.established", 7200)
+FreeBSD::PF.set_reassemble(true)               # set reassemble yes (no_df: true: also packets with DF)
+FreeBSD::PF.reassemble?; FreeBSD::PF.reassemble_no_df?
 FreeBSD::PF.limit("states"); FreeBSD::PF.set_limit(:states, 200_000)
 FreeBSD::PF.interfaces             # with skip flags (pfctl -sI)
 FreeBSD::PF.skip("lo0")            # set skip on lo0

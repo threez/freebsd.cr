@@ -18,6 +18,7 @@ module FreeBSD::Services::PF
     getter? nat_out : Bool
     getter? icmp_to_host : Bool
     getter? isolate_host : Bool
+    getter? reassemble : Bool
     getter main_conf : String
     getter network_base : UInt32
     getter network_prefix : Int32
@@ -34,12 +35,16 @@ module FreeBSD::Services::PF
     # when *isolate_host* blocks the rest. *nat_out*: NAT for the network
     # (`nat on uplink`), *icmp_to_host*: guests may ping the host.
     # *main_conf*: the main rule set file `prepare` writes when it is missing.
+    # *reassemble*: `set reassemble yes` in that file and in the running pf, so
+    # fragments are collected before NAT looks for ports (without it a large
+    # fragmented packet from a guest is lost). It is only applied to a main
+    # rule set the service wrote; an operator's own file is left alone.
     def initialize(@anchor : String? = nil, @uplink : String = "", @bridge : String = "", @network : String = "",
                    @gateway : String? = nil, @max_forwards : Int32 = 0,
                    @reserved_ports : Hash(Int32, String) = {} of Int32 => String,
                    @guest_ports : Hash(String, Array(Int32)) = {} of String => Array(Int32),
                    @nat_out : Bool = false, @icmp_to_host : Bool = false, @isolate_host : Bool = false,
-                   @main_conf : String = "/etc/pf.conf")
+                   @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -166,8 +171,20 @@ module FreeBSD::Services::PF
 
     # `main_definition` as pf.conf text.
     def main_conf_text : String
+      conf_text(@reassemble)
+    end
+
+    # Every text a main rule set of this service may have: with and without
+    # the reassemble line (versions before it wrote the second), so a file
+    # written by an older version is still recognised and then rewritten.
+    def main_conf_texts : Array(String)
+      [conf_text(true), conf_text(false)]
+    end
+
+    private def conf_text(reassemble : Bool) : String
       name = anchor!
-      "set skip on lo0\nnat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
+      options = reassemble ? "set reassemble yes\n" : ""
+      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
     end
   end
 end
