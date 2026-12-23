@@ -25,6 +25,7 @@ server = FreeBSD::Services::PF::Server.new(policy)
 | --- | --- | --- |
 | `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor) and loads it natively, also when an earlier run wrote it and pf does not run yet, enables pf. With `reassemble: true` (the default) the file also says `set reassemble yes` and pf is told so at once, so fragments are collected before NAT looks for ports (without it large fragmented packets from a guest are lost, e.g. 4000 byte pings); a file an older version wrote is recognised and rewritten, an operator's own file is not touched (the service logs a hint). False when an existing main rule set does not call the anchor: the forwards would load but never apply (an operator's own file needs `pfctl`; a pf.conf parser is out of scope) |
 | `forwards(forwards : Array(Forward))` | `Forward(proto, host_port, address, port)` | Replaces the whole anchor atomically: the fixed rules of the policy plus one `rdr` per forward |
+| `rules(forwards, guests : Array(Guest))` | `Guest(tap, address)` | `forwards` plus a source filter per guest, in the same transaction. Needs `guest_taps`. Per guest, before the bridge rules: DHCP requests pass (`no state`), IPv4 from any other address than its own is dropped, IPv6 is dropped (`block_ipv6`, default on), everything else passes `quick` with `no state`; the bridge rules then keep `(if-bound)` states, so one guest's packets cannot ride another's state. `fail_closed: true` also drops everything entering on any other interface of the group `tap` |
 
 Errors: `Denied(reason)` (`unconfigured`), `Invalid(reason)` (readable:
 "host port 2222/tcp is forwarded twice", "host port 53 is used by DNS",
@@ -35,6 +36,16 @@ Errors: `Denied(reason)` (`unconfigured`), `Invalid(reason)` (readable:
 `max_forwards`; protocol `tcp` or `udp`; host port and port in 1..65535; the
 host port not in `reserved_ports` and unique per protocol; the address an IPv4
 address inside `network` that is not the network, broadcast or gateway address.
+
+## Checks on every guest
+
+`guest_taps` set (else `Denied("guest filters are off")`); `max_guests`
+(`LimitExceeded("guests")`); the tap name matches `guest_taps` entirely and is at
+most 15 bytes; the address passes the checks of a forward's; each tap and each
+address once. The filters only act when the bridge asks pf about its members:
+`net.link.bridge.pfil_member=1` and `net.link.bridge.pfil_local_phys=1` (set them
+through the Switch service's `sysctls`). A tap that is not in the list has no rule
+and is unfiltered unless `fail_closed` is on.
 
 ## The fixed rules
 

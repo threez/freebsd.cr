@@ -18,6 +18,17 @@ private def pf_client(policy : PfSvc::Policy) : PfApi::Client
   PfApi::Client.new(FreeBSD::Privsep::Edge.new(a, peer: "pf", local: "main", limits: limits).start)
 end
 
+private def guest_policy(**options) : PfSvc::Policy
+  defaults = {anchor: "crsvc", uplink: "em0", bridge: "vmswitch", network: "10.77.0.0/24", gateway: "10.77.0.1",
+              max_forwards: 3, max_guests: 2, guest_taps: /tap\d+/, nat_out: true, isolate_host: true,
+              guest_ports: {"udp" => [67]}}
+  PfSvc::Policy.new(**defaults.merge(options))
+end
+
+private def guest(tap : String, address : String)
+  PfSvc::Guest.new(tap, address)
+end
+
 private def fwd(host_port : Int32, address : String = "10.77.0.5", port : Int32 = 80, proto : String = "tcp")
   PfSvc::Forward.new(proto, host_port, address, port)
 end
@@ -68,6 +79,64 @@ describe FreeBSD::Services::PF do
     end
   end
 
+  describe "guests" do
+    it "checks taps and addresses" do
+      policy = guest_policy
+      policy.check_guests!([guest("tap1", "10.77.0.5"), guest("tap2", "10.77.0.6")]).size.should eq(2)
+      {
+        {[guest("em0", "10.77.0.5")], "tap is not an accepted tap name"},
+        {[guest("tap1 x", "10.77.0.5")], "tap is not an accepted tap name"},
+        {[guest("tap1", "10.77.1.5")], "address is outside the guest network 10.77.0.0/24"},
+        {[guest("tap1", "10.77.0.1")], "address is the gateway"},
+        {[guest("tap1", "10.77.0.255")], "address is the broadcast address"},
+        {[guest("tap1", "10.77.0.5; pass all")], "address is not an IPv4 address"},
+        {[guest("tap1", "10.77.0.5"), guest("tap1", "10.77.0.6")], "tap tap1 is listed twice"},
+        {[guest("tap1", "10.77.0.5"), guest("tap2", "10.77.0.5")], "address 10.77.0.5 is listed twice"},
+      }.each do |guests, reason|
+        expect_raises(PfApi::Invalid) { policy.check_guests!(guests) }.reason.should eq(reason)
+      end
+      expect_raises(PfApi::LimitExceeded) { policy.check_guests!((1..3).map { |i| guest("tap#{i}", "10.77.0.#{i + 4}") }) }.limit.should eq("guests")
+      expect_raises(PfApi::Denied) { pf_policy.check_guests!([guest("tap1", "10.77.0.5")]) }.reason.should eq("guest filters are off")
+      pf_policy.check_guests!([] of PfSvc::Guest).should be_empty
+      expect_raises(ArgumentError) { guest_policy(max_guests: -1) }
+    end
+
+    it "writes the per-tap rules before the bridge rules, with if-bound states" do
+      text = guest_policy.definition([fwd(8080)], [guest("tap3", "10.77.0.12")]).to_s
+      lines = text.lines
+      lines.should contain("pass in quick on tap3 inet proto udp from 0.0.0.0 port = bootpc to 255.255.255.255 port = bootps no state")
+      lines.should contain("block drop in quick on tap3 inet from ! 10.77.0.12 to any")
+      lines.should contain("block drop in quick on tap3 inet6 all")
+      lines.should contain("pass in quick on tap3 all no state")
+      text.should contain("keep state (if-bound)")
+      text.should_not contain("block drop in quick on tap all")
+      first_bridge = lines.index!(&.includes?("on vmswitch"))
+      lines.index!("pass in quick on tap3 all no state").should be < first_bridge
+    end
+
+    it "can leave IPv6 alone and fail closed on other taps" do
+      text = guest_policy(block_ipv6: false, fail_closed: true).definition([] of PfSvc::Forward, [guest("tap3", "10.77.0.12")]).to_s
+      text.should_not contain("inet6")
+      lines = text.lines
+      lines.index!("block drop in quick on tap all").should be > lines.index!("pass in quick on tap3 all no state")
+    end
+
+    it "keeps the old rules without guest taps" do
+      text = pf_policy.definition([fwd(8080)]).to_s
+      text.should_not contain("if-bound")
+      text.should_not contain("on tap")
+    end
+  end
+
+  it_on_capsicum "refuses bad guests at the edge" do
+    with_trap_capture do |_traps|
+      client = pf_client(guest_policy)
+      expect_raises(PfApi::Invalid) { client.rules([] of PfSvc::Forward, [guest("em0", "10.77.0.5")]) }.reason.should eq("tap is not an accepted tap name")
+      expect_raises(PfApi::Denied) { pf_client(pf_policy).rules([] of PfSvc::Forward, [guest("tap1", "10.77.0.5")]) }.reason.should eq("guest filters are off")
+      expect_raises(PfApi::Denied) { pf_client(PfSvc::Policy.new).rules([] of PfSvc::Forward, [] of PfSvc::Guest) }.reason.should eq("unconfigured")
+    end
+  end
+
   it_on_capsicum "denies everything when nothing is configured" do
     with_trap_capture do |_traps|
       client = pf_client(PfSvc::Policy.new)
@@ -85,6 +154,30 @@ describe FreeBSD::Services::PF do
   end
 
   {% if flag?(:freebsd) %}
+    it "loads the per-tap rules with the forwards" do
+      next unless LibC.getuid == 0
+      FreeBSD::Kld.ensure_loaded("pf")
+      next unless FreeBSD::PF.available?
+      anchor = "crsvc#{Random.rand(100_000)}"
+      with_trap_capture do |_traps|
+        client = pf_client(guest_policy(anchor: anchor, fail_closed: true))
+        begin
+          client.rules([fwd(8080)], [guest("tap3", "10.77.0.12"), guest("tap4", "10.77.0.13")])
+          rules = FreeBSD::PF.rules(anchor).map(&.to_s)
+          rules.count(&.includes?("on tap3")).should eq(4)
+          rules.count(&.includes?("on tap4")).should eq(4)
+          rules.should contain("block drop in quick on tap3 inet from ! 10.77.0.12 to any")
+          rules.any?(&.includes?("(if-bound)")).should be_true
+          client.rules([] of PfSvc::Forward, [guest("tap3", "10.77.0.14")])
+          rules = FreeBSD::PF.rules(anchor).map(&.to_s)
+          rules.any?(&.includes?("on tap4")).should be_false
+          rules.should contain("block drop in quick on tap3 inet from ! 10.77.0.14 to any")
+        ensure
+          FreeBSD::PF.flush(anchor, tables: true) rescue nil
+        end
+      end
+    end
+
     it "loads the anchor atomically and replaces it on the next call" do
       next unless LibC.getuid == 0
       FreeBSD::Kld.ensure_loaded("pf")

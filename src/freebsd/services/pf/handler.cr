@@ -80,6 +80,17 @@ module FreeBSD::Services::PF
       nil
     end
 
+    def rules(forwards : Array(Forward), guests : Array(Guest)) : Nil
+      anchor = @policy.anchor!
+      forwards = @policy.check!(forwards)
+      guests = @policy.check_guests!(guests)
+      definition = @policy.definition(forwards, guests)
+      @lock.synchronize do
+        guarded("rules") { ::FreeBSD::PF.load(definition, anchor: anchor) }
+      end
+      nil
+    end
+
     private def guarded(operation : String, &)
       yield
     rescue ex : Api::Denied | Api::Invalid | Api::LimitExceeded | Api::Failed

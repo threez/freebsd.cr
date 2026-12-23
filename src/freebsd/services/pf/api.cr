@@ -8,6 +8,11 @@ module FreeBSD::Services::PF
     include ::FreeBSD::Privsep::Fields
   end
 
+  # One guest: the only IPv4 source address its *tap* may send from.
+  record Guest, tap : String, address : String do
+    include ::FreeBSD::Privsep::Fields
+  end
+
   # The API of the pf service (`FreeBSD::Services::PF::Api`; its generated
   # `Client` is the typed client). The client sends typed forwards, never rule
   # text; the service checks them against its `Policy` and swaps its anchor in
@@ -21,6 +26,11 @@ module FreeBSD::Services::PF
     # Replaces the whole anchor atomically: the fixed rules of the policy and
     # one `rdr` per forward.
     rpc forwards(forwards : Array(Forward)), timeout: 1.minute
+    # `forwards` plus per-tap source filters, in one transaction: each guest's
+    # tap may only send DHCP requests and packets from its own address (needs
+    # the policy's `guest_taps`). Anything else on that tap is dropped before
+    # it can match another guest's state.
+    rpc rules(forwards : Array(Forward), guests : Array(Guest)), timeout: 1.minute
 
     # The service is not configured. *reason* is a fixed text.
     error Denied, reason : String, benign: true

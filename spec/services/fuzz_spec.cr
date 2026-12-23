@@ -139,7 +139,7 @@ describe "service interfaces under fuzzing" do
   it_on_capsicum "pf" do
     next unless Fuzz.allow_root_effects?
     policy = Sv::PF::Policy.new(anchor: "fuzzpf", uplink: "em0", bridge: "vmswitch", network: "10.77.0.0/24",
-      gateway: "10.77.0.1", max_forwards: 3)
+      gateway: "10.77.0.1", max_forwards: 3, guest_taps: /tap\d+/, max_guests: 2)
     check("pf", Sv::PF::Api::API_SIGNATURE, Sv::PF::Server.new(policy))
   end
 

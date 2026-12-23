@@ -15,6 +15,8 @@ The client controls forwards of a hypervisor's guests. A forward that points at 
 - One transaction at a time (a lock); the anchor is replaced atomically (`PF.load`), so a failed load changes nothing.
 - `prepare` writes the main rule set only when the file does not exist (a symlink counts as existing) and never changes an existing one; it reports whether the anchor is called.
 
+- Per-tap source filters (`rules`): tap names and addresses are checked like forwards; the rules are fixed text of the service, only the tap and address vary. A guest cannot send from another address (ISSUES 27 a, b), and `if-bound` states keep it from riding another guest's state (c). Needs the bridge sysctls above; a tap without a rule is open unless `fail_closed`. Not tested on real bhyve taps.
+
 ## Residual risks
 
 ### PFS-1 Host ports a client may forward are everything not reserved

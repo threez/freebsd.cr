@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::PF`: per-tap source filters. The rpc `rules(forwards, guests)` with a
+  typed `Guest(tap, address)` adds, for each guest, DHCP pass, a drop for any
+  other IPv4 source address, an IPv6 drop (`block_ipv6`) and a `quick` pass, and
+  makes the bridge rules `keep state (if-bound)`. Policy `guest_taps`,
+  `max_guests`, `block_ipv6`, `fail_closed`.
 - `Services::Switch`: epairs for jails (`epair`, `destroy_epair`; policy `epair`,
   `max_epairs`) and the netgraph equivalent, an `ng_eiface` on an `ng_bridge`
   (`eiface`, `destroy_eiface`; policy `ng_bridge`, `eiface`, `max_eifaces`).
