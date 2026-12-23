@@ -129,7 +129,7 @@ module FreeBSD::Net
     end
 
     # :nodoc:
-    def address_request(member : String | Interface | Nil, mac : MACAddress | String) : LibNet::Ifbareq
+    def address_request(member : (String | Interface)?, mac : MACAddress | String) : LibNet::Ifbareq
       require_bridge!
       address = mac.is_a?(String) ? MACAddress.parse(mac) : mac
       request = LibNet::Ifbareq.new

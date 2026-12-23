@@ -62,7 +62,7 @@ describe "FreeBSD::Net interfaces (root)" do
       created << bridge
       mac = "02:00:00:aa:bb:01"
       bridge.add_static_address(tap, mac)
-      entry = bridge.bridge_addresses.find { |e| e.mac.to_s == mac }.not_nil!
+      entry = bridge.bridge_addresses.find! { |e| e.mac.to_s == mac }
       entry.member.should eq(tap.name)
       entry.static.should be_true
       entry.sticky.should be_false
