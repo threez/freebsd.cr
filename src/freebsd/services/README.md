@@ -31,6 +31,7 @@ require "freebsd/services/archive"
 | [`console`](console/README.md) | captures guest serial consoles: ring buffer, log, events, typing, login | Capsicum, descriptors only | history, console and typing limits |
 | [`bhyve`](bhyve/README.md) | runs bhyve guests: builds the spec itself, checks the tap, supervises, rctl | `sandbox false` (root: vmm, nmdm, rctl, zvols) | name, CPU, memory, guest and seed limits |
 | [`mount`](mount/README.md) | nullfs shares into a jail and the linuxulator mounts | `sandbox false` (root: nmount) | source and target prefixes, filesystem types, mount limit; no symlinks, root-owned parents |
+| [`files`](files/README.md) | installs rendered bytes at allow-listed paths below a jail root | `sandbox false` (root: writes files owned by other users) | root prefixes, path rules with modes, owners and size; no symlinks, root-owned parents |
 | [`sqlite`](sqlite/README.md) | a SQLite database (WAL mode) in its own process | Capsicum, database directory as a descriptor | one session per client, migrations, allowed statements only |
 
 Every service **denies everything** until its handler is given allow-lists

@@ -482,6 +482,17 @@ module FreeBSD::SafeFS
     end
   end
 
+  # Unlinks the file or symlink *path* below *root* (never a directory, never
+  # following the last component). true when something was removed.
+  def self.unlink(root : String, path : String, *, resolve : Resolve = Resolve::NoFollow) : Bool
+    with_parent(root, path, resolve: resolve) do |dir, name|
+      next true if LibSafeFS.unlinkat(dir, name, 0) == 0
+      errno = Errno.value
+      next false if errno.enoent?
+      raise error("unlink #{name}", errno)
+    end
+  end
+
   # `remove_tree` below the directory descriptor *root_fd*.
   def self.remove_tree_at(root_fd : Int32, path : String, *, resolve : Resolve = Resolve::NoFollow) : Bool
     with_parent_at(root_fd, path, resolve: resolve) do |dir, name|

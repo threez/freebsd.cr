@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Services::Files`: installs bytes a less trusted process rendered at allow-listed
+  paths below a jail root as a privsep service (`install`, `remove`, `digest`).
+  Policy: root prefixes and path rules with modes, owners and a size limit; no
+  setuid bits; the jail root and everything above it must be root-owned and not
+  group- or world-writable; below it nothing is followed through a symlink.
+  `SafeFS.unlink` is new. README and THREAT.md in `src/freebsd/services/files/`.
+
 ## [15.2.18] - 2026-12-23
 
 Guests that cannot pose as each other (fbsd-hv issues 26 to 29) and the Mount
