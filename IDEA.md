@@ -230,7 +230,7 @@ New services, roughly smallest first:
 | ~~Mount~~ (done: `Services::Mount`) | Nullfs shares into a jail's `shares/` directory, plus the linuxulator mounts | source and target prefixes, allowed filesystem types and options |
 | ~~Switch, extended with epair~~ (done) | An epair per jail owner: MAC, MTU taken from the bridge, a-side on the bridge, b-side handed to the jail. Ownership is the interface description, as for taps | owner and interface-name patterns, limit |
 | ~~Files~~ (done: `Services::Files`) | Installs rendered bytes (nginx, PF, sshd, resolv.conf) at allow-listed paths in a jail | path patterns, size and mode, no symlinks |
-| Users | Accounts, groups and `authorized_keys` below a jail root | name, group, uid and home patterns, SafeFS beneath the jail root |
+| ~~Users~~ (done: `Services::Accounts`) | Accounts, groups and `authorized_keys` below a jail root | name, group, uid and home patterns, SafeFS beneath the jail root |
 | ZfsFilesystem | Filesystems, not volumes: clone from a template snapshot, snapshot, set quota, rename into trash, defer-destroy, promote, list, usage | prefix, ownership marker, settable properties (quota and a deleted-at marker only), rename only into the trash prefix |
 | Jail (the large one) | Creates and removes jails from a typed record and supervises them with adopt-on-restart, like Bhyve. Runs start and stop, applies cpuset and rctl rules, reports usage and rctl events (for OOM restarts) | name pattern, path below a dataset prefix, allow-list of `jail.conf` parameters, bounded limits, an `eb_` interface the service owns |
 

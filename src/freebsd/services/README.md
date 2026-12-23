@@ -32,6 +32,7 @@ require "freebsd/services/archive"
 | [`bhyve`](bhyve/README.md) | runs bhyve guests: builds the spec itself, checks the tap, supervises, rctl | `sandbox false` (root: vmm, nmdm, rctl, zvols) | name, CPU, memory, guest and seed limits |
 | [`mount`](mount/README.md) | nullfs shares into a jail and the linuxulator mounts | `sandbox false` (root: nmount) | source and target prefixes, filesystem types, mount limit; no symlinks, root-owned parents |
 | [`files`](files/README.md) | installs rendered bytes at allow-listed paths below a jail root | `sandbox false` (root: writes files owned by other users) | root prefixes, path rules with modes, owners and size; no symlinks, root-owned parents |
+| [`accounts`](accounts/README.md) | users, groups and ssh keys below a jail root (the Users service of the roadmap) | `sandbox false` (root: pwd_mkdb, chown) | root prefixes, name patterns, uid and gid ranges, homes, shells, key types; only the owned id ranges are touched, no links in `etc`, no edit while a jail runs |
 | [`sqlite`](sqlite/README.md) | a SQLite database (WAL mode) in its own process | Capsicum, database directory as a descriptor | one session per client, migrations, allowed statements only |
 
 Every service **denies everything** until its handler is given allow-lists

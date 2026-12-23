@@ -163,6 +163,12 @@ describe "service interfaces under fuzzing" do
     check("files", Sv::Files::Api::API_SIGNATURE, Sv::Files::Server.new(policy))
   end
 
+  it_on_capsicum "accounts" do
+    policy = Sv::Accounts::Policy.new(root_prefixes: ["/nonexistent-fuzz/jails"], user_names: /app[0-9]*/, group_names: /app[0-9]*/,
+      uids: 2000..2999, gids: 2000..2999, homes: /\/home\/[a-z0-9]+/, shells: ["/bin/sh"], login_classes: ["default"])
+    check("accounts", Sv::Accounts::Api::API_SIGNATURE, Sv::Accounts::Server.new(policy))
+  end
+
   it_on_capsicum "bhyve" do
     next unless Fuzz.allow_root_effects?
     seed = File.tempname("fuzz-seed")

@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::Accounts` (the Users service of the roadmap): users, groups, group
+  members and `authorized_keys` below a jail root as a privsep service. Names,
+  ids, homes, shells, login classes, member groups and key types come from a
+  policy; only accounts in the policy's uid and gid ranges are listed, changed or
+  removed; the account files are not edited while a jail runs at the root, nor
+  when `etc` or a file in it is a link.
+- `Services::TrustedRoot`: the "root and every parent are root-owned and not
+  group/world-writable" check, shared by Files and Accounts.
 - `Services::Files`: installs bytes a less trusted process rendered at allow-listed
   paths below a jail root as a privsep service (`install`, `remove`, `digest`).
   Policy: root prefixes and path rules with modes, owners and a size limit; no
