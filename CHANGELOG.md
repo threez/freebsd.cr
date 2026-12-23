@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Net`: static bridge address entries: `Interface#add_static_address(member, mac)`
+  (`BRDGSADDR`), `#delete_address(mac)` (`BRDGDADDR`) and `#bridge_addresses`
+  (`BRDGRTS`, `BridgeAddress`). With a private port they tie a guest's MAC to
+  its port.
 - `PF.set_reassemble(enabled, no_df:)`, `PF.reassemble?` and
   `PF.reassemble_no_df?` (`DIOCSETREASS`, and the `reass` field of the status).
 - `Services::Mount`: nullfs shares into a jail and the linuxulator mount set

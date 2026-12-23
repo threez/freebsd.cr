@@ -30,7 +30,7 @@ describe "FreeBSD::Net kernel interface layout" do
         #define O(n, t, f) printf("%s %zu\n", n, offsetof(struct t, f))
         #define I(x) printf("%s %lu\n", #x, (unsigned long)(x))
         int main(void) {
-          S("Ifreq", ifreq); S("Ifdrv", ifdrv); S("Ifbreq", ifbreq); S("Ifbifconf", ifbifconf);
+          S("Ifreq", ifreq); S("Ifdrv", ifdrv); S("Ifbreq", ifbreq); S("Ifbifconf", ifbifconf); S("Ifbareq", ifbareq); O("Ifbareq.flags", ifbareq, ifba_flags); O("Ifbareq.dst", ifbareq, ifba_dst); O("Ifbareq.vlan", ifbareq, ifba_vlan); S("Ifbaconf", ifbaconf);
           O("Ifreq.data", ifreq, ifr_ifru); O("Ifdrv.data", ifdrv, ifd_data); O("Ifbreq.pvid", ifbreq, ifbr_pvid);
           O("Ifbifconf.buf", ifbifconf, ifbic_ifbicu);
           I(SIOCSIFNAME); I(SIOCSIFVNET); I(SIOCSIFRVNET); I(SIOCSDRVSPEC); I(SIOCGDRVSPEC); I(SIOCGETVLAN); S("Ifbropreq", ifbropreq); S("Ifbrparam", ifbrparam);
@@ -38,7 +38,7 @@ describe "FreeBSD::Net kernel interface layout" do
           I(BRDGGIFFLGS); I(BRDGSIFFLGS); I(BRDGSCACHE); I(BRDGGCACHE); I(BRDGSTO); I(BRDGGTO); I(BRDGSPRI);
           I(BRDGSHT); I(BRDGSFD); I(BRDGSMA); I(BRDGSIFPRIO); I(BRDGSIFCOST); I(BRDGPARAM); I(BRDGSPROTO);
           I(BRDGSTXHC); I(BRDGSIFAMAX); S("Vlanreq", vlanreq);
-          I(BRDGADD); I(BRDGDEL); I(BRDGGIFS);
+          I(BRDGADD); I(BRDGDEL); I(BRDGGIFS); I(BRDGRTS); I(BRDGSADDR); I(BRDGDADDR); I(BRDGFLUSH);
           S("IfbifVlanReq", ifbif_vlan_req); O("IfbifVlanReq.set", ifbif_vlan_req, bv_set);
           I(BRDGSIFPVID); I(BRDGSIFVLANSET); I(BRDGGIFVLANSET); I(BRDGGFLAGS); I(BRDGSFLAGS); I(BRDGGDEFPVID);
           I(BRDGSDEFPVID); I(BRDGSIFVLANPROTO); I(IFBRF_VLANFILTER); I(IFBRF_DEFQINQ); I(IFBIF_QINQ);
@@ -65,6 +65,11 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["Ifreq"].should eq(sizeof(LibNet::IfreqJid))
       lines["Ifdrv"].should eq(sizeof(LibNet::Ifdrv))
       lines["Ifbreq"].should eq(sizeof(LibNet::Ifbreq))
+      lines["Ifbareq"].should eq(sizeof(LibNet::Ifbareq))
+      lines["Ifbaconf"].should eq(sizeof(LibNet::Ifbaconf))
+      lines["Ifbareq.flags"].should eq(offsetof(LibNet::Ifbareq, @flags))
+      lines["Ifbareq.dst"].should eq(offsetof(LibNet::Ifbareq, @dst))
+      lines["Ifbareq.vlan"].should eq(offsetof(LibNet::Ifbareq, @vlan))
       lines["Ifbifconf"].should eq(sizeof(LibNet::Ifbifconf))
       lines["Ifreq.data"].should eq(offsetof(LibNet::Ifreq, @data))
       lines["Ifreq.data"].should eq(offsetof(LibNet::IfreqJid, @jid))
@@ -94,6 +99,10 @@ describe "FreeBSD::Net kernel interface layout" do
       lines["BRDGADD"].should eq(FreeBSD::Net::IOC::BRDGADD)
       lines["BRDGDEL"].should eq(FreeBSD::Net::IOC::BRDGDEL)
       lines["BRDGGIFS"].should eq(FreeBSD::Net::IOC::BRDGGIFS)
+      lines["BRDGRTS"].should eq(FreeBSD::Net::IOC::BRDGRTS)
+      lines["BRDGSADDR"].should eq(FreeBSD::Net::IOC::BRDGSADDR)
+      lines["BRDGDADDR"].should eq(FreeBSD::Net::IOC::BRDGDADDR)
+      lines["BRDGFLUSH"].should eq(FreeBSD::Net::IOC::BRDGFLUSH)
       lines["Ifbropreq"].should eq(sizeof(LibNet::Ifbropreq))
       lines["Ifbrparam"].should eq(sizeof(LibNet::Ifbrparam))
       lines["Ifbropreq.bridgeid"].should eq(offsetof(LibNet::Ifbropreq, @bridgeid))

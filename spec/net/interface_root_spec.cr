@@ -50,6 +50,35 @@ describe "FreeBSD::Net interfaces (root)" do
     end
   end
 
+  it "pins and removes static bridge addresses" do
+    pending!("requires root") unless NET_ROOT
+    with_cleanup do |created|
+      tap = FreeBSD::Net.create(:tap) { up }
+      created << tap
+      bridge = FreeBSD::Net.create(:bridge) do
+        member tap
+        up
+      end
+      created << bridge
+      mac = "02:00:00:aa:bb:01"
+      bridge.add_static_address(tap, mac)
+      entry = bridge.bridge_addresses.find { |e| e.mac.to_s == mac }.not_nil!
+      entry.member.should eq(tap.name)
+      entry.static.should be_true
+      entry.sticky.should be_false
+      netcmd("ifconfig", bridge.name, "addr").should match(/#{mac} \S+ #{tap.name} \d+ flags=1<STATIC>/)
+      # pinning again (also to another MAC form) is accepted, a different MAC is a second entry
+      bridge.add_static_address(tap.name, FreeBSD::Net::MACAddress.parse("02:00:00:aa:bb:02"))
+      bridge.bridge_addresses.count(&.static).should eq(2)
+      bridge.delete_address(mac)
+      bridge.bridge_addresses.map(&.mac.to_s).should_not contain(mac)
+      expect_raises(FreeBSD::Net::NotFoundError) { bridge.delete_address(mac) }
+      expect_raises(FreeBSD::Net::Error) { bridge.add_static_address("crnone0", mac) }
+      expect_raises(FreeBSD::Net::InvalidError) { bridge.add_static_address(tap, "nonsense") }
+      expect_raises(FreeBSD::Net::InvalidError, /not a bridge/) { tap.bridge_addresses }
+    end
+  end
+
   it "sets MTU, MAC, description and addresses of a tap" do
     pending!("requires root") unless NET_ROOT
     with_cleanup do |created|
