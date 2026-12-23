@@ -106,10 +106,12 @@ describe "service interfaces under fuzzing" do
     etc = fuzz_dir(base, "etc")
     local = fuzz_dir(base, "usr/local/etc")
     begin
+      server : Sv::RcConf::Server? = nil
       server = Sv::RcConf::Server.new(etc, local, variables: ["*_enable", "hostname", "ifconfig_*"],
         files: ["/etc/rc.conf", "/etc/rc.conf.d/*", "/usr/local/etc/rc.conf.d/*"], write: true, max_value: 256)
       check("rc_conf", Sv::RcConf::Api::API_SIGNATURE, server)
     ensure
+      server.try(&.close)
       etc.close
       local.close
       FileUtils.rm_rf(base)

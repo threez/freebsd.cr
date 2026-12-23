@@ -103,7 +103,10 @@ describe "FreeBSD::Services::RcConf paths" do
     rcp_target do |root, _outside, etc, _local|
       file = File.open(File.join(root, "etc/passwd"))
       expect_raises(ArgumentError, /not a directory/) { RcP::Server.new(file) }
+      lowest = -> { fd = FreeBSD::Privsep.dup_fd(0); LibC.close(fd); fd }
+      before = lowest.call
       expect_raises(ArgumentError, /not a directory/) { RcP::Server.new(etc, file) }
+      lowest.call.should eq(before) # the first duplicate is closed again
       reader, writer = IO.pipe
       expect_raises(ArgumentError, /not a directory/) { RcP::Server.new(reader) }
       reader.close
