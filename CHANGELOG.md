@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::Switch`: policy options `private_ports` and `mac`, and the rpc
+  `bind_tap(owner, tap, mac, address)` that ties an owned tap to one MAC (static
+  bridge entry) and one IPv4 address (permanent neighbor entry); taps become
+  private ports, `destroy_tap` removes the entries.
 - `Net`: static bridge address entries: `Interface#add_static_address(member, mac)`
   (`BRDGSADDR`), `#delete_address(mac)` (`BRDGDADDR`) and `#bridge_addresses`
   (`BRDGRTS`, `BridgeAddress`). With a private port they tie a guest's MAC to

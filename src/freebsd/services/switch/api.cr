@@ -19,6 +19,13 @@ module FreeBSD::Services::Switch
     # Destroys *tap* if it carries *owner*'s description; a missing tap is
     # not an error.
     rpc destroy_tap(owner : String, tap : String)
+    # Ties *owner*'s *tap* to one MAC and one IPv4 address (needs the policy's
+    # `private_ports`): the tap becomes a private port, the MAC a static
+    # bridge entry on it, the address a permanent neighbor entry on the
+    # bridge. An earlier binding of that tap is replaced. Denied when the tap
+    # is not the owner's, the MAC or address is bound elsewhere, or private
+    # ports are off; Invalid when *mac* or *address* is not acceptable.
+    rpc bind_tap(owner : String, tap : String, mac : String, address : String)
     # Whether the bridge exists and is up.
     rpc bridge_up, returns: Bool
 

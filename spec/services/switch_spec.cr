@@ -42,6 +42,46 @@ describe FreeBSD::Services::Switch do
     end
   end
 
+  describe "private ports" do
+    it "accepts only unicast MACs of the pattern, normalised to lower case" do
+      policy = SwSvc::Policy.new(bridge: "br", address: "10.77.0.1/24", private_ports: true)
+      policy.mac!("02:AA:00:00:00:01").should eq("02:aa:00:00:00:01")
+      ["03:00:00:00:00:01", "00:00:00:00:00:00", "02:00:00:00:00", "02-00-00-00-00-01", "02:00:00:00:00:0g",
+       "02:00:00:00:00:01\n", "58:9c:fc:00:00:01", ""].each do |bad|
+        expect_raises(SwApi::Invalid) { policy.mac!(bad) }.reason.should eq("mac")
+      end
+      wide = SwSvc::Policy.new(bridge: "br", mac: /58:9c:fc(:[0-9a-f]{2}){3}/)
+      wide.mac!("58:9C:FC:01:02:03").should eq("58:9c:fc:01:02:03")
+      expect_raises(SwApi::Invalid) { wide.mac!("02:00:00:00:00:01") }
+      expect_raises(SwApi::Invalid) { wide.mac!("01:00:5e:00:00:01") } # multicast
+    end
+
+    it "accepts only addresses inside the bridge network that are not special" do
+      policy = SwSvc::Policy.new(bridge: "br", address: "10.77.0.1/24", private_ports: true)
+      policy.address!("10.77.0.5").should eq("10.77.0.5")
+      ["10.77.0.0", "10.77.0.255", "10.77.0.1", "10.77.1.5", "10.77.0.05", "10.77.0.5 ", "10.77.0.5/32",
+       "::1", "10.77.0.256", "", "10.77.0"].each do |bad|
+        expect_raises(SwApi::Invalid) { policy.address!(bad) }.reason.should eq("address")
+      end
+      expect_raises(SwApi::Invalid) { SwSvc::Policy.new(bridge: "br").address!("10.77.0.5") } # no network known
+    end
+  end
+
+  it_on_capsicum "refuses bind_tap when private ports are off or arguments are bad" do
+    with_trap_capture do |_traps|
+      client = switch_client(switch_policy)
+      expect_raises(SwApi::Denied) { client.bind_tap("web", "tap0", "02:00:00:00:00:01", "10.99.0.5") }.reason.should eq("private ports are off")
+      on = SwSvc::Policy.new(bridge: "crsw0", address: "10.99.0.1/24", description_prefix: "cr-test:",
+        owner: /[a-z][a-z0-9-]{0,20}/, max_taps: 2, private_ports: true)
+      client = switch_client(on)
+      expect_raises(SwApi::Invalid) { client.bind_tap("Bad", "tap0", "02:00:00:00:00:01", "10.99.0.5") }.reason.should eq("owner")
+      expect_raises(SwApi::Invalid) { client.bind_tap("web", "em0", "02:00:00:00:00:01", "10.99.0.5") }.reason.should eq("tap")
+      expect_raises(SwApi::Invalid) { client.bind_tap("web", "tap0", "03:00:00:00:00:01", "10.99.0.5") }.reason.should eq("mac")
+      expect_raises(SwApi::Invalid) { client.bind_tap("web", "tap0", "02:00:00:00:00:01", "10.99.0.1") }.reason.should eq("address")
+      expect_raises(SwApi::Denied) { SwSvc::Server.new.bind_tap("web", "tap0", "02:00:00:00:00:01", "10.99.0.5") }.reason.should eq("unconfigured")
+    end
+  end
+
   it_on_capsicum "denies everything without a bridge" do
     with_trap_capture do |_traps|
       client = switch_client(SwSvc::Policy.new)
@@ -49,6 +89,7 @@ describe FreeBSD::Services::Switch do
       expect_raises(SwApi::Denied) { client.tap("a", "") }.reason.should eq("unconfigured")
       expect_raises(SwApi::Denied) { client.destroy_tap("a", "tap0") }.reason.should eq("unconfigured")
       expect_raises(SwApi::Denied) { client.bridge_up }.reason.should eq("unconfigured")
+      expect_raises(SwApi::Denied) { client.bind_tap("a", "tap0", "02:00:00:00:00:01", "10.0.0.2") }.reason.should eq("unconfigured")
     end
   end
 
@@ -63,6 +104,49 @@ describe FreeBSD::Services::Switch do
   end
 
   {% if flag?(:freebsd) %}
+    it "binds a tap to a MAC and an address and cleans up" do
+      next unless LibC.getuid == 0
+      bridge = "crsw#{Random.rand(100_000)}"
+      policy = SwSvc::Policy.new(bridge: bridge, address: "10.99.0.1/24", description_prefix: "cr-test:",
+        owner: /[a-z][a-z0-9-]{0,20}/, max_taps: 4, modules: %w[if_bridge if_tap], private_ports: true)
+      with_trap_capture do |_traps|
+        client = switch_client(policy)
+        begin
+          client.prepare
+          one = client.tap("web", "")
+          two = client.tap("db", "")
+          net = FreeBSD::Net.interface(bridge)
+          net.bridge_member(one).flags.private?.should be_true
+          net.bridge_member(two).flags.private?.should be_true
+
+          client.bind_tap("web", one, "02:00:00:00:00:A1", "10.99.0.10")
+          net.bridge_addresses.any? { |e| e.static && e.member == one && e.mac.to_s == "02:00:00:00:00:a1" }.should be_true
+          FreeBSD::Net.neighbor?("10.99.0.10", net).not_nil!.mac.to_s.should eq("02:00:00:00:00:a1")
+
+          expect_raises(SwApi::Denied) { client.bind_tap("web", two, "02:00:00:00:00:a2", "10.99.0.11") }.reason.should eq("not owned")
+          expect_raises(SwApi::Denied) { client.bind_tap("db", two, "02:00:00:00:00:a1", "10.99.0.11") }.reason.should eq("mac in use")
+          expect_raises(SwApi::Denied) { client.bind_tap("db", two, "02:00:00:00:00:a2", "10.99.0.10") }.reason.should eq("address in use")
+
+          # rebinding replaces the old entries
+          client.bind_tap("web", one, "02:00:00:00:00:a3", "10.99.0.12")
+          net.bridge_addresses.map(&.mac.to_s).should_not contain("02:00:00:00:00:a1")
+          FreeBSD::Net.neighbor?("10.99.0.10", net).should be_nil
+          client.bind_tap("db", two, "02:00:00:00:00:a1", "10.99.0.10") # free again
+
+          client.destroy_tap("web", one)
+          net.bridge_addresses.map(&.mac.to_s).should_not contain("02:00:00:00:00:a3")
+          FreeBSD::Net.neighbor?("10.99.0.12", net).should be_nil
+          client.destroy_tap("db", two)
+          FreeBSD::Net.neighbor?("10.99.0.10", net).should be_nil
+        ensure
+          FreeBSD::Net.interfaces.each do |iface|
+            iface.destroy if iface.kind == "tap" && iface.description.to_s.starts_with?("cr-test:")
+          end
+          FreeBSD::Net.interface?(bridge).try(&.destroy)
+        end
+      end
+    end
+
     it "creates the bridge, owns taps by description and destroys only its own" do
       next unless LibC.getuid == 0
       bridge = "crsw#{Random.rand(100_000)}"
