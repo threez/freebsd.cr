@@ -33,7 +33,7 @@ module FreeBSD
     # True when *text* looks like a crypt hash (`$id$...`, with the crypt(3) salt alphabet and an optional `rounds=N`), as nuageinit
     # decides for `chpasswd` list entries.
     def self.hash?(text : String) : Bool
-      text.matches?(/\A\$\d+\$(rounds=\d+\$)?[.\/\w-]+\$/)
+      text.matches?(/\A\$[0-9]+\$(rounds=[0-9]+\$)?[.\/A-Za-z0-9_-]+\$/)
     end
 
     # The raw crypt(3) call with a full *setting* (`$6$salt`, ...).

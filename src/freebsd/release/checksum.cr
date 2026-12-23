@@ -104,7 +104,7 @@ module FreeBSD::Release
 
     # Snapshot images are listed with a build stamp that the published
     # file name lacks: `-BASIC-CLOUDINIT-20261217-49986d608cb5-287428-ufs`.
-    STAMP = /-\d{8}-[0-9a-f]+-\d+(?=-(?:ufs|zfs)\.)/
+    STAMP = /-[0-9]{8}-[0-9a-f]+-[0-9]+(?=-(?:ufs|zfs)\.)/
 
     getter algorithm : Algorithm?
 

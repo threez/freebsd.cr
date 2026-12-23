@@ -89,7 +89,12 @@ module FreeBSD::Services::RcConf
                    @write : Bool = false, @max_value : Int32 = DEFAULT_MAX_VALUE)
       rights = ::FreeBSD::Capsicum::Capability::Rights.new.add_raw(@write ? WRITE_RIGHTS : READ_RIGHTS)
       @etc = own(etc, rights)
-      @local_etc = local_etc.try { |dir| own(dir, rights) }
+      begin
+        @local_etc = local_etc.try { |dir| own(dir, rights) }
+      rescue ex
+        LibC.close(@etc) # a refused second directory must not leave the first duplicate open
+        raise ex
+      end
       @roots = ::FreeBSD::RC::Conf::Roots.new(@etc, @local_etc)
     end
 

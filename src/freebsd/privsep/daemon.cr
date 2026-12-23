@@ -152,7 +152,7 @@ module FreeBSD::Privsep
       raise ArgumentError.new("socket path is empty") if socket.empty?
       @path = socket
       @file_name = File.basename(socket)
-      if @file_name.empty? || @file_name.in?(".", "..") || @file_name.byte_index(0_u8) || @file_name.bytesize >= 104
+      if @file_name.empty? || @file_name.in?(".", "..") || @file_name.includes?('/') || @file_name.byte_index(0_u8) || @file_name.bytesize >= 104
         raise ArgumentError.new("#{socket.inspect} has no usable file name")
       end
     end

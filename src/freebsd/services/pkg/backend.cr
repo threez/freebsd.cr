@@ -60,9 +60,8 @@ module FreeBSD::Services::Pkg
       relay = Relay.new(on_progress)
       ::FreeBSD::Pkg.init do
         ::FreeBSD::Pkg::EventCallbacks.register { |event| relay.event(event) }
-        ::FreeBSD::Pkg::Database.open(::FreeBSD::Pkg::Database::Type::MaybeRemote) do |db|
-          ::FreeBSD::Pkg::Repo.all.each { |repo| db.update_repo(repo) if repo.enabled? }
-        end
+        # No database is open while a catalog is refreshed (libpkg aborts otherwise).
+        ::FreeBSD::Pkg::Repo.all.each { |repo| ::FreeBSD::Pkg::Database.update_repo(repo) if repo.enabled? }
       end
     end
 

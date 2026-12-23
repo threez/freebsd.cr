@@ -214,6 +214,53 @@ timeout, stdin, an output cap and cancellation; an nmdm(4) console helper
 before sending a password); and `pf.conf` anchor management (check or add
 the `nat-anchor` / `rdr-anchor` / `anchor` lines, then `pfctl -f`).
 
+## Services for hosting jails
+
+A jail-hosting daemon that runs unprivileged needs root helpers it can
+ask for typed operations, in the style of the existing `services/`
+(API, handler, policy, `THREAT.md` entry, policy specs that run anywhere,
+live specs on FreeBSD). Rendering stays out of the root helpers:
+templates are rendered in an unprivileged process and only the bytes
+cross into `Files`. Nothing here executes commands in a jail.
+
+New services, roughly smallest first:
+
+| Service | What it does | Policy |
+| --- | --- | --- |
+| Mount | Nullfs shares into a jail's `shares/` directory, plus the linuxulator mounts | source and target prefixes, allowed filesystem types and options |
+| Switch, extended with epair | An epair per jail owner: MAC, MTU taken from the bridge, a-side on the bridge, b-side handed to the jail. Ownership is the interface description, as for taps | owner and interface-name patterns, limit |
+| Files | Installs rendered bytes (nginx, PF, sshd, resolv.conf) at allow-listed paths in a jail | path patterns, size and mode, no symlinks |
+| Users | Accounts, groups and `authorized_keys` below a jail root | name, group, uid and home patterns, SafeFS beneath the jail root |
+| ZfsFilesystem | Filesystems, not volumes: clone from a template snapshot, snapshot, set quota, rename into trash, defer-destroy, promote, list, usage | prefix, ownership marker, settable properties (quota and a deleted-at marker only), rename only into the trash prefix |
+| Jail (the large one) | Creates and removes jails from a typed record and supervises them with adopt-on-restart, like Bhyve. Runs start and stop, applies cpuset and rctl rules, reports usage and rctl events (for OOM restarts) | name pattern, path below a dataset prefix, allow-list of `jail.conf` parameters, bounded limits, an `eb_` interface the service owns |
+
+Notes:
+
+- A jail's own `rc.conf` is already covered by the RcConf service.
+- The jail daemon's control parts (a proxy config check, pkg bootstrap)
+  need either an allow-list of typed commands or a replacement by Pkg,
+  RcService and a config-check rpc.
+- Open decision: whether the Jail service replaces `/etc/jail.conf` and
+  `service jail`, or the daemon keeps generating `jail.conf` for boot.
+  Replacing it is cleaner for policy but changes boot ordering and
+  rollback. Keep `jail.conf` generation for the first stages and decide
+  before cutover.
+
+Extensions to existing services:
+
+- **PF** only does typed port forwards. Full NAT and ingress rule files
+  need more typed rule kinds or per-jail anchors; first look at what the
+  daemon's current renderer emits (the part with the most uncertainty).
+- **Pkg** needs the list of non-automatic packages and removal, a policy
+  for a pkgbase repository (the script uses `signature_type: none`), and
+  one for `pkg_files` URLs, which today is an arbitrary URL install.
+- A binding and policy for the site's own jail-limits kernel module
+  (`hw.ncpu` and `hw.physmem` inside a jail) belongs in the Jail
+  helper's policy, not in the generic bindings.
+
+Rough effort: Mount, epair and Files are small; Users, ZfsFilesystem and
+the Pkg additions medium; PF and especially Jail large.
+
 ## Less central
 
 - DTrace (libdtrace: large, no stable API)

@@ -407,9 +407,39 @@ The `Makefile` wraps the common workflows:
 | `make lint`      | Run ameba (builds it via `shards install` if needed).               |
 | `make fix`       | Run ameba with `--fix` to auto-correct findings.                    |
 | `make spec`      | Run the spec suite (`crystal spec -v`).                             |
+| `make coverage`  | Branch coverage of `services` and `privsep` (see below).            |
 | `make docs`      | Build the API docs into `docs/`.                                    |
 | `make version`   | Sync the `VERSION` constant in `src/` to `shard.yml`'s version.     |
 | `make tag`       | Create the annotated git tag `vX.Y.Z` from `shard.yml`'s version.   |
+
+**Branch coverage.** The services run as root and parse input from untrusted
+clients, so their specs aim at every branch (the method SQLite's test suite is
+built on), not just every line. Crystal has no coverage mode, and the services
+run in forked, sandboxed, re-executed children, so `tools/branch_cov.cr` rewrites
+a copy of the tree: every method entry, `if`/`unless` arm (also the implicit
+`else`), `case` arm, loop and block body, `rescue`, and the right side of `&&`/`||`
+records a hit in a shared, file-backed byte map that every process (before or
+after `cap_enter`) writes. `make coverage` runs the specs on that copy and lists
+the branches no spec reached; run it as root (see the test VM in `CLAUDE.md`) to
+include the root-only paths.
+
+**Fuzzing.** `spec/fuzz_support.cr` is a small seeded fuzzer for the service
+interfaces, in two layers, both in the normal spec run (a few seconds):
+
+- `spec/services/fuzz_spec.cr` calls `dispatch(op, payload, fds)` of every
+  service handler with generated, mutated and hostile payloads. It reads the
+  rpcs and their parameter types from each API's `API_SIGNATURE`, so a new rpc is
+  fuzzed without touching the spec. The contract it checks: an `Outcome` or a
+  `ProtocolError`, never another exception, never a hang, no descriptor left open.
+- `spec/privsep/fuzz_wire_spec.cr` feeds `Wire#receive` damaged, truncated and
+  over-announced messages with real descriptors attached.
+
+A failure prints the seed. `FUZZ_SEED=7 FUZZ_ITERATIONS=20000 crystal spec -D
+without_mt spec/services/fuzz_spec.cr` is the long soak; `FUZZ_TRACE=1` prints each
+payload before it is dispatched, so the last line names the case that killed the
+process. The services that act on pf, interfaces and rc scripts are fuzzed as root
+only with `FUZZ_ROOT=1`, in a disposable VM. `spec/fuzz_support_spec.cr` checks that
+the fuzzer finds what it should.
 
 **Releasing:** bump the `version:` field in `shard.yml` first, then run
 `make version` so the `VERSION` constant in `src/freebsd.cr` stays in sync —

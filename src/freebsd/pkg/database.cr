@@ -405,7 +405,17 @@ module FreeBSD::Pkg
 
     # Refreshes the catalog for *repo* from its configured URL.
     # Pass `force: true` to fetch even when the catalog appears up-to-date.
+    #
+    # libpkg aborts the process (an assertion in `pkg_repo_binary_close`) when
+    # a catalog is refreshed while a remote database is open: use
+    # `Database.update_repo` before opening it.
     def update_repo(repo : Repo, force : Bool = false) : Nil
+      Database.update_repo(repo, force)
+    end
+
+    # Refreshes the catalog for *repo*; call it with no database open (see
+    # `#update_repo`).
+    def self.update_repo(repo : Repo, force : Bool = false) : Nil
       {% if flag?(:freebsd) %}
         rc = LibPkg.pkg_update(repo.to_unsafe, force)
         EventCallbacks.raise_pending!
