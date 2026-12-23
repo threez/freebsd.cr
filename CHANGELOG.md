@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::PF`: optional uplink and host protection: `protect_network` (block the
+  uplink towards the guest network, forwards become `rdr pass`), `isolate_self`
+  (block `(self)`, every host address) and `drop_broadcast` (no broadcast or
+  multicast from guests except DHCP requests).
 - `Services::PF`: per-tap source filters. The rpc `rules(forwards, guests)` with a
   typed `Guest(tap, address)` adds, for each guest, DHCP pass, a drop for any
   other IPv4 source address, an IPv6 drop (`block_ipv6`) and a `quick` pass, and

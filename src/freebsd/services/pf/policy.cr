@@ -23,6 +23,9 @@ module FreeBSD::Services::PF
     getter max_guests : Int32
     getter? block_ipv6 : Bool
     getter? fail_closed : Bool
+    getter? protect_network : Bool
+    getter? isolate_self : Bool
+    getter? drop_broadcast : Bool
     getter main_conf : String
     getter network_base : UInt32
     getter network_prefix : Int32
@@ -46,6 +49,13 @@ module FreeBSD::Services::PF
     # interface of the group `tap` (a tap without rules is not left open; it
     # also hits taps of other programs). The filters only act with
     # `net.link.bridge.pfil_member=1` and `net.link.bridge.pfil_local_phys=1`.
+    # *protect_network*: drop what enters the uplink for the guest network
+    # (a LAN host that routes the network to the hypervisor could reach guests
+    # without a forward); the forwards get `rdr pass` so they still work.
+    # *isolate_self*: with *isolate_host*, block every address of the host
+    # (`(self)`) instead of only the bridge's and the uplink's.
+    # *drop_broadcast*: guests may not send to broadcast or multicast, except
+    # DHCP requests.
     # *reassemble*: `set reassemble yes` in that file and in the running pf, so
     # fragments are collected before NAT looks for ports (without it a large
     # fragmented packet from a guest is lost). It is only applied to a main
@@ -57,7 +67,8 @@ module FreeBSD::Services::PF
                    @nat_out : Bool = false, @icmp_to_host : Bool = false, @isolate_host : Bool = false,
                    @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true,
                    @guest_taps : Regex? = nil, @max_guests : Int32 = 0, @block_ipv6 : Bool = true,
-                   @fail_closed : Bool = false)
+                   @fail_closed : Bool = false, @protect_network : Bool = false, @isolate_self : Bool = false,
+                   @drop_broadcast : Bool = false)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -114,6 +125,12 @@ module FreeBSD::Services::PF
 
     def mask : UInt32
       ~0_u32 << (32 - @network_prefix)
+    end
+
+    # The directed broadcast address of the guest network (`"10.77.0.255"`).
+    def broadcast_address : String
+      value = @network_base | ~mask
+      "#{value >> 24}.#{(value >> 16) & 255}.#{(value >> 8) & 255}.#{value & 255}"
     end
 
     # True when *address* (a number) is inside the guest network.
@@ -184,8 +201,9 @@ module FreeBSD::Services::PF
         nat on: policy.uplink, family: :inet, from: policy.network, nat_to: "(#{policy.uplink})" if policy.nat_out?
         forwards.each do |forward|
           rdr on: policy.uplink, proto: forward.proto, to: "(#{policy.uplink})", port: forward.host_port,
-            rdr_to: forward.address, rdr_port: forward.port
+            rdr_to: forward.address, rdr_port: forward.port, pass: policy.protect_network?
         end
+        block :in, quick: true, on: policy.uplink, family: :inet, to: policy.network if policy.protect_network?
         guests.each do |guest|
           pass :in, quick: true, on: guest.tap, family: :inet, proto: :udp, from: "0.0.0.0", from_port: 68,
             to: "255.255.255.255", port: 67, state: false
@@ -199,8 +217,18 @@ module FreeBSD::Services::PF
             pass :in, quick: true, on: policy.bridge, proto: proto, to: "(#{policy.bridge})", port: ports, if_bound: bound unless ports.empty?
           end
           pass :in, quick: true, on: policy.bridge, family: :inet, proto: :icmp, to: "(#{policy.bridge})", if_bound: bound if policy.icmp_to_host?
-          block :in, quick: true, on: policy.bridge, to: "(#{policy.bridge})"
-          block :in, quick: true, on: policy.bridge, to: "(#{policy.uplink})"
+          if policy.isolate_self?
+            block :in, quick: true, on: policy.bridge, to: "(self)"
+          else
+            block :in, quick: true, on: policy.bridge, to: "(#{policy.bridge})"
+            block :in, quick: true, on: policy.bridge, to: "(#{policy.uplink})"
+          end
+        end
+        if policy.drop_broadcast?
+          pass :in, quick: true, on: policy.bridge, family: :inet, proto: :udp, from: "0.0.0.0", from_port: 68,
+            to: "255.255.255.255", port: 67, state: false
+          block :in, quick: true, on: policy.bridge, family: :inet, to: ["255.255.255.255", "224.0.0.0/4", policy.broadcast_address]
+          block :in, quick: true, on: policy.bridge, family: :inet6, to: "ff00::/8"
         end
         pass :in, on: policy.bridge, if_bound: bound
         pass :out, on: policy.bridge, if_bound: bound

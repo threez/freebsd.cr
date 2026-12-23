@@ -17,6 +17,8 @@ The client controls forwards of a hypervisor's guests. A forward that points at 
 
 - Per-tap source filters (`rules`): tap names and addresses are checked like forwards; the rules are fixed text of the service, only the tap and address vary. A guest cannot send from another address (ISSUES 27 a, b), and `if-bound` states keep it from riding another guest's state (c). Needs the bridge sysctls above; a tap without a rule is open unless `fail_closed`. Not tested on real bhyve taps.
 
+- Optional uplink and host protection (`protect_network`, `isolate_self`, `drop_broadcast`; ISSUES 29, T-24/T-25): fixed rule text derived from the policy only. Effect on real traffic untested.
+
 ## Residual risks
 
 ### PFS-1 Host ports a client may forward are everything not reserved
