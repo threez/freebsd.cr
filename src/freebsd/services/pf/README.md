@@ -47,6 +47,20 @@ address once. The filters only act when the bridge asks pf about its members:
 through the Switch service's `sysctls`). A tap that is not in the list has no rule
 and is unfiltered unless `fail_closed` is on.
 
+## Uplink and host protection (options, all off by default)
+
+- `protect_network`: `block in quick on <uplink> to <network>`, so a LAN host
+  that routes the guest network to the hypervisor cannot reach guests without a
+  forward; the forwards become `rdr pass` rules and keep working.
+- `isolate_self` (with `isolate_host`): block `(self)`, every address of the
+  host, instead of only the bridge's and the uplink's.
+- `drop_broadcast`: guests may not send to broadcast (`255.255.255.255`, the
+  network's), IPv4 multicast (`224.0.0.0/4`) or IPv6 multicast, except DHCP
+  requests. mDNS between guests stops working.
+
+The kernel accepts these rules (live spec); their effect on real traffic is not
+tested.
+
 ## The fixed rules
 
 Written by the root side, never by the client: `nat on <uplink> from <network>

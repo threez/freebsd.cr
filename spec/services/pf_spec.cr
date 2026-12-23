@@ -128,6 +128,42 @@ describe FreeBSD::Services::PF do
     end
   end
 
+  describe "uplink and host protection" do
+    it "keeps the old rules unless asked" do
+      text = guest_policy.definition([fwd(8080)]).to_s
+      text.should_not contain("rdr pass")
+      text.should_not contain("(self)")
+      text.should_not contain("224.0.0.0/4")
+      text.should_not contain("on em0 inet from any to 10.77.0.0/24")
+    end
+
+    it "blocks the uplink towards the guest network and lets the forwards pass" do
+      lines = guest_policy(protect_network: true).definition([fwd(8080)]).to_s.lines
+      rdr = lines.index!(&.starts_with?("rdr pass on em0"))
+      block = lines.index!("block drop in quick on em0 inet from any to 10.77.0.0/24")
+      rdr.should be < block
+      lines.count(&.starts_with?("rdr ")).should eq(1)
+    end
+
+    it "blocks every address of the host with isolate_self" do
+      text = guest_policy(isolate_self: true).definition([] of PfSvc::Forward).to_s
+      text.should contain("block drop in quick on vmswitch from any to (self)")
+      text.should_not contain("to (vmswitch)\n")
+      lines = text.lines
+      lines.index!(&.includes?("port = bootps keep state")).should be < lines.index!("block drop in quick on vmswitch from any to (self)")
+      guest_policy(isolate_self: true, isolate_host: false).definition([] of PfSvc::Forward).to_s.should_not contain("(self)")
+    end
+
+    it "drops broadcast and multicast from guests except DHCP requests" do
+      lines = guest_policy(drop_broadcast: true).definition([] of PfSvc::Forward).to_s.lines
+      dhcp = lines.index!(&.includes?("on vmswitch inet proto udp from 0.0.0.0 port = bootpc to 255.255.255.255 port = bootps no state"))
+      block = lines.index!(&.includes?("224.0.0.0/4"))
+      dhcp.should be < block
+      lines.any?(&.includes?("block drop in quick on vmswitch inet6 from any to ff00::/8")).should be_true
+      guest_policy.broadcast_address.should eq("10.77.0.255")
+    end
+  end
+
   it_on_capsicum "refuses bad guests at the edge" do
     with_trap_capture do |_traps|
       client = pf_client(guest_policy)
@@ -172,6 +208,26 @@ describe FreeBSD::Services::PF do
           rules = FreeBSD::PF.rules(anchor).map(&.to_s)
           rules.any?(&.includes?("on tap4")).should be_false
           rules.should contain("block drop in quick on tap3 inet from ! 10.77.0.14 to any")
+        ensure
+          FreeBSD::PF.flush(anchor, tables: true) rescue nil
+        end
+      end
+    end
+
+    it "loads the uplink and host protection rules into the kernel" do
+      next unless LibC.getuid == 0
+      FreeBSD::Kld.ensure_loaded("pf")
+      next unless FreeBSD::PF.available?
+      anchor = "crsvc#{Random.rand(100_000)}"
+      with_trap_capture do |_traps|
+        client = pf_client(guest_policy(anchor: anchor, protect_network: true, isolate_self: true, drop_broadcast: true))
+        begin
+          client.rules([fwd(8080)], [guest("tap3", "10.77.0.12")])
+          rules = FreeBSD::PF.rules(anchor).map(&.to_s)
+          rules.any?(&.includes?("to (self)")).should be_true
+          rules.any?(&.includes?("224.0.0.0/4")).should be_true
+          rules.any? { |rule| rule.includes?("on em0") && rule.includes?("10.77.0.0/24") }.should be_true
+          rules.any?(&.starts_with?("rdr pass on em0")).should be_true
         ensure
           FreeBSD::PF.flush(anchor, tables: true) rescue nil
         end
