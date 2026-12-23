@@ -106,7 +106,6 @@ describe "service interfaces under fuzzing" do
     etc = fuzz_dir(base, "etc")
     local = fuzz_dir(base, "usr/local/etc")
     begin
-      server : Sv::RcConf::Server? = nil
       server = Sv::RcConf::Server.new(etc, local, variables: ["*_enable", "hostname", "ifconfig_*"],
         files: ["/etc/rc.conf", "/etc/rc.conf.d/*", "/usr/local/etc/rc.conf.d/*"], write: true, max_value: 256)
       check("rc_conf", Sv::RcConf::Api::API_SIGNATURE, server)
@@ -150,6 +149,12 @@ describe "service interfaces under fuzzing" do
       owner: /[a-z][a-z0-9-]{0,20}/, max_taps: 2, modules: [] of String, sysctls: {} of String => Int32,
       tap: /\Atap\d+\z/)
     check("switch", Sv::Switch::Api::API_SIGNATURE, Sv::Switch::Server.new(policy))
+  end
+
+  it_on_capsicum "mount" do
+    policy = Sv::Mount::Policy.new(source_prefixes: ["/nonexistent-fuzz/src"], target_prefixes: ["/nonexistent-fuzz/jails"],
+      types: %w[nullfs linprocfs linsysfs devfs fdescfs tmpfs], max_mounts: 4, linux: true)
+    check("mount", Sv::Mount::Api::API_SIGNATURE, Sv::Mount::Server.new(policy))
   end
 
   it_on_capsicum "bhyve" do
