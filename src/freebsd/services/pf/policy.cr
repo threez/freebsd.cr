@@ -19,6 +19,10 @@ module FreeBSD::Services::PF
     getter? icmp_to_host : Bool
     getter? isolate_host : Bool
     getter? reassemble : Bool
+    getter guest_taps : Regex?
+    getter max_guests : Int32
+    getter? block_ipv6 : Bool
+    getter? fail_closed : Bool
     getter main_conf : String
     getter network_base : UInt32
     getter network_prefix : Int32
@@ -35,16 +39,25 @@ module FreeBSD::Services::PF
     # when *isolate_host* blocks the rest. *nat_out*: NAT for the network
     # (`nat on uplink`), *icmp_to_host*: guests may ping the host.
     # *main_conf*: the main rule set file `prepare` writes when it is missing.
+    # *guest_taps*: the tap names `rules` accepts (nil: no per-tap filters, and
+    # the bridge rules stay as they are), *max_guests*: how many guests may be
+    # listed, *block_ipv6*: drop IPv6 on a guest's tap (right for an IPv4-only
+    # network), *fail_closed*: drop everything entering through any other
+    # interface of the group `tap` (a tap without rules is not left open; it
+    # also hits taps of other programs). The filters only act with
+    # `net.link.bridge.pfil_member=1` and `net.link.bridge.pfil_local_phys=1`.
     # *reassemble*: `set reassemble yes` in that file and in the running pf, so
     # fragments are collected before NAT looks for ports (without it a large
     # fragmented packet from a guest is lost). It is only applied to a main
     # rule set the service wrote; an operator's own file is left alone.
-    def initialize(@anchor : String? = nil, @uplink : String = "", @bridge : String = "", @network : String = "",
+    def initialize(@anchor : String? = nil, @uplink : String = "", @bridge : String = "", @network : String = "", # ameba:disable Metrics/CyclomaticComplexity
                    @gateway : String? = nil, @max_forwards : Int32 = 0,
                    @reserved_ports : Hash(Int32, String) = {} of Int32 => String,
                    @guest_ports : Hash(String, Array(Int32)) = {} of String => Array(Int32),
                    @nat_out : Bool = false, @icmp_to_host : Bool = false, @isolate_host : Bool = false,
-                   @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true)
+                   @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true,
+                   @guest_taps : Regex? = nil, @max_guests : Int32 = 0, @block_ipv6 : Bool = true,
+                   @fail_closed : Bool = false)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -59,6 +72,7 @@ module FreeBSD::Services::PF
         end
       end
       raise ArgumentError.new("negative max_forwards") if @max_forwards < 0
+      raise ArgumentError.new("negative max_guests") if @max_guests < 0
       @guest_ports.each do |proto, ports|
         raise ArgumentError.new("guest_ports protocol #{proto.inspect}") unless PROTOCOLS.includes?(proto)
         ports.each { |port| raise ArgumentError.new("invalid guest port #{port}") unless 1 <= port <= 65535 }
@@ -124,36 +138,72 @@ module FreeBSD::Services::PF
           raise Api::Invalid.new(reason: "host port #{forward.host_port} is #{reason}")
         end
         raise Api::Invalid.new(reason: "host port #{forward.host_port}/#{forward.proto} is forwarded twice") unless seen.add?({forward.proto, forward.host_port})
-        address = Policy.parse_ipv4(forward.address)
-        raise Api::Invalid.new(reason: "address is not an IPv4 address") unless address
-        raise Api::Invalid.new(reason: "address is outside the guest network #{@network}") unless inside?(address)
-        raise Api::Invalid.new(reason: "address is the network address") if address == @network_base
-        raise Api::Invalid.new(reason: "address is the broadcast address") if address == broadcast
-        raise Api::Invalid.new(reason: "address is the gateway") if address == gateway
+        check_address!(forward.address, broadcast, gateway)
       end
       forwards
     end
 
+    private def check_address!(text : String, broadcast : UInt32, gateway : UInt32?) : UInt32
+      address = Policy.parse_ipv4(text)
+      raise Api::Invalid.new(reason: "address is not an IPv4 address") unless address
+      raise Api::Invalid.new(reason: "address is outside the guest network #{@network}") unless inside?(address)
+      raise Api::Invalid.new(reason: "address is the network address") if address == @network_base
+      raise Api::Invalid.new(reason: "address is the broadcast address") if address == broadcast
+      raise Api::Invalid.new(reason: "address is the gateway") if address == gateway
+      address
+    end
+
+    # The guests, checked: `guest_taps` set, tap names match it, addresses
+    # pass the checks of a forward's, each tap and address once, at most
+    # `max_guests`. Returns them unchanged.
+    def check_guests!(guests : Array(Guest)) : Array(Guest)
+      anchor!
+      pattern = @guest_taps
+      raise Api::Denied.new(reason: "guest filters are off") if pattern.nil? && !guests.empty?
+      raise Api::LimitExceeded.new(limit: "guests") if guests.size > @max_guests
+      taps = Set(String).new
+      addresses = Set(String).new
+      broadcast = @network_base | ~mask
+      gateway = @gateway.try { |text| Policy.parse_ipv4(text) }
+      guests.each do |guest|
+        match = pattern.try(&.match(guest.tap))
+        raise Api::Invalid.new(reason: "tap is not an accepted tap name") unless guest.tap.bytesize <= 15 && match && match.begin == 0 && match.end == guest.tap.size
+        address = check_address!(guest.address, broadcast, gateway)
+        raise Api::Invalid.new(reason: "tap #{guest.tap} is listed twice") unless taps.add?(guest.tap)
+        raise Api::Invalid.new(reason: "address #{guest.address} is listed twice") unless addresses.add?(address.to_s)
+      end
+      guests
+    end
+
     # The anchor's rules: NAT out, one `rdr` per (checked) forward, and the
     # fixed filter rules on the bridge.
-    def definition(forwards : Array(Forward)) : ::FreeBSD::PF::Definition
+    def definition(forwards : Array(Forward), guests : Array(Guest) = [] of Guest) : ::FreeBSD::PF::Definition
       policy = self
+      bound = !@guest_taps.nil?
       ::FreeBSD::PF.ruleset do
         nat on: policy.uplink, family: :inet, from: policy.network, nat_to: "(#{policy.uplink})" if policy.nat_out?
         forwards.each do |forward|
           rdr on: policy.uplink, proto: forward.proto, to: "(#{policy.uplink})", port: forward.host_port,
             rdr_to: forward.address, rdr_port: forward.port
         end
+        guests.each do |guest|
+          pass :in, quick: true, on: guest.tap, family: :inet, proto: :udp, from: "0.0.0.0", from_port: 68,
+            to: "255.255.255.255", port: 67, state: false
+          block :in, quick: true, on: guest.tap, family: :inet, from: "!#{guest.address}"
+          block :in, quick: true, on: guest.tap, family: :inet6 if policy.block_ipv6?
+          pass :in, quick: true, on: guest.tap, state: false
+        end
+        block :in, quick: true, on: "tap" if policy.fail_closed? && bound
         if policy.isolate_host?
           policy.guest_ports.each do |proto, ports|
-            pass :in, quick: true, on: policy.bridge, proto: proto, to: "(#{policy.bridge})", port: ports unless ports.empty?
+            pass :in, quick: true, on: policy.bridge, proto: proto, to: "(#{policy.bridge})", port: ports, if_bound: bound unless ports.empty?
           end
-          pass :in, quick: true, on: policy.bridge, family: :inet, proto: :icmp, to: "(#{policy.bridge})" if policy.icmp_to_host?
+          pass :in, quick: true, on: policy.bridge, family: :inet, proto: :icmp, to: "(#{policy.bridge})", if_bound: bound if policy.icmp_to_host?
           block :in, quick: true, on: policy.bridge, to: "(#{policy.bridge})"
           block :in, quick: true, on: policy.bridge, to: "(#{policy.uplink})"
         end
-        pass :in, on: policy.bridge
-        pass :out, on: policy.bridge
+        pass :in, on: policy.bridge, if_bound: bound
+        pass :out, on: policy.bridge, if_bound: bound
       end
     end
 
