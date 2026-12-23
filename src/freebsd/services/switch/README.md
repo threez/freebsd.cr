@@ -28,7 +28,12 @@ server = FreeBSD::Services::Switch::Server.new(policy)
 | --- | --- | --- | --- |
 | `prepare` | | `Bool` | Loads the modules, sets the sysctls, creates the bridge with its address, brings it up. True when the bridge was created |
 | `tap` | `owner`, `current` | tap name | `current` when it exists and carries the owner's description (put on the bridge if it is not a member); otherwise a new tap with that description, a bridge member. A tap that fails to join the bridge is destroyed again |
-| `destroy_tap` | `owner`, `tap` | | Destroys the tap only when it carries the owner's description; a missing tap is not an error |
+| `destroy_tap` | `owner`, `tap` | | Destroys the tap only when it carries the owner's description; a missing tap is not an error; with `private_ports` its static bridge entry and neighbor entries go too |
+| `epair` | `owner`, `current` | host side (`epairNa`) | Needs `max_epairs` > 0. `current` when it exists and carries the owner's description (put on the bridge if needed); otherwise a new epair, both sides tagged with the description and the bridge's MTU, the host side a bridge member (private port with `private_ports`). The jail side is the same name ending in `b` |
+| `destroy_epair` | `owner`, `epair` | | Destroys the epair (both sides) only when the host side carries the owner's description; missing is not an error; bridge entries go too |
+| `eiface` | `owner`, `current` | interface name | The netgraph equivalent: an `ng_eiface` on the policy's `ng_bridge` (made by `prepare`), tagged and with the bridge's MTU. Needs `max_eifaces` > 0. ng_bridge has no private ports or static entries, so `bind_tap` does not apply and guests on it can reach each other |
+| `destroy_eiface` | `owner`, `eiface` | | Removes the eiface only when it carries the owner's description; missing is not an error |
+| `bind_tap` | `owner`, `tap`, `mac`, `address` | | Needs `private_ports: true`. Ties the owner's tap (or epair host side; the jail side takes the MAC too, so bind before handing it over) to one MAC (static bridge entry on the tap) and one IPv4 address (permanent neighbor entry on the bridge); the tap is a private port. MAC: lower-cased, unicast, matches the policy's `mac` pattern (default `02:..`). Address: inside the bridge network, not its network, broadcast or own address. Denied when the tap is not the owner's, or the MAC or address is bound elsewhere (read from the live bridge and neighbor tables); an earlier binding of that tap is replaced |
 | `bridge_up` | | `Bool` | The bridge exists and is up |
 
 Errors (benign: they do not spend the edge's error budget): `Denied(reason)`

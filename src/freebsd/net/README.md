@@ -88,6 +88,9 @@ members, addresses, then up/down.
 | `member "tap0"` / `remove_member …` | `addm` / `deletem` (bridges) |
 | `member "tap0", stp: true, edge: true, priority: 64, path_cost: 1000, max_addresses: 50` | `addm tap0 stp tap0 edge tap0 ifpriority tap0 64 ifpathcost tap0 1000 ifmaxaddr tap0 50` |
 | `configure_member "tap0", learning: false` | `-learn tap0` (member already added) |
+| `add_static_address "tap0", "02:00:00:aa:bb:01"` | `static tap0 02:00:00:aa:bb:01` |
+| `delete_address "02:00:00:aa:bb:01"` | `deladdr 02:00:00:aa:bb:01` |
+| `bridge_addresses` | `addr` (`Array(BridgeAddress)`: member, mac, static, sticky, vlan, expire) |
 | `stp :rstp, priority: 4096, hello_time: 2, forward_delay: 15, max_age: 20, hold_count: 6` | `proto rstp priority 4096 hellotime 2 fwddelay 15 maxage 20 holdcnt 6` |
 | `cache size: 2000, timeout: 1200` | `maxaddr 2000 timeout 1200` |
 | `up` / `down` | `up` / `down` |

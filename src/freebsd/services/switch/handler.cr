@@ -2,6 +2,7 @@ require "./api"
 require "./policy"
 require "../../net"
 require "../../kld"
+require "../../netgraph"
 require "../../sysctl"
 
 module FreeBSD::Services::Switch
@@ -39,6 +40,9 @@ module FreeBSD::Services::Switch
             bridge.add_address(wanted) unless bridge.addresses.any? { |have| have == wanted }
           end
           bridge.up unless bridge.up?
+          if ng = @policy.ng_bridge
+            ::FreeBSD::Netgraph::Bridge.find(ng) || ::FreeBSD::Netgraph::Bridge.create(ng)
+          end
           created
         end
       end
@@ -56,21 +60,27 @@ module FreeBSD::Services::Switch
             if existing = ::FreeBSD::Net.interface?(current)
               if existing.kind == "tap" && existing.description == tag
                 bridge.add_member(existing) unless bridge.members.includes?(current)
+                private_port(bridge, current)
                 next current
               end
             end
           end
-          raise Api::LimitExceeded.new(limit: "taps") if owned_taps >= @policy.max_taps
-          created = ::FreeBSD::Net.create(:tap) { description tag }
-          begin
-            bridge.add_member(created)
-          rescue ex
-            created.destroy rescue nil
-            raise ex
-          end
-          created.name
+          create_tap(bridge, tag)
         end
       end
+    end
+
+    private def create_tap(bridge : ::FreeBSD::Net::Interface, tag : String) : String
+      raise Api::LimitExceeded.new(limit: "taps") if owned_taps >= @policy.max_taps
+      created = ::FreeBSD::Net.create(:tap) { description tag }
+      begin
+        bridge.add_member(created)
+        private_port(bridge, created.name)
+      rescue ex
+        created.destroy rescue nil
+        raise ex
+      end
+      created.name
     end
 
     def destroy_tap(owner : String, tap : String) : Nil
@@ -82,7 +92,107 @@ module FreeBSD::Services::Switch
         guarded("destroy_tap") do
           iface = ::FreeBSD::Net.interface?(tap) || next
           raise Api::Denied.new(reason: "not owned") unless iface.kind == "tap" && iface.description == tag
+          if @policy.private_ports?
+            ::FreeBSD::Net.interface?(@policy.bridge!).try { |bridge| unbind(bridge, tap) }
+          end
           iface.destroy
+        end
+      end
+      nil
+    end
+
+    def bind_tap(owner : String, tap : String, mac : String, address : String) : Nil
+      bridge_name = @policy.bridge!
+      raise Api::Denied.new(reason: "private ports are off") unless @policy.private_ports?
+      owner = @policy.owner!(owner)
+      tap = tap.starts_with?("epair") ? @policy.epair!(tap) : @policy.tap!(tap)
+      mac = @policy.mac!(mac)
+      address = @policy.address!(address)
+      tag = @policy.description(owner)
+      @lock.synchronize do
+        guarded("bind_tap") do
+          bridge = ::FreeBSD::Net.interface?(bridge_name) || raise Api::Failed.new(operation: "bind_tap")
+          iface = ::FreeBSD::Net.interface?(tap)
+          raise Api::Denied.new(reason: "not owned") unless iface && {"tap", "epair"}.includes?(iface.kind) && iface.description == tag
+          raise Api::Denied.new(reason: "not a member") unless bridge.members.includes?(tap)
+          check_free(bridge, tap, mac, address)
+          unbind(bridge, tap)
+          private_port(bridge, tap)
+          bridge.add_static_address(tap, mac)
+          jail_side_mac(iface, mac)
+          begin
+            ::FreeBSD::Net.add_neighbor(address, mac, bridge, replace: true)
+          rescue ex
+            bridge.delete_address(mac) rescue nil
+            raise ex
+          end
+        end
+      end
+      nil
+    end
+
+    def epair(owner : String, current : String) : String
+      bridge_name = @policy.bridge!
+      owner = @policy.owner!(owner)
+      current = @policy.epair!(current) unless current.empty?
+      tag = @policy.description(owner)
+      @lock.synchronize do
+        guarded("epair") do
+          bridge = ::FreeBSD::Net.interface?(bridge_name) || raise Api::Failed.new(operation: "epair")
+          if !current.empty? && (existing = ::FreeBSD::Net.interface?(current)) && existing.kind == "epair" && existing.description == tag
+            bridge.add_member(existing) unless bridge.members.includes?(current)
+            private_port(bridge, current)
+            next current
+          end
+          create_epair(bridge, tag)
+        end
+      end
+    end
+
+    def destroy_epair(owner : String, epair : String) : Nil
+      @policy.bridge!
+      owner = @policy.owner!(owner)
+      epair = @policy.epair!(epair)
+      tag = @policy.description(owner)
+      @lock.synchronize do
+        guarded("destroy_epair") do
+          iface = ::FreeBSD::Net.interface?(epair) || next
+          raise Api::Denied.new(reason: "not owned") unless iface.kind == "epair" && iface.description == tag
+          ::FreeBSD::Net.interface?(@policy.bridge!).try { |bridge| unbind(bridge, epair) } if @policy.private_ports?
+          iface.destroy
+        end
+      end
+      nil
+    end
+
+    def eiface(owner : String, current : String) : String
+      @policy.bridge!
+      ng = @policy.ng_bridge!
+      owner = @policy.owner!(owner)
+      current = @policy.eiface!(current) unless current.empty?
+      tag = @policy.description(owner)
+      @lock.synchronize do
+        guarded("eiface") do
+          bridge = ::FreeBSD::Netgraph::Bridge.find(ng) || raise Api::Failed.new(operation: "eiface")
+          if !current.empty? && bridge.eifaces.includes?(current) && ::FreeBSD::Net.interface?(current).try(&.description) == tag
+            next current
+          end
+          create_eiface(bridge, tag)
+        end
+      end
+    end
+
+    def destroy_eiface(owner : String, eiface : String) : Nil
+      ng = @policy.ng_bridge!
+      owner = @policy.owner!(owner)
+      eiface = @policy.eiface!(eiface)
+      tag = @policy.description(owner)
+      @lock.synchronize do
+        guarded("destroy_eiface") do
+          bridge = ::FreeBSD::Netgraph::Bridge.find(ng) || next
+          next unless bridge.eifaces.includes?(eiface)
+          raise Api::Denied.new(reason: "not owned") unless ::FreeBSD::Net.interface?(eiface).try(&.description) == tag
+          bridge.remove_eiface(eiface)
         end
       end
       nil
@@ -91,6 +201,84 @@ module FreeBSD::Services::Switch
     def bridge_up : Bool
       bridge_name = @policy.bridge!
       guarded("bridge_up") { ::FreeBSD::Net.interface?(bridge_name).try(&.up?) || false }
+    end
+
+    private def create_epair(bridge : ::FreeBSD::Net::Interface, tag : String) : String
+      raise Api::LimitExceeded.new(limit: "epairs") if owned_epairs >= @policy.max_epairs
+      host, jail = ::FreeBSD::Net.epair
+      begin
+        {host, jail}.each { |side| side.update { description tag; mtu bridge.mtu } }
+        bridge.add_member(host)
+        private_port(bridge, host.name)
+      rescue ex
+        host.destroy rescue nil
+        raise ex
+      end
+      host.name
+    end
+
+    private def create_eiface(bridge : ::FreeBSD::Netgraph::Bridge, tag : String) : String
+      raise Api::LimitExceeded.new(limit: "eifaces") if owned_eifaces(bridge) >= @policy.max_eifaces
+      name = bridge.add_eiface
+      begin
+        iface = ::FreeBSD::Net.interface(name)
+        mtu = ::FreeBSD::Net.interface?(@policy.bridge!).try(&.mtu)
+        iface.update { description tag }
+        iface.mtu = mtu if mtu
+      rescue ex
+        bridge.remove_eiface(name) rescue nil
+        raise ex
+      end
+      name
+    end
+
+    # The jail side of an epair takes the bound MAC (it is out of reach once
+    # it is in a jail, then nothing happens).
+    private def jail_side_mac(iface : ::FreeBSD::Net::Interface, wanted : String) : Nil
+      return unless iface.kind == "epair"
+      ::FreeBSD::Net.interface?(iface.name.rchop('a') + "b").try(&.update { mac wanted })
+    end
+
+    private def owned_epairs : Int32
+      prefix = @policy.description_prefix
+      ::FreeBSD::Net.interfaces.count do |iface|
+        iface.kind == "epair" && iface.name.ends_with?('a') && (desc = iface.description) && !desc.empty? && desc.starts_with?(prefix)
+      end
+    end
+
+    private def owned_eifaces(bridge : ::FreeBSD::Netgraph::Bridge) : Int32
+      bridge.eifaces.count do |name|
+        desc = ::FreeBSD::Net.interface?(name).try(&.description)
+        !desc.nil? && !desc.empty? && desc.starts_with?(@policy.description_prefix)
+      end
+    end
+
+    # Denied when *mac* or *address* is bound to something other than *tap*.
+    private def check_free(bridge : ::FreeBSD::Net::Interface, tap : String, mac : String, address : String) : Nil
+      entries = bridge.bridge_addresses
+      mine = entries.select { |entry| entry.static && entry.member == tap }.map(&.mac.to_s)
+      raise Api::Denied.new(reason: "mac in use") if entries.any? { |entry| entry.mac.to_s == mac && !mine.includes?(mac) }
+      taken = ::FreeBSD::Net.neighbors(family: :inet, interface: bridge).any? do |entry|
+        entry.address == address && !mine.includes?(entry.mac.to_s)
+      end
+      raise Api::Denied.new(reason: "address in use") if taken
+    end
+
+    # Makes *tap* a private port when the policy asks for it.
+    private def private_port(bridge : ::FreeBSD::Net::Interface, tap : String) : Nil
+      bridge.configure_member(tap, private_port: true) if @policy.private_ports?
+    end
+
+    # Removes the static entries of *tap* and the neighbor entries that name
+    # their MACs; entries already gone are not an error.
+    private def unbind(bridge : ::FreeBSD::Net::Interface, tap : String) : Nil
+      macs = bridge.bridge_addresses.select { |entry| entry.static && entry.member == tap }.map(&.mac.to_s)
+      return if macs.empty?
+      ::FreeBSD::Net.neighbors(interface: bridge).each do |entry|
+        next unless (mac = entry.mac) && macs.includes?(mac.to_s)
+        ::FreeBSD::Net.delete_neighbor(entry.address, bridge) rescue nil
+      end
+      macs.each { |mac| bridge.delete_address(mac) rescue nil }
     end
 
     # Taps that carry any description of this service.

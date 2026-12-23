@@ -84,7 +84,62 @@ module FreeBSD::Net
     cache_size : UInt32,
     cache_timeout : UInt32
 
+  # An entry of a bridge's address cache (`ifconfig bridge0 addr`).
+  record BridgeAddress, member : String, mac : MACAddress, static : Bool, sticky : Bool, vlan : UInt16, expire : UInt64
+
   class Interface
+    # Pins *mac* to the member *member* (`ifconfig bridge0 static tap0
+    # 02:00:00:00:00:01`). A static entry never ages out and is not moved by
+    # learning; with a private port it ties a guest's address to its port.
+    def add_static_address(member : String | Interface, mac : MACAddress | String) : Nil
+      request = address_request(member, mac)
+      request.flags = 0x01_u8 # IFBAF_STATIC
+      bridge_ioctl(IOC::SIOCSDRVSPEC, IOC::BRDGSADDR, pointerof(request), sizeof(LibNet::Ifbareq))
+    end
+
+    # Removes *mac* from the address cache (`ifconfig bridge0 deladdr
+    # 02:00:00:00:00:01`), static or learned. Raises `NotFoundError` when
+    # there is no such entry.
+    def delete_address(mac : MACAddress | String) : Nil
+      request = address_request(nil, mac)
+      bridge_ioctl(IOC::SIOCSDRVSPEC, IOC::BRDGDADDR, pointerof(request), sizeof(LibNet::Ifbareq))
+    end
+
+    # The address cache (`ifconfig bridge0 addr`): learned and static entries.
+    def bridge_addresses : Array(BridgeAddress)
+      require_bridge!
+      capacity = 64
+      loop do
+        buffer = Slice(LibNet::Ifbareq).new(capacity) { LibNet::Ifbareq.new }
+        conf = LibNet::Ifbaconf.new
+        conf.len = (capacity * sizeof(LibNet::Ifbareq)).to_u32
+        conf.buf = buffer.to_unsafe.as(Void*)
+        bridge_ioctl(IOC::SIOCGDRVSPEC, IOC::BRDGRTS, pointerof(conf), sizeof(LibNet::Ifbaconf))
+        count = conf.len // sizeof(LibNet::Ifbareq)
+        if count >= capacity
+          capacity *= 4
+          next
+        end
+        return buffer[0, count].map do |entry|
+          type = entry.flags & 0x03
+          BridgeAddress.new(Net.read_name(entry.ifsname.to_unsafe), MACAddress.new(Bytes.new(6) { |i| entry.dst[i] }),
+            type == 0x01, type == 0x02, entry.vlan, entry.expire)
+        end.to_a
+      end
+    end
+
+    # :nodoc:
+    def address_request(member : (String | Interface)?, mac : MACAddress | String) : LibNet::Ifbareq
+      require_bridge!
+      address = mac.is_a?(String) ? MACAddress.parse(mac) : mac
+      request = LibNet::Ifbareq.new
+      if member
+        Net.copy_name(request.ifsname.to_unsafe, member.is_a?(Interface) ? member.name : member)
+      end
+      address.bytes.each_with_index { |byte, index| request.dst[index] = byte }
+      request
+    end
+
     # Members with their flags, STP state and limits.
     def bridge_members : Array(BridgeMember)
       require_bridge!

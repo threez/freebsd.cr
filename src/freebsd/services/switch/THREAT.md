@@ -14,6 +14,8 @@ The client is a less trusted process (a guest manager) that asks a root process 
 - `max_taps` bounds the interfaces the service creates (counted from the live system under a lock).
 - A tap that cannot join the bridge is destroyed again; failures log their details and the client only sees `Failed(operation)`.
 - Every request is serialised by one lock.
+- Epairs and eifaces are owned the same way (kind, name pattern, exact description) and bounded by `max_epairs` / `max_eifaces`; a half-made epair or eiface is removed again. The netgraph path gives no isolation between guests (ng_bridge has no private ports), which is why `bind_tap` refuses it.
+- With `private_ports` every tap is a private port, and `bind_tap` pins one MAC and one address per tap. Both are validated (unicast, pattern, inside the network, not the bridge's own address) and checked against the live tables, so one guest cannot claim another's MAC or address. Whether the bridge then drops spoofed frames also needs the pf per-tap rules of ISSUES 27; real bhyve taps are untested here.
 
 ## Residual risks
 

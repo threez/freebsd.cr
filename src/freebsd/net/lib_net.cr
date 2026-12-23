@@ -85,6 +85,21 @@ lib LibNet
     buf : Void*
   end
 
+  # struct ifbareq: a bridge address cache entry.
+  struct Ifbareq
+    ifsname : UInt8[16]
+    expire : UInt64
+    flags : UInt8
+    dst : UInt8[6]
+    vlan : UInt16
+  end
+
+  # struct ifbaconf (the buffer union is a pointer).
+  struct Ifbaconf
+    len : UInt32
+    buf : Void*
+  end
+
   fun socket(domain : LibC::Int, type : LibC::Int, protocol : LibC::Int) : LibC::Int
   fun ioctl(fd : LibC::Int, request : LibC::ULong, ...) : LibC::Int
   fun inet_pton(af : LibC::Int, src : LibC::Char*, dst : Void*) : LibC::Int
@@ -120,6 +135,10 @@ module FreeBSD::Net
     BRDGGIFFLGS =  2
     BRDGSIFFLGS =  3
     BRDGGIFS    =  6
+    BRDGRTS     =  7
+    BRDGSADDR   =  8
+    BRDGDADDR   = 11
+    BRDGFLUSH   = 12
     BRDGSCACHE  =  4
     BRDGGCACHE  =  5
     BRDGSTO     =  9
