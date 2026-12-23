@@ -54,6 +54,14 @@ and is unfiltered unless `fail_closed` is on.
   forward; the forwards become `rdr pass` rules and keep working.
 - `isolate_self` (with `isolate_host`): block `(self)`, every address of the
   host, instead of only the bridge's and the uplink's.
+- `block_tap_frames` (default off): `ether block in quick on tap` in the main rule set (and in the
+  service's own `pf.conf` text, which older texts are rewritten to). A broadcast frame from a guest
+  reaches the host twice: through the bridge, where the rules apply, and as the original on the tap
+  itself, where nothing else filters it; so a guest could reach any UDP service of the host and the
+  limited broadcast around `guest_ports`, `isolate_host` and `drop_broadcast`. Only that copy meets
+  pf's Ethernet hook on a tap; ARP, DHCP, guest to guest, NAT and forwards are unaffected. It hits
+  every interface of the group `tap`, also those of other programs. An operator's own `pf.conf`
+  is left alone, with a hint in the log.
 - `drop_broadcast`: guests may not send to broadcast (`255.255.255.255`, the
   network's), IPv4 multicast (`224.0.0.0/4`) or IPv6 multicast, except DHCP
   requests. mDNS between guests stops working.

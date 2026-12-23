@@ -18,6 +18,20 @@ private def switch_policy(bridge : String = "crsw0", max_taps : Int32 = 2) : SwS
     modules: %w[if_bridge if_tap], sysctls: {"net.link.tap.up_on_open" => 1})
 end
 
+{% if flag?(:freebsd) %}
+  # One Ethernet frame with source *mac* sent into the bridge through *tap*:
+  # the bridge learns the address on that port.
+  private def teach_bridge(tap : String, mac : String) : Nil
+    src = mac.split(':').map(&.to_u8(16))
+    frame = Bytes.new(60)
+    6.times { |i| frame[i] = 0xff_u8 }
+    src.each_with_index { |byte, i| frame[6 + i] = byte }
+    frame[12] = 0x88_u8
+    frame[13] = 0xb5_u8
+    File.open("/dev/#{tap}", "r+") { |io| io.write(frame) }
+  end
+{% end %}
+
 describe FreeBSD::Services::Switch do
   describe SwSvc::Policy do
     it "validates the configuration" do
@@ -131,6 +145,53 @@ describe FreeBSD::Services::Switch do
   end
 
   {% if flag?(:freebsd) %}
+    it "replaces what the kernel learned and still refuses what is bound" do
+      next unless LibC.getuid == 0
+      bridge = "crsw#{Random.rand(100_000)}"
+      policy = SwSvc::Policy.new(bridge: bridge, address: "10.99.0.1/24", description_prefix: "cr-test:",
+        owner: /[a-z][a-z0-9-]{0,20}/, max_taps: 4, modules: %w[if_bridge if_tap], private_ports: true)
+      with_trap_capture do |_traps|
+        client = switch_client(policy)
+        begin
+          client.prepare
+          one = client.tap("web", "")
+          two = client.tap("db", "")
+          net = FreeBSD::Net.interface(bridge)
+
+          # the guest's own MAC was learned on its own tap
+          teach_bridge(one, "02:00:00:00:01:a1")
+          net.bridge_addresses.any? { |e| !e.static && e.member == one && e.mac.to_s == "02:00:00:00:01:a1" }.should be_true
+          client.bind_tap("web", one, "02:00:00:00:01:a1", "10.99.0.20")
+          net.bridge_addresses.any? { |e| e.static && e.member == one && e.mac.to_s == "02:00:00:00:01:a1" }.should be_true
+
+          # another guest sent one frame with that MAC: learned there, no binding, and it does not survive
+          client.destroy_tap("web", one)
+          one = client.tap("web", "")
+          teach_bridge(two, "02:00:00:00:01:b1")
+          client.bind_tap("web", one, "02:00:00:00:01:b1", "10.99.0.21")
+          net.bridge_addresses.select { |e| e.mac.to_s == "02:00:00:00:01:b1" }.map(&.member).should eq([one])
+
+          # an ARP entry that is only incomplete (the host asked, nobody answered) does not block the address
+          Process.run("/sbin/ping", ["-c", "1", "-t", "1", "10.99.0.30"], output: Process::Redirect::Close, error: Process::Redirect::Close)
+          client.bind_tap("db", two, "02:00:00:00:01:c1", "10.99.0.30")
+          FreeBSD::Net.neighbor?("10.99.0.30", net).not_nil!.mac.to_s.should eq("02:00:00:00:01:c1")
+
+          # a learned ARP entry with the guest's own MAC is replaced
+          FreeBSD::Net.add_neighbor("10.99.0.31", "02:00:00:00:01:d1", net, replace: true)
+          client.bind_tap("db", two, "02:00:00:00:01:d1", "10.99.0.31")
+
+          # bound to another tap: still refused
+          expect_raises(SwApi::Denied) { client.bind_tap("db", two, "02:00:00:00:01:b1", "10.99.0.32") }.reason.should eq("mac in use")
+          expect_raises(SwApi::Denied) { client.bind_tap("db", two, "02:00:00:00:01:e1", "10.99.0.21") }.reason.should eq("address in use")
+        ensure
+          FreeBSD::Net.interfaces.each do |iface|
+            iface.destroy if iface.kind == "tap" && iface.description.to_s.starts_with?("cr-test:")
+          end
+          FreeBSD::Net.interface?(bridge).try(&.destroy)
+        end
+      end
+    end
+
     it "binds a tap to a MAC and an address and cleans up" do
       next unless LibC.getuid == 0
       bridge = "crsw#{Random.rand(100_000)}"
