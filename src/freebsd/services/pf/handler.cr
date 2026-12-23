@@ -3,6 +3,7 @@ require "./policy"
 require "../../pf"
 require "../../kld"
 require "../../rc"
+require "../../safe_fs"
 
 module FreeBSD::Services::PF
   # The pf service: wraps `FreeBSD::PF` (`load`, `anchor_called?`, `enable`),
@@ -33,13 +34,20 @@ module FreeBSD::Services::PF
           ::FreeBSD::RC::Conf.set("pf_enable", "YES")
           conf = @policy.main_conf
           if File.info?(conf, follow_symlinks: false).nil?
-            File.write(conf, @policy.main_conf_text, perm: 0o644)
+            write_conf(conf)
             ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
+            apply_reassemble
           elsif ours?(conf)
-            # Written by an earlier run, but pf may not run yet (first
-            # pf_enable, no reboot): load it so enabling pf does not start
-            # with an empty main rule set.
+            # Written by this or an earlier version, but pf may not run yet
+            # (first pf_enable, no reboot): load it so enabling pf does not
+            # start with an empty main rule set. An older text (without the
+            # reassemble line) is brought up to date.
+            write_conf(conf) unless File.read(conf) == @policy.main_conf_text
             ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
+            apply_reassemble
+          elsif @policy.reassemble?
+            STDERR.puts "pf service: #{conf} is not the service's own: add `set reassemble yes` to it, " \
+                        "or large fragmented packets from guests are lost"
           end
           ::FreeBSD::PF.enable
           ::FreeBSD::PF.anchor_called?(anchor)
@@ -49,7 +57,17 @@ module FreeBSD::Services::PF
 
     private def ours?(conf : String) : Bool
       info = File.info?(conf, follow_symlinks: false)
-      !info.nil? && info.file? && File.read(conf) == @policy.main_conf_text
+      !info.nil? && info.file? && @policy.main_conf_texts.includes?(File.read(conf))
+    end
+
+    # The main rule set, replaced atomically (temporary file and rename), so
+    # pf.conf is never half written; a symlink as the last component is refused.
+    private def write_conf(conf : String) : Nil
+      ::FreeBSD::SafeFS.write_file(nil, conf, @policy.main_conf_text, mode: 0o644)
+    end
+
+    private def apply_reassemble : Nil
+      ::FreeBSD::PF.set_reassemble(@policy.reassemble?)
     end
 
     def forwards(forwards : Array(Forward)) : Nil

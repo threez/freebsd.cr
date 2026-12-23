@@ -264,10 +264,14 @@ module FreeBSD::PF
     DIOCIGETIFACES   = iowr(87, sizeof(LibPF::PfiocIface))
     DIOCSETIFFLAG    = iowr(89, sizeof(LibPF::PfiocIface))
     DIOCCLRIFFLAG    = iowr(90, sizeof(LibPF::PfiocIface))
+    DIOCSETREASS     = iowr(102, sizeof(UInt32))
   end
 
   # Kernel constants (<netpfil/pf/pf.h>, <net/pfvar.h>).
   module K
+    # fragment reassembly (`set reassemble`)
+    PF_REASS_ENABLED = 0x01_u32
+    PF_REASS_NODF    = 0x02_u32
     # actions
     PF_PASS          =  0
     PF_DROP          =  1

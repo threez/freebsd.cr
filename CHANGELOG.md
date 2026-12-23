@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `PF.set_reassemble(enabled, no_df:)`, `PF.reassemble?` and
+  `PF.reassemble_no_df?` (`DIOCSETREASS`, and the `reass` field of the status).
 - `Services::Mount`: nullfs shares into a jail and the linuxulator mount set
   (linprocfs, linsysfs, devfs, fdescfs, a tmpfs for `/dev/shm`) as a privsep
   service. Policy: source and target prefixes, filesystem types, a mount limit,
@@ -15,6 +17,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   root-owned, not group- or world-writable directories; a mount is owned by the
   service when it could have made it, so unmounting never touches a host mount.
   README and THREAT.md in `src/freebsd/services/mount/`.
+
+### Fixed
+
+- `Services::PF`: large fragmented packets from a guest to the LAN were lost
+  (4000 byte pings), because NAT only sees ports or ICMP ids in the first
+  fragment. `prepare` now writes `set reassemble yes` into the main rule set it
+  owns and turns reassembly on in the running pf (policy option
+  `reassemble:`, default true; `false` keeps the old text). A main rule set an
+  older version wrote is recognised and rewritten; an operator's own file is
+  left alone and the service logs a hint.
 
 ## [15.2.17] - 2026-12-22
 
