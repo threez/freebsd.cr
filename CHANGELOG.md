@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and file names; the patterns use ASCII classes.
 
 ### Changed
+- CI: the FreeBSD VM gets 10 GB. The whole suite is one `crystal spec` compile; with the new specs the default 6 GB made the out-of-memory killer end the run right after the summary.
 
 - `RC::Conf` service names (`rc.conf.d` file names, `RcConf` and `RcService` requests) must
   match `[A-Za-z0-9_+-][A-Za-z0-9_.+-]*`. Before, only empty names, `/`, NUL, a leading dot and

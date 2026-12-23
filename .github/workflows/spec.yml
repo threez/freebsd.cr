@@ -39,6 +39,9 @@ jobs:
         with:
           release: "15.2"
           usesh: true
+          # The whole suite is one `crystal spec` compile (a large heap) plus the
+          # spec binary; the default 6 GB gets the OOM killer called at exit.
+          mem: 10240
           # Install the Crystal toolchain. shard.yml requires Crystal >= 1.19.1;
           # the FreeBSD `crystal` package provides a compatible version.
           # `sqlite3` provides libsqlite3, which the capsicum sqlite VFS
