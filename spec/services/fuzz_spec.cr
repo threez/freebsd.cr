@@ -157,6 +157,12 @@ describe "service interfaces under fuzzing" do
     check("mount", Sv::Mount::Api::API_SIGNATURE, Sv::Mount::Server.new(policy))
   end
 
+  it_on_capsicum "files" do
+    rule = Sv::Files::Rule.new(/etc\/[a-z]+\.conf/, [0o644], [{0, 0}], 4096, true)
+    policy = Sv::Files::Policy.new(["/nonexistent-fuzz/jails"], [rule])
+    check("files", Sv::Files::Api::API_SIGNATURE, Sv::Files::Server.new(policy))
+  end
+
   it_on_capsicum "bhyve" do
     next unless Fuzz.allow_root_effects?
     seed = File.tempname("fuzz-seed")
