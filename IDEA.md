@@ -227,7 +227,7 @@ New services, roughly smallest first:
 
 | Service | What it does | Policy |
 | --- | --- | --- |
-| Mount | Nullfs shares into a jail's `shares/` directory, plus the linuxulator mounts | source and target prefixes, allowed filesystem types and options |
+| ~~Mount~~ (done: `Services::Mount`) | Nullfs shares into a jail's `shares/` directory, plus the linuxulator mounts | source and target prefixes, allowed filesystem types and options |
 | Switch, extended with epair | An epair per jail owner: MAC, MTU taken from the bridge, a-side on the bridge, b-side handed to the jail. Ownership is the interface description, as for taps | owner and interface-name patterns, limit |
 | Files | Installs rendered bytes (nginx, PF, sshd, resolv.conf) at allow-listed paths in a jail | path patterns, size and mode, no symlinks |
 | Users | Accounts, groups and `authorized_keys` below a jail root | name, group, uid and home patterns, SafeFS beneath the jail root |

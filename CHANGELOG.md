@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `Services::Mount`: nullfs shares into a jail and the linuxulator mount set
+  (linprocfs, linsysfs, devfs, fdescfs, a tmpfs for `/dev/shm`) as a privsep
+  service. Policy: source and target prefixes, filesystem types, a mount limit,
+  nosuid always (noexec optional). Paths must be clean and symlink-free below
+  root-owned, not group- or world-writable directories; a mount is owned by the
+  service when it could have made it, so unmounting never touches a host mount.
+  README and THREAT.md in `src/freebsd/services/mount/`.
+
 ## [15.2.17] - 2026-12-22
 
 ### Added
