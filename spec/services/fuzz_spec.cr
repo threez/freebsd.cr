@@ -169,6 +169,13 @@ describe "service interfaces under fuzzing" do
     check("accounts", Sv::Accounts::Api::API_SIGNATURE, Sv::Accounts::Server.new(policy))
   end
 
+  it_on_capsicum "jail" do
+    policy = Sv::Jail::Policy.new(name: /[a-z][a-z0-9\-]{0,30}/, root: Sv::Jail::Policy.below("/nonexistent-fuzz/jails"),
+      hostname: /[a-z0-9.\-]{1,100}/, owner: "fuzz", interface_description_prefix: "fuzz:", cpus: [0, 1],
+      memory_max: "1G", processes_max: 100, max_jails: 2, params: {"allow.mlock" => /true|false/})
+    check("jail", Sv::Jail::Api::API_SIGNATURE, Sv::Jail::Server.new(policy))
+  end
+
   it_on_capsicum "bhyve" do
     next unless Fuzz.allow_root_effects?
     seed = File.tempname("fuzz-seed")
