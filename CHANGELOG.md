@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::PF#apply`: jail rules in the same one transaction as the forwards
+  and guest filters. `Ingress` (inbound pass for a jail address, a port range
+  and optional sources) and `Binat` (one-to-one mapping to an address on the
+  policy's list), typed, bounded by the new policy settings `ingress_ports`,
+  `max_ingress`, `binat_externals` and `max_binats`; both are off until the
+  policy lists ports or addresses.
 - `Services::Jail`: creates, starts, stops and removes jails from a typed record
   and adopts them after a restart. The service builds the jail from its policy
   (root below a prefix, devfs mount, rctl memory and process limits, cpuset, the

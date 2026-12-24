@@ -33,6 +33,22 @@ private def fwd(host_port : Int32, address : String = "10.77.0.5", port : Int32 
   PfSvc::Forward.new(proto, host_port, address, port)
 end
 
+private def ingress(proto : String = "tcp", first : Int32 = 443, last : Int32 = 443, address : String = "10.77.0.5",
+                    sources : Array(String) = [] of String)
+  PfSvc::Ingress.new(proto, first, last, address, sources)
+end
+
+private def binat(external : String = "192.0.2.10", address : String = "10.77.0.5")
+  PfSvc::Binat.new(external, address)
+end
+
+private def jail_policy(**options) : PfSvc::Policy
+  defaults = {anchor: "crsvc", uplink: "em0", bridge: "vmswitch", network: "10.77.0.0/24", gateway: "10.77.0.1",
+              max_forwards: 3, nat_out: true, ingress_ports: [80..80, 443..443, 8000..8999], max_ingress: 3,
+              binat_externals: ["192.0.2.10", "192.0.2.11"], max_binats: 2}
+  PfSvc::Policy.new(**defaults.merge(options))
+end
+
 describe FreeBSD::Services::PF do
   describe PfSvc::Policy do
     it "validates the configuration" do
@@ -164,6 +180,77 @@ describe FreeBSD::Services::PF do
     end
   end
 
+  describe "jail rules" do
+    it "are off unless the policy lists ports and external addresses" do
+      expect_raises(PfApi::Denied) { pf_policy.check_jail_rules!([ingress], [] of PfSvc::Binat) }.reason.should eq("ingress rules are off")
+      expect_raises(PfApi::Denied) { pf_policy.check_jail_rules!([] of PfSvc::Ingress, [binat]) }.reason.should eq("binats are off")
+      pf_policy.check_jail_rules!([] of PfSvc::Ingress, [] of PfSvc::Binat)
+      expect_raises(ArgumentError) { jail_policy(ingress_ports: [0..10]) }
+      expect_raises(ArgumentError) { jail_policy(ingress_ports: [1...10]) }
+      expect_raises(ArgumentError) { jail_policy(binat_externals: ["nope"]) }
+      expect_raises(ArgumentError) { jail_policy(max_ingress: -1) }
+    end
+
+    it "checks ingress against the allowed ranges, the network and the sources" do
+      policy = jail_policy
+      policy.check_jail_rules!([ingress, ingress("udp", 8100, 8200, "10.77.0.6", ["198.51.100.0/24", "203.0.113.7"])], [] of PfSvc::Binat)
+      {ingress("icmp")                       => "protocol must be tcp or udp",
+       ingress(first: 0, last: 5)            => "port range 0-5 is invalid",
+       ingress(first: 90, last: 80)          => "port range 90-80 is invalid",
+       ingress(first: 442, last: 443)        => "ports 442-443 are not allowed",
+       ingress(first: 22, last: 22)          => "ports 22-22 are not allowed",
+       ingress(first: 8000, last: 9000)      => "ports 8000-9000 are not allowed",
+       ingress(address: "10.78.0.5")         => "address is outside the guest network 10.77.0.0/24",
+       ingress(address: "10.77.0.1")         => "address is the gateway",
+       ingress(address: "10.77.0.255")       => "address is the broadcast address",
+       ingress(sources: ["10.0.0.0/33"])     => "source is not an IPv4 address or network",
+       ingress(sources: ["10.0.0.1/24"])     => "source is not an IPv4 address or network",
+       ingress(sources: ["any"])             => "source is not an IPv4 address or network",
+       ingress(sources: ["1.2.3.4; reboot"]) => "source is not an IPv4 address or network"}.each do |rule, reason|
+        expect_raises(PfApi::Invalid) { policy.check_jail_rules!([rule], [] of PfSvc::Binat) }.reason.should eq(reason)
+      end
+      expect_raises(PfApi::Invalid) { policy.check_jail_rules!([ingress, ingress], [] of PfSvc::Binat) }
+      expect_raises(PfApi::LimitExceeded) { policy.check_jail_rules!([ingress(first: 80, last: 80), ingress, ingress(first: 8001, last: 8001), ingress(first: 8002, last: 8002)], [] of PfSvc::Binat) }.limit.should eq("ingress")
+      expect_raises(PfApi::LimitExceeded) { policy.check_jail_rules!([ingress(sources: ["10.0.0.1"] * 17)], [] of PfSvc::Binat) }.limit.should eq("sources")
+      PfSvc::Policy.source?("0.0.0.0/0").should be_true
+    end
+
+    it "checks binats against the list, the network and duplicates" do
+      policy = jail_policy
+      policy.check_jail_rules!([] of PfSvc::Ingress, [binat, binat("192.0.2.11", "10.77.0.6")])
+      expect_raises(PfApi::Invalid) { policy.check_jail_rules!([] of PfSvc::Ingress, [binat("192.0.2.99")]) }.reason.should eq("external address is not allowed")
+      expect_raises(PfApi::Invalid) { policy.check_jail_rules!([] of PfSvc::Ingress, [binat(address: "10.77.0.1")]) }.reason.should eq("address is the gateway")
+      expect_raises(PfApi::Invalid) { policy.check_jail_rules!([] of PfSvc::Ingress, [binat, binat(address: "10.77.0.6")]) }.reason.should eq("external 192.0.2.10 is listed twice")
+      expect_raises(PfApi::Invalid) { policy.check_jail_rules!([] of PfSvc::Ingress, [binat, binat("192.0.2.11")]) }.reason.should eq("address 10.77.0.5 is listed twice")
+      expect_raises(PfApi::LimitExceeded) { policy.check_jail_rules!([] of PfSvc::Ingress, [binat, binat("192.0.2.11", "10.77.0.6"), binat("192.0.2.12", "10.77.0.7")]) }
+    end
+
+    it "writes the passes and mappings before the uplink block" do
+      rules = [ingress, ingress("udp", 8100, 8200, "10.77.0.6", ["198.51.100.0/24", "203.0.113.7"])]
+      text = jail_policy(protect_network: true).definition([fwd(8080)], [] of PfSvc::Guest, rules, [binat]).to_s
+      lines = text.lines
+      lines.should contain("binat on em0 inet from 10.77.0.5 to any -> 192.0.2.10")
+      lines.should contain("pass in quick on em0 inet proto tcp from any to 10.77.0.5 port = https flags S/SA keep state")
+      udp = lines.select(&.includes?("proto udp")).join("\n")
+      udp.should contain("port 8100:8200")
+      udp.should contain("198.51.100.0/24")
+      udp.should contain("203.0.113.7")
+      block = lines.index!("block drop in quick on em0 inet from any to 10.77.0.0/24")
+      lines.index!(&.starts_with?("pass in quick on em0 inet proto tcp")).should be < block
+      lines.index!(&.starts_with?("binat ")).should be < lines.index!(&.starts_with?("pass in quick on em0"))
+      jail_policy.definition([] of PfSvc::Forward).to_s.should_not contain("binat")
+    end
+
+    it_on_capsicum "are refused at the edge before pf is touched" do
+      with_trap_capture do |_traps|
+        client = pf_client(jail_policy)
+        expect_raises(PfApi::Invalid) { client.apply([] of PfSvc::Forward, [] of PfSvc::Guest, [ingress(first: 22, last: 22)], [] of PfSvc::Binat) }
+        expect_raises(PfApi::Invalid) { client.apply([fwd(53, "10.77.0.1")], [] of PfSvc::Guest, [] of PfSvc::Ingress, [] of PfSvc::Binat) }
+        expect_raises(PfApi::Denied) { pf_client(PfSvc::Policy.new).apply([] of PfSvc::Forward, [] of PfSvc::Guest, [] of PfSvc::Ingress, [] of PfSvc::Binat) }.reason.should eq("unconfigured")
+      end
+    end
+  end
+
   it_on_capsicum "refuses bad guests at the edge" do
     with_trap_capture do |_traps|
       client = pf_client(guest_policy)
@@ -208,6 +295,28 @@ describe FreeBSD::Services::PF do
           rules = FreeBSD::PF.rules(anchor).map(&.to_s)
           rules.any?(&.includes?("on tap4")).should be_false
           rules.should contain("block drop in quick on tap3 inet from ! 10.77.0.14 to any")
+        ensure
+          FreeBSD::PF.flush(anchor, tables: true) rescue nil
+        end
+      end
+    end
+
+    it "loads ingress passes and binats into the kernel" do
+      next unless LibC.getuid == 0
+      FreeBSD::Kld.ensure_loaded("pf")
+      next unless FreeBSD::PF.available?
+      anchor = "crsvc#{Random.rand(100_000)}"
+      with_trap_capture do |_traps|
+        client = pf_client(jail_policy(anchor: anchor, protect_network: true))
+        begin
+          client.apply([fwd(8080)], [] of PfSvc::Guest, [ingress, ingress("udp", 8100, 8200, "10.77.0.6", ["198.51.100.0/24"])], [binat])
+          rules = FreeBSD::PF.rules(anchor).map(&.to_s)
+          rules.any? { |rule| rule.starts_with?("binat on em0") && rule.includes?("192.0.2.10") }.should be_true
+          rules.any? { |rule| rule.includes?("pass in quick on em0") && rule.includes?("10.77.0.5") }.should be_true
+          rules.any? { |rule| rule.includes?("198.51.100.0/24") && rule.includes?("8100:8200") }.should be_true
+          client.apply([] of PfSvc::Forward, [] of PfSvc::Guest, [] of PfSvc::Ingress, [] of PfSvc::Binat)
+          rules = FreeBSD::PF.rules(anchor).map(&.to_s)
+          rules.none? { |rule| rule.starts_with?("binat") || rule.includes?("10.77.0.5") }.should be_true
         ensure
           FreeBSD::PF.flush(anchor, tables: true) rescue nil
         end

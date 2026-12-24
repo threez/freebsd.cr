@@ -27,7 +27,9 @@ server = FreeBSD::Services::PF::Server.new(policy)
 | `forwards(forwards : Array(Forward))` | `Forward(proto, host_port, address, port)` | Replaces the whole anchor atomically: the fixed rules of the policy plus one `rdr` per forward |
 | `rules(forwards, guests : Array(Guest))` | `Guest(tap, address)` | `forwards` plus a source filter per guest, in the same transaction. Needs `guest_taps`. Per guest, before the bridge rules: DHCP requests pass (`no state`), IPv4 from any other address than its own is dropped, IPv6 is dropped (`block_ipv6`, default on), everything else passes `quick` with `no state`; the bridge rules then keep `(if-bound)` states, so one guest's packets cannot ride another's state. `fail_closed: true` also drops everything entering on any other interface of the group `tap` |
 
-Errors: `Denied(reason)` (`unconfigured`), `Invalid(reason)` (readable:
+| `apply(forwards, guests, ingress : Array(Ingress), binats : Array(Binat))` | `Ingress(proto, first_port, last_port, address, sources)`, `Binat(external, address)` | Everything of `rules` plus the jail rules, in one transaction. Needs `ingress_ports` / `binat_externals` in the policy (see below) |
+
+Errors: `Denied(reason)` (`unconfigured`, `guest filters are off`, `ingress rules are off`, `binats are off`), `Invalid(reason)` (readable:
 "host port 2222/tcp is forwarded twice", "host port 53 is used by DNS",
 "address is the gateway", ...), `LimitExceeded("forwards")`, `Failed(operation)`.
 
@@ -46,6 +48,35 @@ address once. The filters only act when the bridge asks pf about its members:
 `net.link.bridge.pfil_member=1` and `net.link.bridge.pfil_local_phys=1` (set them
 through the Switch service's `sysctls`). A tap that is not in the list has no rule
 and is unfiltered unless `fail_closed` is on.
+
+## Jail rules (`apply`)
+
+For jails that are reached from outside, as typed records: the client never
+sends rule text and `apply` replaces the whole anchor, so the caller always
+sends the complete lists (one anchor, one transaction; a per-owner anchor would
+only add a second place for a lock and a half-applied state).
+
+```crystal
+policy = FreeBSD::Services::PF::Policy.new(anchor: "fbsd-hv", uplink: "em0", bridge: "vmswitch",
+  network: "10.77.0.0/24", gateway: "10.77.0.1", max_forwards: 64, nat_out: true, protect_network: true,
+  ingress_ports: [80..80, 443..443, 8000..8999], max_ingress: 64,
+  binat_externals: ["192.0.2.10", "192.0.2.11"], max_binats: 8)
+pf.apply(forwards, guests,
+  [FreeBSD::Services::PF::Ingress.new("tcp", 443, 443, "10.77.0.5", ["198.51.100.0/24"])],
+  [FreeBSD::Services::PF::Binat.new("192.0.2.10", "10.77.0.6")])
+```
+
+- **`Ingress`**: `pass in quick on <uplink> proto <p> from <sources|any> to <address> port <first>:<last>`.
+  The address must be a jail address (inside the network, not its network,
+  broadcast or gateway address), the port range inside **one** of the policy's
+  `ingress_ports` ranges, at most 16 sources (IPv4 addresses or networks, `any`
+  is the empty list), each rule once, at most `max_ingress`. The passes come before
+  `protect_network`'s block, so they work with it.
+- **`Binat`**: `binat on <uplink> inet from <address> to any -> <external>`. The
+  external address must be on the policy's `binat_externals` and is used once, the
+  jail address once. The inbound traffic is then filtered on the jail address, so
+  an `Ingress` for it is still needed.
+- Both are off (`Denied`) until the policy lists ports or addresses.
 
 ## Uplink and host protection (options, all off by default)
 

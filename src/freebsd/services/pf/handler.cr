@@ -102,6 +102,18 @@ module FreeBSD::Services::PF
       nil
     end
 
+    def apply(forwards : Array(Forward), guests : Array(Guest), ingress : Array(Ingress), binats : Array(Binat)) : Nil
+      anchor = @policy.anchor!
+      forwards = @policy.check!(forwards)
+      guests = @policy.check_guests!(guests)
+      @policy.check_jail_rules!(ingress, binats)
+      definition = @policy.definition(forwards, guests, ingress, binats)
+      @lock.synchronize do
+        guarded("apply") { ::FreeBSD::PF.load(definition, anchor: anchor) }
+      end
+      nil
+    end
+
     private def guarded(operation : String, &)
       yield
     rescue ex : Api::Denied | Api::Invalid | Api::LimitExceeded | Api::Failed
