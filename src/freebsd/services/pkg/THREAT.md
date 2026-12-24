@@ -4,7 +4,7 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 
 ## Summary
 
-5 findings: 2 mitigated, 3 open (residual risks). The libpkg paths were not run here (no root, no lockable pkg database); the logic is covered by pure and fake-backend specs.
+7 findings: 4 mitigated, 3 open (residual risks). The policy and server logic is covered by pure and fake-backend specs; the libpkg paths (`explicit`, `remove`, `autoremove`, `install_url`) were run once as root in the test VM (see SP-6, SP-7).
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
@@ -13,6 +13,8 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 | SP-3 | medium | mitigated | A client names something other than a package (option, path, glob) |
 | SP-4 | low | open | A long install holds the service for every client |
 | SP-5 | low | open | The target must be entered by the launcher; a chroot may be incomplete |
+| SP-6 | high | mitigated | `install_url` makes root install a file from the network |
+| SP-7 | medium | mitigated | A repository without a signature |
 
 ## Controls already in place
 
@@ -74,3 +76,25 @@ Part of the library-wide [threat model and review](../../../../THREAT.md), which
 - Class: configuration
 - Impact: a launcher that forgets `enter_target!` gets `Denied("target")` for every request (fail closed). A chroot that lacks what pkg scripts need makes installs fail or half-run; a chroot is also weaker than a jail (no separate process or network view; a root process can leave it).
 - Residual risk: prefer a jail. The service does not set up the jail or chroot.
+
+### SP-6 `install_url` makes root install a file from the network
+- Severity: high
+- Status: mitigated
+- Where: src/freebsd/services/pkg/policy.cr (`url!`, `clean_url?`), backend.cr (`install_url`)
+- Class: supply chain / SSRF
+- Attacker / precondition: a client that may call `install_url`, or a network position between the service and the URL's host.
+- Impact: a package runs install scripts as root. An arbitrary URL would be an arbitrary root install and a way to make root request internal addresses.
+- Control: the operation is off by default; the URL must be `https://`, below a configured prefix and made of plain characters; every redirect must stay `https`; the caller pins a SHA-256 that is verified before the file is renamed into place; the size and time are capped; the package name read from the archive must be on the allow-list *before* libpkg adds it; the download directory is fresh, mode 0700, and removed afterwards.
+- Test: spec/services/pkg/policy_spec.cr ("#url!"), spec/services/pkg/server_spec.cr ("installs a URL below a prefix with a matching digest"); run once against pkg.FreeBSD.org in the test VM (wrong digest, size cap and refused name install nothing, a good file installs, no directory is left).
+- Residual risk: the digest is chosen by the caller, so the prefix list is what decides whose files may be installed; a prefix should be a location the operator controls. A redirect may leave the prefix's host (it must only stay `https`), which does not matter for integrity (the digest is pinned) but lets the service request that host. libpkg adds the package's dependencies from the enabled repositories (SP-1).
+
+### SP-7 A repository without a signature
+- Severity: medium
+- Status: mitigated
+- Where: src/freebsd/services/pkg/policy.cr (`signatures!`), handler.cr
+- Class: supply chain
+- Attacker / precondition: an enabled repository configured with `signature_type: none` (the pkgbase script does this), reachable by an attacker on the network path.
+- Impact: unsigned catalogs and packages can be replaced in transit; TLS is then the only check.
+- Control: the server refuses `ensure_installed`, `update_catalog` and `install_url` (`Denied("signature")`) while an enabled repository without a signature is not listed in `unsigned_repositories`. The default list is empty.
+- Test: spec/services/pkg/server_spec.cr ("refuses a repository without a signature unless it is listed").
+- Residual risk: listing a repository accepts it for every operation; the check reads the configuration at the time of the call.

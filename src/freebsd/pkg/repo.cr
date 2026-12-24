@@ -55,6 +55,28 @@ module FreeBSD::Pkg
       {% end %}
     end
 
+    # How the repository's catalog is verified: `None` (`signature_type:
+    # none`), `Pubkey` (a public key file, see `#key`) or `Fingerprint` (a
+    # directory of trusted fingerprints).
+    enum SignatureType
+      None
+      Pubkey
+      Fingerprint
+    end
+
+    def signature_type : SignatureType
+      {% if flag?(:freebsd) %}
+        SignatureType.from_value?(LibPkg.pkg_repo_signature_type(@handle)) || SignatureType::None
+      {% else %}
+        raise UnsupportedPlatformError.new
+      {% end %}
+    end
+
+    # True unless the repository is configured with `signature_type: none`.
+    def signed? : Bool
+      !signature_type.none?
+    end
+
     # Returns the underlying `pkg_repo*` pointer for use with raw `LibPkg` calls.
     def to_unsafe : LibPkg::PkgRepo
       @handle

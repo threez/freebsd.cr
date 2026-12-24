@@ -35,6 +35,40 @@ private class FakeBackend < SPkg::Backend
     @calls << "update_catalog"
     on_progress.call(SPkg::Progress.new("update_add", "", 1_i64, 2_i64))
   end
+
+  property unsigned = [] of String
+  property url_package = "curl"
+  property url_digest = "ab" * 32
+
+  def unsigned_repositories : Array(String)
+    @unsigned
+  end
+
+  def explicit : Array(String)
+    @calls << "explicit"
+    @have.to_a.sort
+  end
+
+  def remove(names : Array(String), &_on_progress : SPkg::Progress ->) : Array(String)
+    @calls << "remove #{names.join(',')}"
+    gone = names.select { |name| @have.includes?(name) }
+    gone.each { |name| @have.delete(name) }
+    gone
+  end
+
+  def autoremove(&_on_progress : SPkg::Progress ->) : Array(String)
+    @calls << "autoremove"
+    [] of String
+  end
+
+  def install_url(url : String, sha256 : String, max_bytes : Int64, allowed : String -> Bool,
+                  &_on_progress : SPkg::Progress ->) : String
+    @calls << "install_url #{url} max=#{max_bytes}"
+    raise SPkgApi::ChecksumMismatch.new unless sha256 == @url_digest
+    raise SPkgApi::Denied.new(reason: "name") unless allowed.call(@url_package)
+    @have << @url_package
+    @url_package
+  end
 end
 
 private def pkg_client(policy : SPkg::Policy, backend : SPkg::Backend, server : SPkg::Server? = nil) : SPkgApi::Client
@@ -126,6 +160,55 @@ describe FreeBSD::Services::Pkg::Server do
       client.installed(["curl"])
       expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("operation")
       expect_raises(SPkgApi::Denied) { client.update_catalog }.reason.should eq("operation")
+    end
+  end
+
+  it_on_capsicum "lists, removes and autoremoves only what the policy allows" do
+    with_trap_capture do |_traps|
+      backend = FakeBackend.new
+      client = pkg_client(open_policy, backend)
+      client.ensure_installed(["curl"])
+      client.explicit.should eq(["curl", "pkg"])
+      client.remove(["curl"]).should eq(["curl"])
+      client.remove(["curl"]).should be_empty
+      expect_raises(SPkgApi::Denied) { client.remove(["pkg"]) }.reason.should eq("name")
+      expect_raises(SPkgApi::Invalid) { client.remove(["-f"]) }
+      client.autoremove.should be_empty
+      backend.have.should eq(Set{"pkg"})
+      backend.calls.none?(&.includes?("remove pkg")).should be_true
+    end
+  end
+
+  it_on_capsicum "refuses a repository without a signature unless it is listed" do
+    with_trap_capture do |_traps|
+      backend = FakeBackend.new
+      backend.unsigned = ["FreeBSD"]
+      client = pkg_client(open_policy, backend)
+      expect_raises(SPkgApi::Denied) { client.ensure_installed(["curl"]) }.reason.should eq("signature")
+      expect_raises(SPkgApi::Denied) { client.update_catalog }.reason.should eq("signature")
+      backend.calls.should be_empty
+      allowed = SPkg::Policy.new(names: ["curl"], repositories: ["FreeBSD"], max_packages: 1,
+        operations: SPkg::Policy::ALL_OPERATIONS, unsigned_repositories: ["FreeBSD"])
+      pkg_client(allowed, backend).ensure_installed(["curl"]).should eq(["curl"])
+    end
+  end
+
+  it_on_capsicum "installs a URL below a prefix with a matching digest" do
+    with_trap_capture do |_traps|
+      backend = FakeBackend.new
+      policy = SPkg::Policy.new(names: ["curl"], repositories: ["FreeBSD"], max_packages: 1,
+        operations: SPkg::Policy::ALL_OPERATIONS, url_prefixes: ["https://pkg.example.org/repo/"], max_url_bytes: 1024)
+      client = pkg_client(policy, backend)
+      url = "https://pkg.example.org/repo/curl-8.pkg"
+      client.install_url(url, "AB" * 32).should eq("curl")
+      backend.calls.last.should eq("install_url #{url} max=1024")
+      expect_raises(SPkgApi::ChecksumMismatch) { client.install_url(url, "cd" * 32) }
+      expect_raises(SPkgApi::Denied) { client.install_url("https://evil.example/curl.pkg", "ab" * 32) }.reason.should eq("url")
+      expect_raises(SPkgApi::Denied) { client.install_url(url, "nothex") }.reason.should eq("sha256")
+      backend.url_package = "rootkit"
+      expect_raises(SPkgApi::Denied) { client.install_url(url, "ab" * 32) }.reason.should eq("name")
+      backend.have.includes?("rootkit").should be_false
+      backend.calls.count(&.starts_with?("install_url")).should eq(3)
     end
   end
 

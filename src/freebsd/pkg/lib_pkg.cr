@@ -307,6 +307,8 @@
     fun pkg_repo_url(repo : PkgRepo) : LibC::Char*
     fun pkg_repo_name(repo : PkgRepo) : LibC::Char*
     fun pkg_repo_key(repo : PkgRepo) : LibC::Char*
+    fun pkg_repo_fingerprints(repo : PkgRepo) : LibC::Char*
+    fun pkg_repo_signature_type(repo : PkgRepo) : Int32
     fun pkg_repo_enabled(repo : PkgRepo) : Bool
     fun pkg_repo_priority(repo : PkgRepo) : Int32
     fun pkg_repo_find(name : LibC::Char*) : PkgRepo

@@ -20,6 +20,13 @@ describe FreeBSD::Services::Pkg::LibpkgBackend do
     backend.installed(["pkg", "no-such-package-xyz"]).should eq(["pkg"])
   end
 
+  it "lists the explicitly installed packages and the repositories without a signature" do
+    next unless PKG_SERVICE_SPECS
+    backend = FreeBSD::Services::Pkg::LibpkgBackend.new
+    backend.explicit.should contain("pkg")
+    backend.unsigned_repositories.should be_a(Array(String))
+  end
+
   it "serves ensure for an already installed package without installing anything" do
     next unless PKG_SERVICE_SPECS
     policy = FreeBSD::Services::Pkg::Policy.new(names: ["pkg"], repositories: FreeBSD::Services::Pkg::LibpkgBackend.new.enabled_repositories,
