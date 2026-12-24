@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::Jail`: creates, starts, stops and removes jails from a typed record
+  and adopts them after a restart. The service builds the jail from its policy
+  (root below a prefix, devfs mount, rctl memory and process limits, cpuset, the
+  epair as the vnet interface, allow-listed extra parameters); `start` and `stop`
+  run the jail's fixed `/etc/rc` and `/etc/rc.shutdown`, never a command of the
+  client; only jails carrying `meta.owner` are touched.
 - `Services::Pkg`: `explicit` (packages that were asked for, not pulled in),
   `remove`, `autoremove` and `install_url` (one `.pkg` file from an `https://`
   prefix of the policy, with a SHA-256 the caller pins and the package name
