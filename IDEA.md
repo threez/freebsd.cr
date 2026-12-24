@@ -73,8 +73,7 @@ especially Jail large.
 - Wireless (net80211, wlan interfaces)
 - CAM / SMART disk health
 - iSCSI targets (ctld) and NFS exports
-- libucl configuration (no header in base), libxo output, ktrace(2),
-  hwpmc (libpmc), labeled MAC policies (mac(3))
+- libxo output, ktrace(2), hwpmc (libpmc), labeled MAC policies (mac(3))
 
 ## Still open in covered areas
 
