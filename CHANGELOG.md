@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.2.19] - 2026-12-24
+
 ### Fixed
 
 - `Services::Switch#bind_tap` no longer refuses a guest because of entries the
