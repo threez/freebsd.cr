@@ -36,6 +36,20 @@ module FreeBSD::Pkg
     def initialize(@handle : LibPkg::PkgHandle, @owns : Bool = true)
     end
 
+    # Reads the manifest of the `.pkg` archive at *path* (name, version and
+    # the other manifest fields; no file list is loaded). Raises `Pkg::Error`
+    # when the file is not a package. Needs `FreeBSD::Pkg.init`.
+    def self.open_file(path : String) : Package
+      {% if flag?(:freebsd) %}
+        handle = Pointer(Void).null.as(LibPkg::PkgHandle)
+        rc = LibPkg.pkg_open(pointerof(handle), path, 1) # PKG_OPEN_MANIFEST_ONLY
+        raise Error.from_pkg(rc, "pkg_open") unless rc == LibPkg::PkgErrorT::Ok.value
+        Package.new(handle)
+      {% else %}
+        raise UnsupportedPlatformError.new
+      {% end %}
+    end
+
     # -------------------------------------------------------------------
     # String attributes
     # -------------------------------------------------------------------

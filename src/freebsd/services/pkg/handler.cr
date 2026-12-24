@@ -57,6 +57,7 @@ module FreeBSD::Services::Pkg
       @lock.synchronize do
         guarded("ensure") do
           @policy.repositories!(@backend.enabled_repositories)
+          @policy.signatures!(@backend.unsigned_repositories)
           @backend.ensure(list, @update) { |step| relay(step) }
         end
       end
@@ -71,12 +72,51 @@ module FreeBSD::Services::Pkg
       end
     end
 
+    def explicit : Array(String)
+      @policy.allow!(Policy::Op::Explicit)
+      ready!
+      @lock.synchronize do
+        guarded("explicit") { @backend.explicit }
+      end
+    end
+
+    def remove(names : Array(String)) : Array(String)
+      @policy.allow!(Policy::Op::Remove)
+      list = @policy.names!(names)
+      ready!
+      @lock.synchronize do
+        guarded("remove") { @backend.remove(list) { |step| relay(step) } }
+      end
+    end
+
+    def autoremove : Array(String)
+      @policy.allow!(Policy::Op::Autoremove)
+      ready!
+      @lock.synchronize do
+        guarded("autoremove") { @backend.autoremove { |step| relay(step) } }
+      end
+    end
+
+    def install_url(url : String, sha256 : String) : String
+      @policy.allow!(Policy::Op::InstallUrl)
+      digest = @policy.url!(url, sha256)
+      ready!
+      @lock.synchronize do
+        guarded("install_url") do
+          @policy.repositories!(@backend.enabled_repositories)
+          @policy.signatures!(@backend.unsigned_repositories)
+          @backend.install_url(url, digest, @policy.max_url_bytes, ->(name : String) { @policy.name_allowed?(name) }) { |step| relay(step) }
+        end
+      end
+    end
+
     def update_catalog : Nil
       @policy.allow!(Policy::Op::UpdateCatalog)
       ready!
       @lock.synchronize do
         guarded("update_catalog") do
           @policy.repositories!(@backend.enabled_repositories)
+          @policy.signatures!(@backend.unsigned_repositories)
           @backend.update_catalog { |step| relay(step) }
         end
       end
@@ -93,6 +133,12 @@ module FreeBSD::Services::Pkg
 
     private def guarded(operation : String, &)
       yield
+    rescue ex : ::FreeBSD::Release::DownloadError
+      STDERR.puts "pkg service: #{operation}: download failed (#{ex.status || 0})"
+      raise Api::Failed.new(operation: operation)
+    rescue ex : ::FreeBSD::Release::Error
+      STDERR.puts "pkg service: #{operation}: #{ex.class}"
+      raise Api::Failed.new(operation: operation)
     rescue ex : ::FreeBSD::Pkg::Error
       STDERR.puts "pkg service: #{operation}: #{ex.class}: #{ex.message}"
       raise Api::Failed.new(operation: operation)

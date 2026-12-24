@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Services::Pkg`: `explicit` (packages that were asked for, not pulled in),
+  `remove`, `autoremove` and `install_url` (one `.pkg` file from an `https://`
+  prefix of the policy, with a SHA-256 the caller pins and the package name
+  checked against the allow-list before libpkg adds it). New policy settings
+  `unsigned_repositories`, `url_prefixes` and `max_url_bytes`.
+- `Pkg::Repo#signature_type` / `#signed?` and `Pkg::Package.open_file`
+  (the manifest of a `.pkg` file).
+
+### Changed
+
+- `Services::Pkg` refuses `ensure_installed`, `update_catalog` and `install_url`
+  while an enabled repository has `signature_type: none`, unless the policy lists
+  it in `unsigned_repositories` (secure by default; a pkgbase mirror needs the
+  entry).
+
 ## [15.2.19] - 2026-12-24
 
 ### Fixed

@@ -42,6 +42,10 @@ module FreeBSD::Services::Pkg
       Ensure
       Installed
       UpdateCatalog
+      Explicit
+      Remove
+      Autoremove
+      InstallUrl
     end
 
     ALL_OPERATIONS = Op.values
@@ -59,12 +63,29 @@ module FreeBSD::Services::Pkg
     getter max_packages : Int32
     getter operations : Set(Op)
     getter target : Target
+    getter unsigned_repositories : Array(String)
+    getter url_prefixes : Array(String)
+    getter max_url_bytes : Int64
+
+    DEFAULT_MAX_URL_BYTES = 256_i64 * 1024 * 1024
+    MAX_URL_LENGTH        = 2048
+    # The path of a package URL: plain file-name characters, no `%`
+    # escapes, `?`, `#` or `;`.
+    URL_PATH = /\A\/[A-Za-z0-9_.+,~@:\/\-]*\z/
+    SHA256   = /\A[0-9a-f]{64}\z/
 
     # *names* lists exact package names or globs (`*`, `?`); an empty list
     # allows no package. *repositories* are the names of the repositories the
-    # service may use. Raises `ArgumentError` for an invalid entry.
+    # service may use. Enabled repositories without a signature
+    # (`signature_type: none`) are refused unless they are listed in
+    # *unsigned_repositories* (a pkgbase mirror, say). *url_prefixes* are the
+    # `https://` prefixes `install_url` may fetch from (each ends in `/`);
+    # *max_url_bytes* caps such a download. Raises `ArgumentError` for an
+    # invalid entry.
     def initialize(names : Enumerable(String) = [] of String, repositories : Enumerable(String) = [] of String,
-                   max_packages : Int = 0, operations : Enumerable(Op) = [] of Op, @target : Target = Target.new)
+                   max_packages : Int = 0, operations : Enumerable(Op) = [] of Op, @target : Target = Target.new,
+                   unsigned_repositories : Enumerable(String) = [] of String,
+                   url_prefixes : Enumerable(String) = [] of String, max_url_bytes : Int = DEFAULT_MAX_URL_BYTES)
       @names = names.to_a
       @names.each do |pattern|
         raise ArgumentError.new("invalid package pattern #{pattern.inspect}") unless pattern.bytesize <= MAX_NAME_LENGTH && PATTERN.matches?(pattern)
@@ -73,6 +94,16 @@ module FreeBSD::Services::Pkg
       @repositories.each do |repo|
         raise ArgumentError.new("invalid repository name #{repo.inspect}") unless REPOSITORY.matches?(repo)
       end
+      @unsigned_repositories = unsigned_repositories.to_a
+      @unsigned_repositories.each do |repo|
+        raise ArgumentError.new("invalid repository name #{repo.inspect}") unless REPOSITORY.matches?(repo)
+      end
+      @url_prefixes = url_prefixes.to_a
+      @url_prefixes.each do |prefix|
+        raise ArgumentError.new("invalid URL prefix #{prefix.inspect}") unless Policy.clean_url?(prefix, prefix: true)
+      end
+      raise ArgumentError.new("max_url_bytes must be positive") unless max_url_bytes > 0
+      @max_url_bytes = max_url_bytes.to_i64
       raise ArgumentError.new("negative max_packages") if max_packages < 0
       @max_packages = max_packages.to_i32
       @operations = operations.to_set
@@ -107,6 +138,32 @@ module FreeBSD::Services::Pkg
       p == pattern.size
     end
 
+    # True for an `https://host[:port]/path` URL of plain characters: no
+    # user info, query, fragment, escapes or `.`/`..` segments, at most
+    # `MAX_URL_LENGTH` bytes. With *prefix* the path must end in `/`.
+    def self.clean_url?(url : String, prefix : Bool = false) : Bool
+      return false if url.bytesize > MAX_URL_LENGTH || !url.ascii_only? || !url.starts_with?("https://")
+      uri = URI.parse(url) rescue (return false)
+      return false unless plain_host?(uri)
+      path = uri.path
+      return false if !URL_PATH.matches?(path) || (prefix && !path.ends_with?('/'))
+      path.split('/').none? { |part| part == "." || part == ".." }
+    end
+
+    private def self.plain_host?(uri : URI) : Bool
+      host = uri.host
+      !host.nil? && host.matches?(/\A[A-Za-z0-9.\-]+\z/) && uri.user.nil? && uri.password.nil? && uri.query.nil? && uri.fragment.nil?
+    end
+
+    # Checks an `install_url` request: a clean URL below a configured
+    # prefix and a lower-case SHA-256. Returns the digest.
+    def url!(url : String, sha256 : String) : String
+      raise Api::Denied.new(reason: "url") unless Policy.clean_url?(url) && @url_prefixes.any? { |prefix| url.starts_with?(prefix) && url.size > prefix.size }
+      digest = sha256.downcase
+      raise Api::Denied.new(reason: "sha256") unless SHA256.matches?(digest)
+      digest
+    end
+
     # Raises `Denied("unconfigured")` when nothing is configured and
     # `Denied("operation")` unless *op* was enabled.
     def allow!(op : Op) : Nil
@@ -138,6 +195,14 @@ module FreeBSD::Services::Pkg
     # Every enabled repository must be allowed: libpkg installs from any
     # enabled repository, so one that is not allowed makes the operation
     # refuse.
+    # The enabled repositories without a signature (*unsigned*) must be
+    # listed in `unsigned_repositories`.
+    def signatures!(unsigned : Enumerable(String)) : Nil
+      unsigned.each do |repo|
+        raise Api::Denied.new(reason: "signature") unless @unsigned_repositories.includes?(repo)
+      end
+    end
+
     def repositories!(enabled : Enumerable(String)) : Nil
       enabled.each do |repo|
         raise Api::Denied.new(reason: "repository") unless @repositories.includes?(repo)

@@ -31,6 +31,10 @@ The generated `Api::Client` is the typed client; `Api::Handler` is what
 | `ensure_installed` | `names` | `Array(String)`, the names installed | `Pkg.ensure`: installs the missing packages with their dependencies; emits `progress` |
 | `installed` | `names` | `Array(String)`, the installed subset | local database lookup |
 | `update_catalog` | none | `nil` | refreshes the enabled repositories; emits `progress` |
+| `explicit` | none | `Array(String)`, sorted | installed packages that are not automatic dependencies (`pkg prime-list`); read-only |
+| `remove` | `names` | `Array(String)`, the names removed | removes the installed packages of `names` (all on the allow-list); a package something else depends on is refused (`Failed`) |
+| `autoremove` | none | `Array(String)`, the names removed | removes automatic dependencies nothing needs any more |
+| `install_url` | `url`, `sha256` | `String`, the package name | downloads one `.pkg` file, checks the digest, checks the name inside, installs it |
 
 The names stay `ensure_installed` and `installed`: `ensure` is a Crystal
 keyword (the generated `Client` and `Handler` define it as a method) and the
@@ -41,7 +45,7 @@ wire op names are `[A-Za-z0-9_.-]`, so a `?` cannot be part of one.
 | `progress` | `kind`, `package`, `current`, `total` | A libpkg event in snake case (`fetch_begin`, `install_begin`, `install_finished`, `progress_tick`, `update_add`, ...). Byte ticks are sent when the whole percent changes. Free-text messages are not forwarded |
 
 Declared errors (only the fields cross the wire): `Denied(reason)` with reason
-`unconfigured`, `operation`, `name`, `repository`, `target`; `Invalid(reason)`
+`unconfigured`, `operation`, `name`, `repository`, `signature`, `url`, `sha256`, `target`; `ChecksumMismatch`; `Invalid(reason)`
 (`name`, `no packages`); `LimitExceeded(limit)` (`packages`); `Failed(operation)`
 (libpkg's message goes to the service's stderr only).
 
@@ -52,7 +56,10 @@ Declared errors (only the fields cross the wire): `Denied(reason)` with reason
 | `names` | empty | Package names or globs (`*`, `?` only). A request naming anything else is `Denied("name")`; **every** name is checked before anything is installed |
 | `repositories` | empty | Names of the allowed repositories. libpkg installs from any enabled repository, so every *enabled* repository must be on the list or `ensure_installed` and `update_catalog` refuse (`Denied("repository")`) |
 | `max_packages` | 0 | Names per call |
-| `operations` | none | `Ensure`, `Installed`, `UpdateCatalog` |
+| `operations` | none | `Ensure`, `Installed`, `UpdateCatalog`, `Explicit`, `Remove`, `Autoremove`, `InstallUrl` |
+| `unsigned_repositories` | empty | Enabled repositories with `signature_type: none` (a pkgbase mirror) are refused (`Denied("signature")`) unless listed here. The default is signed only |
+| `url_prefixes` | empty | `https://host/dir/` prefixes `install_url` may fetch from; empty denies every URL |
+| `max_url_bytes` | 256 MiB | Size cap of an `install_url` download |
 | `target` | the host | A jail (`Jail.enter`) or a chroot (`Privdrop.chroot`), fixed at construction |
 
 Client names must match `[A-Za-z0-9_][A-Za-z0-9_.+-]*` (no leading `-`, no
@@ -64,6 +71,18 @@ repository, a jail or an option: the only input is a list of package names.
 dependencies of an allowed package, whatever their names (as `pkg install`
 does). The allow-list limits what a client can ask for, not what an allowed
 package pulls in. See [THREAT.md](THREAT.md) (SP-1).
+
+### Installing a file by URL
+
+`install_url(url, sha256)` is for a package that is not in a repository (a
+site's own build). The URL must be `https://`, below one of `url_prefixes`,
+made of plain characters (no user info, query, fragment, `%` escapes or `.` /
+`..` segments), and the caller gives the SHA-256 it expects. The service
+downloads into a fresh root-only directory (`max_url_bytes`, 10 minutes, every
+redirect must stay `https`), verifies the digest, reads the package name from
+the archive manifest and refuses it (`Denied("name")`) unless it is on the
+allow-list, and only then adds it with libpkg. The temporary directory is
+removed in every case. See [THREAT.md](THREAT.md) (SP-6).
 
 ### Target
 

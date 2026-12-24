@@ -82,6 +82,53 @@ describe FreeBSD::Services::Pkg::Policy do
     end
   end
 
+  describe "signatures" do
+    it "refuses an enabled repository without a signature unless it is listed" do
+      policy = FreeBSD::Services::Pkg::Policy.new(unsigned_repositories: ["pkgbase"])
+      policy.signatures!(["pkgbase"])
+      policy.signatures!([] of String)
+      expect_raises(FreeBSD::Services::Pkg::Api::Denied) { policy.signatures!(["other"]) }.reason.should eq("signature")
+      expect_raises(FreeBSD::Services::Pkg::Api::Denied) { FreeBSD::Services::Pkg::Policy.new.signatures!(["pkgbase"]) }
+    end
+  end
+
+  describe "#url!" do
+    policy = FreeBSD::Services::Pkg::Policy.new(url_prefixes: ["https://pkg.example.org/repo/"])
+    digest = "ab" * 32
+
+    it "accepts a clean URL below a prefix and lower-cases the digest" do
+      policy.url!("https://pkg.example.org/repo/a/b-1.0.pkg", digest.upcase).should eq(digest)
+    end
+
+    it "refuses everything else" do
+      [
+        "http://pkg.example.org/repo/a.pkg",           # not https
+        "https://pkg.example.org/other/a.pkg",         # outside the prefix
+        "https://pkg.example.org/repo/",               # the prefix itself
+        "https://pkg.example.org.evil.net/repo/a.pkg", # prefix lookalike host
+        "https://u:p@pkg.example.org/repo/a.pkg",      # user info
+        "https://pkg.example.org/repo/../x/a.pkg",     # dot segment
+        "https://pkg.example.org/repo/a.pkg?x=1",      # query
+        "https://pkg.example.org/repo/a%2e%2e.pkg",    # escape
+        "https://pkg.example.org/repo/a b.pkg",        # space
+        "https://pkg.example.org/repo/" + "a" * 3000,  # too long
+      ].each do |url|
+        expect_raises(FreeBSD::Services::Pkg::Api::Denied) { policy.url!(url, digest) }.reason.should eq("url")
+      end
+      expect_raises(FreeBSD::Services::Pkg::Api::Denied) { policy.url!("https://pkg.example.org/repo/a.pkg", "xyz") }.reason.should eq("sha256")
+    end
+
+    it "refuses every URL without prefixes" do
+      expect_raises(FreeBSD::Services::Pkg::Api::Denied) { FreeBSD::Services::Pkg::Policy.new.url!("https://pkg.example.org/a.pkg", digest) }
+    end
+
+    it "rejects bad prefixes and limits" do
+      expect_raises(ArgumentError) { FreeBSD::Services::Pkg::Policy.new(url_prefixes: ["http://pkg.example.org/"]) }
+      expect_raises(ArgumentError) { FreeBSD::Services::Pkg::Policy.new(url_prefixes: ["https://pkg.example.org/repo"]) }
+      expect_raises(ArgumentError) { FreeBSD::Services::Pkg::Policy.new(max_url_bytes: 0) }
+    end
+  end
+
   describe "configuration" do
     it "rejects bad patterns, repositories and limits" do
       expect_raises(ArgumentError) { PPolicy.new(names: ["-x"]) }
