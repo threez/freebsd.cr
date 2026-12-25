@@ -1,7 +1,7 @@
 # Fixture for the FreeBSD::Sandbox.define `tls_context` directive.
 #
 # Declares `tls_context` (alongside `tz_data`, exercised together the same
-# way the real appburg-id sandbox uses both), then — fully sandboxed
+# way a real sandboxed service uses both), then — fully sandboxed
 # (capability mode) — builds an HTTP::Client via `Sandbox.http_client_builder`
 # and connects it to the driving spec's local plaintext HTTP echo server.
 #
