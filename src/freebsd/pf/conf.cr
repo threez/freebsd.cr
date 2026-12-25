@@ -134,7 +134,7 @@ module FreeBSD::PF
 
     private def insertion_point(section : Section) : Int32
       return @text.bytesize if section.filter?
-      if last = @statements.reverse_each.find { |statement| statement.section.try(&.<=(section)) }
+      if last = @statements.reverse_each.find(&.section.try(&.<=(section)))
         return last.finish
       end
       # Nothing before it: ahead of the first later rule. What an include holds is not
