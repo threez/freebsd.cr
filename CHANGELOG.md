@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.2.20] - 2026-12-25
+
 ### Added
 
 - `Services::PF#apply`: jail rules in the same one transaction as the forwards
