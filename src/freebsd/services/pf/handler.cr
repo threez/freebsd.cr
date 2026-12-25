@@ -46,6 +46,7 @@ module FreeBSD::Services::PF
             ::FreeBSD::PF.load(@policy.main_definition, anchor: "")
             apply_reassemble
           else
+            call_anchor(conf, anchor)
             operator_hints(conf)
           end
           ::FreeBSD::PF.enable
@@ -54,7 +55,25 @@ module FreeBSD::Services::PF
       end
     end
 
-    # A main rule set that is not the service's own is left alone; say what it lacks.
+    # The operator's own main rule set must call the anchor: add what is missing
+    # when the policy allows it, else say so.
+    private def call_anchor(conf : String, anchor : String) : Nil
+      if @policy.edit_main_conf?
+        added = ::FreeBSD::PF::Conf.ensure_anchor(anchor, path: conf)
+        # In the file, but not in the kernel: pf has not run since boot.
+        ::FreeBSD::PF::Conf.load(conf) unless added || ::FreeBSD::PF.anchor_called?(anchor)
+      else
+        text = ::FreeBSD::SafeFS.read_file(nil, conf) || return
+        ::FreeBSD::PF::Conf.new(text).missing(anchor).each do |call|
+          STDERR.puts "pf service: #{conf} is not the service's own: add `#{call.keyword} \"#{anchor}\"` to it"
+        end
+      end
+    rescue ex : ::FreeBSD::SafeFS::Error | ::FreeBSD::PF::InvalidError
+      raise ex if @policy.edit_main_conf?
+      STDERR.puts "pf service: #{conf} is not the service's own and cannot be read: #{ex.message}"
+    end
+
+    # What else a main rule set that is not the service's own lacks.
     private def operator_hints(conf : String) : Nil
       if @policy.reassemble?
         STDERR.puts "pf service: #{conf} is not the service's own: add `set reassemble yes` to it, " \

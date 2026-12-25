@@ -13,14 +13,14 @@ The client controls forwards of a hypervisor's guests. A forward that points at 
 - The anchor name, interfaces and network are operator configuration, validated at construction (`PF.check_anchor!` rules, interface names, a network with no host bits).
 - `max_forwards`, a reserved-port list with reasons, uniqueness per protocol, and an address check against the network, broadcast and gateway address.
 - One transaction at a time (a lock); the anchor is replaced atomically (`PF.load`), so a failed load changes nothing.
-- `prepare` writes the main rule set only when the file does not exist (a symlink counts as existing) and never changes an existing one; it reports whether the anchor is called.
+- `prepare` writes the main rule set only when the file does not exist (a symlink counts as existing) and never changes an existing one unless the operator sets `edit_main_conf`; it reports whether the anchor is called. With it, only fixed anchor lines with the policy's own anchor name are added, the result is checked by `pfctl -n` before the file is replaced, and nothing of a client's request is involved.
 
 - Per-tap source filters (`rules`): tap names and addresses are checked like forwards; the rules are fixed text of the service, only the tap and address vary. A guest cannot send from another address (ISSUES 27 a, b), and `if-bound` states keep it from riding another guest's state (c). Needs the bridge sysctls above; a tap without a rule is open unless `fail_closed`. Not tested on real bhyve taps.
 
 - `block_tap_frames` closes the path where a guest's broadcast frame reaches the host as the bridge's extra copy on the tap, around the bridge rules (ISSUES 31): one fixed Ethernet rule in the main rule set. Off by default because it hits all taps; real bhyve taps untested here.
-- Optional uplink and host protection (`protect_network`, `isolate_self`, `drop_broadcast`; ISSUES 29, T-24/T-25): fixed rule text derived from the policy only. Effect on real traffic untested.
+- Optional uplink and host protection (`protect_network`, `isolate_self`, `drop_broadcast`; ISSUES 29, T-24/T-25): fixed rule text derived from the policy only. `protect_network` is tested with real packets; the effect of the other two is untested.
 
-- Jail rules (`apply`): `Ingress` and `Binat` are typed values; the rules are fixed text with only the checked address, protocol, ports and sources varying. The ports must lie inside a range the operator listed, the address inside the jail network (not network, broadcast or gateway), the external of a binat on the operator's list, sources are strict IPv4 addresses or networks (no names, no tables, no `!`), and the counts are bounded.
+- Jail rules (`apply`): `Ingress` and `Binat` are typed values; the rules are fixed text with only the checked address, protocol, ports and sources varying. The ports must lie inside a range the operator listed, the address inside the jail network (not network, broadcast or gateway), the external of a binat on the operator's list, sources are strict IPv4 addresses or networks (no names, no tables, no `!`), and the counts are bounded. Tested with real packets between vnet jails (spec/services/pf_traffic_root_spec.cr).
 
 ## Residual risks
 

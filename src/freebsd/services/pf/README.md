@@ -23,7 +23,7 @@ server = FreeBSD::Services::PF::Server.new(policy)
 
 | Command | Arguments | What it does |
 | --- | --- | --- |
-| `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor) and loads it natively, also when an earlier run wrote it and pf does not run yet, enables pf. With `reassemble: true` (the default) the file also says `set reassemble yes` and pf is told so at once, so fragments are collected before NAT looks for ports (without it large fragmented packets from a guest are lost, e.g. 4000 byte pings); a file an older version wrote is recognised and rewritten, an operator's own file is not touched (the service logs a hint). False when an existing main rule set does not call the anchor: the forwards would load but never apply (an operator's own file needs `pfctl`; a pf.conf parser is out of scope) |
+| `prepare` → `Bool` | | `pf.ko`, `pf_enable=YES`, writes the main rule set when there is none (`main_conf`, default `/etc/pf.conf`: it calls the anchor) and loads it natively, also when an earlier run wrote it and pf does not run yet, enables pf. With `reassemble: true` (the default) the file also says `set reassemble yes` and pf is told so at once, so fragments are collected before NAT looks for ports (without it large fragmented packets from a guest are lost, e.g. 4000 byte pings); a file an older version wrote is recognised and rewritten, an operator's own file is not touched (the service logs a hint). False when an existing main rule set does not call the anchor: the forwards would load but never apply. The service then logs the missing lines; with `edit_main_conf: true` it adds them to the operator's file and loads it (`FreeBSD::PF::Conf.ensure_anchor`: only adds lines, checked by `pfctl -n` first; a symlink is refused) |
 | `forwards(forwards : Array(Forward))` | `Forward(proto, host_port, address, port)` | Replaces the whole anchor atomically: the fixed rules of the policy plus one `rdr` per forward |
 | `rules(forwards, guests : Array(Guest))` | `Guest(tap, address)` | `forwards` plus a source filter per guest, in the same transaction. Needs `guest_taps`. Per guest, before the bridge rules: DHCP requests pass (`no state`), IPv4 from any other address than its own is dropped, IPv6 is dropped (`block_ipv6`, default on), everything else passes `quick` with `no state`; the bridge rules then keep `(if-bound)` states, so one guest's packets cannot ride another's state. `fail_closed: true` also drops everything entering on any other interface of the group `tap` |
 
@@ -77,6 +77,8 @@ pf.apply(forwards, guests,
   jail address once. The inbound traffic is then filtered on the jail address, so
   an `Ingress` for it is still needed.
 - Both are off (`Denied`) until the policy lists ports or addresses.
+- A `Binat` needs `binat-anchor "<anchor>"` in the main rule set. The service's own file has it (one an
+  older version wrote is updated by `prepare`); see `prepare` for an operator's file.
 
 ## Uplink and host protection (options, all off by default)
 
@@ -97,8 +99,8 @@ pf.apply(forwards, guests,
   network's), IPv4 multicast (`224.0.0.0/4`) or IPv6 multicast, except DHCP
   requests. mDNS between guests stops working.
 
-The kernel accepts these rules (live spec); their effect on real traffic is not
-tested.
+The kernel accepts these rules (live spec). `protect_network`, `Ingress` and `Binat` are
+tested with real packets between vnet jails; the effect of the others on real traffic is not.
 
 ## The fixed rules
 

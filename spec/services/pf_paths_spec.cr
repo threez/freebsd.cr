@@ -138,7 +138,7 @@ describe "FreeBSD::Services::PF (paths)" do
 
     it "writes the main rule set text and definition for the anchor" do
       policy = pfp_policy
-      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n")
       text = policy.main_definition.to_s
       text.should contain("nat-anchor \"crpfp\"")
       text.should contain("rdr-anchor \"crpfp\"")
@@ -151,8 +151,10 @@ describe "FreeBSD::Services::PF (paths)" do
       policy = pfp_policy
       policy.reassemble?.should be_true
       policy.main_conf_text.should contain("set reassemble yes\n")
-      old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n"
+      old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n"
       policy.main_conf_texts.first(2).should eq([policy.main_conf_text, old])
+      # what versions before the binat anchor wrote
+      policy.main_conf_texts.should contain(old.sub("binat-anchor \"crpfp\"\n", ""))
       plain = pfp_policy(reassemble: false)
       plain.reassemble?.should be_false
       plain.main_conf_text.should eq(old)
@@ -193,7 +195,7 @@ describe "FreeBSD::Services::PF (paths)" do
       off.main_conf_text.should_not contain("ether")
       off.main_definition.to_s.should_not contain("ether")
       on = pfp_policy(block_tap_frames: true)
-      on.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nether block in quick on tap\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      on.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nether block in quick on tap\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n")
       on.main_definition.to_s.should contain("ether block in quick on tap")
       # a file of any earlier shape is still recognised, so it is rewritten
       [off, on, pfp_policy(reassemble: false), pfp_policy(reassemble: false, block_tap_frames: true)].each do |policy|
@@ -267,6 +269,22 @@ describe "FreeBSD::Services::PF (paths)" do
           Dir.mkdir(conf)
           server.prepare.should be_false
           Dir.delete(conf)
+          # with edit_main_conf an operator's file gets the missing calls, once
+          editing = PfpSvc::Server.new(pfp_policy(anchor: anchor, main_conf: conf, edit_main_conf: true))
+          File.write(conf, "# mine\nset skip on lo0\npass\n")
+          editing.prepare.should be_true
+          edited = File.read(conf)
+          edited.should start_with("# mine\nset skip on lo0\nnat-anchor")
+          edited.should end_with("pass\nanchor \"#{anchor}\"\n")
+          editing.prepare.should be_true
+          File.read(conf).should eq(edited)
+          FreeBSD::PF.load(FreeBSD::PF.ruleset { }, anchor: "") # as after a boot without pf
+          editing.prepare.should be_true
+          FreeBSD::PF.rules("").compact_map(&.anchor_call).size.should eq(4)
+          File.write(conf, "pass bogus\n")
+          expect_raises(PfpApi::Failed) { editing.prepare }
+          File.read(conf).should eq("pass bogus\n")
+          File.delete(conf)
           # an unwritable place: Failed, no path in the error
           broken = PfpSvc::Server.new(pfp_policy(anchor: anchor, main_conf: File.join(dir, "missing", "pf.conf")))
           ex = expect_raises(PfpApi::Failed) { broken.prepare }

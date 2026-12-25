@@ -32,6 +32,7 @@ module FreeBSD::Services::PF
     getter binat_externals : Array(String)
     getter max_binats : Int32
     getter main_conf : String
+    getter? edit_main_conf : Bool
     getter network_base : UInt32
     getter network_prefix : Int32
 
@@ -49,6 +50,9 @@ module FreeBSD::Services::PF
     # when *isolate_host* blocks the rest. *nat_out*: NAT for the network
     # (`nat on uplink`), *icmp_to_host*: guests may ping the host.
     # *main_conf*: the main rule set file `prepare` writes when it is missing.
+    # *edit_main_conf*: when that file is the operator's own, `prepare` adds the
+    # missing anchor lines to it and loads it (`FreeBSD::PF::Conf.ensure_anchor`);
+    # off, it only logs what is missing.
     # *guest_taps*: the tap names `rules` accepts (nil: no per-tap filters, and
     # the bridge rules stay as they are), *max_guests*: how many guests may be
     # listed, *block_ipv6*: drop IPv6 on a guest's tap (right for an IPv4-only
@@ -89,7 +93,8 @@ module FreeBSD::Services::PF
                    @fail_closed : Bool = false, @protect_network : Bool = false, @isolate_self : Bool = false,
                    @drop_broadcast : Bool = false, @block_tap_frames : Bool = false,
                    @ingress_ports : Array(Range(Int32, Int32)) = [] of Range(Int32, Int32), @max_ingress : Int32 = 0,
-                   @binat_externals : Array(String) = [] of String, @max_binats : Int32 = 0)
+                   @binat_externals : Array(String) = [] of String, @max_binats : Int32 = 0,
+                   @edit_main_conf : Bool = false)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -341,6 +346,7 @@ module FreeBSD::Services::PF
         ether :block, :in, on: "tap", quick: true if block_taps
         nat_anchor name
         rdr_anchor name
+        binat_anchor name
         pass quick: true, on: "lo0"
         anchor name
       end
@@ -352,18 +358,21 @@ module FreeBSD::Services::PF
     end
 
     # Every text a main rule set of this service may have: with and without
-    # the reassemble line and the Ethernet rule (older versions wrote fewer
-    # lines), so a file written by an older version, or with another option, is
+    # the reassemble line, the Ethernet rule and the binat anchor (older versions wrote
+    # fewer lines), so a file written by an older version, or with another option, is
     # still recognised and then rewritten.
     def main_conf_texts : Array(String)
-      [conf_text(true, false), conf_text(false, false), conf_text(true, true), conf_text(false, true)]
+      [true, false].flat_map do |binat|
+        [conf_text(true, false, binat), conf_text(false, false, binat), conf_text(true, true, binat), conf_text(false, true, binat)]
+      end
     end
 
-    private def conf_text(reassemble : Bool, block_taps : Bool) : String
+    private def conf_text(reassemble : Bool, block_taps : Bool, binat : Bool = true) : String
       name = anchor!
       options = reassemble ? "set reassemble yes\n" : ""
       options += "ether block in quick on tap\n" if block_taps
-      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
+      binat_line = binat ? "binat-anchor \"#{name}\"\n" : ""
+      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\n#{binat_line}anchor \"#{name}\"\n"
     end
   end
 end
