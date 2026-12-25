@@ -114,6 +114,27 @@ describe "FreeBSD::Mount (root)" do
     end
   end
 
+  it "unmounts by fsid, whatever the path leads to by now" do
+    pending!("requires root") unless MOUNT_ROOT
+    with_mount_dir("fsid") do |dir|
+      Dir.mkdir_p(File.join(dir, "a/m"))
+      Dir.mkdir_p(File.join(dir, "b/m"))
+      wanted = FreeBSD::Mount.tmpfs(File.join(dir, "a/m"))
+      other = FreeBSD::Mount.tmpfs(File.join(dir, "b/m"))
+      begin
+        File.rename(File.join(dir, "a"), File.join(dir, "moved"))
+        File.symlink("b", File.join(dir, "a"))
+        wanted.unmount_by_fsid
+        mounted = FreeBSD::Mount.all.map(&.fsid)
+        mounted.includes?(wanted.fsid).should be_false
+        mounted.includes?(other.fsid).should be_true
+        expect_raises(FreeBSD::Mount::NotFoundError, /no such file system/) { wanted.unmount_by_fsid }
+      ensure
+        other.unmount_by_fsid(force: true)
+      end
+    end
+  end
+
   it "mounts for the length of a block" do
     pending!("requires root") unless MOUNT_ROOT
     with_mount_dir("with") do |dir|

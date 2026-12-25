@@ -105,6 +105,37 @@ describe FreeBSD::SafeFS do
     end
   end
 
+  it "removes a tree deeper than any path or descriptor limit" do
+    with_dirs do |root, _outside|
+      fd = S.open_dir(root)
+      begin
+        5000.times do
+          S::LibSafeFS.mkdirat(fd, "d", 0o755).should eq(0)
+          inner = S::LibSafeFS.openat(fd, "d", S::O_DIRECTORY)
+          inner.should be >= 0
+          LibC.close(fd)
+          fd = inner
+        end
+      ensure
+        LibC.close(fd)
+      end
+      S.remove_tree(root, "d").should be_true
+      Dir.children(root).should be_empty
+    end
+  end
+
+  it "stops at max_entries and goes on when called again" do
+    with_dirs do |root, _outside|
+      Dir.mkdir_p(File.join(root, "t/sub"))
+      5.times { |i| File.write(File.join(root, "t/sub/#{i}"), "x") }
+      File.write(File.join(root, "t/f"), "x")
+      expect_raises(S::TooLargeError) { S.remove_tree(root, "t", max_entries: 4) }
+      Dir.exists?(File.join(root, "t")).should be_true
+      S.remove_tree(root, "t", max_entries: 7).should be_true
+      Dir.exists?(File.join(root, "t")).should be_false
+    end
+  end
+
   it "does not remove through a symlinked parent" do
     with_dirs do |root, outside|
       File.symlink(outside, File.join(root, "link"))

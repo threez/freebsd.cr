@@ -473,11 +473,16 @@ module FreeBSD::SafeFS
   # followed), a directory is emptied and removed through descriptors, without
   # following symlinks or crossing onto another file system. `PathError` for
   # the root itself. true when something was removed.
-  def self.remove_tree(root : String, path : String, *, resolve : Resolve = Resolve::NoFollow) : Bool
+  #
+  # The depth of the tree does not matter: it uses neither recursion nor a
+  # descriptor per level. With *max_entries* a tree that holds more raises
+  # `TooLargeError`; what was removed until then stays removed, and calling
+  # again goes on.
+  def self.remove_tree(root : String, path : String, *, resolve : Resolve = Resolve::NoFollow, max_entries : Int32? = nil) : Bool
     with_parent(root, path, resolve: resolve) do |dir, name|
       stat = lstat(dir, name)
       next false unless stat
-      remove_entry(dir, name, stat, stat.st_dev)
+      remove_entry(dir, name, stat, max_entries)
       true
     end
   end
@@ -494,50 +499,115 @@ module FreeBSD::SafeFS
   end
 
   # `remove_tree` below the directory descriptor *root_fd*.
-  def self.remove_tree_at(root_fd : Int32, path : String, *, resolve : Resolve = Resolve::NoFollow) : Bool
+  def self.remove_tree_at(root_fd : Int32, path : String, *, resolve : Resolve = Resolve::NoFollow, max_entries : Int32? = nil) : Bool
     with_parent_at(root_fd, path, resolve: resolve) do |dir, name|
       stat = lstat(dir, name)
       next false unless stat
-      remove_entry(dir, name, stat, stat.st_dev)
+      remove_entry(dir, name, stat, max_entries)
       true
     end
   end
 
-  private def self.remove_entry(dir : Int32, name : String, stat : LibC::Stat, device : LibC::DevT) : Nil
+  # A directory `remove_entry` is in: its name in the parent, its identity and
+  # the subdirectories still to remove.
+  private record Level, name : String, dev : LibC::DevT, ino : LibC::InoT, pending : Array(String)
+
+  # Works without recursion and with one or two descriptors, so that neither
+  # the stack nor the descriptor limit bounds the depth. The way back up is
+  # `..`, checked against the identity of the directory it came from: a
+  # directory moved meanwhile ends the removal instead of leading elsewhere.
+  private def self.remove_entry(dir : Int32, name : String, stat : LibC::Stat, max_entries : Int32?) : Nil
     unless directory?(stat)
       raise error("unlink #{name}") if LibSafeFS.unlinkat(dir, name, 0) != 0
       return
     end
-    raise Error.new("#{name.inspect} is on another file system") if stat.st_dev != device
-    fd = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-    raise error("open #{name}") if fd < 0
-    entries = [] of String
+    left = max_entries
+    device = stat.st_dev
+    levels = [] of Level
+    current = open_level(dir, name, device)
     begin
-      handle = LibSafeFS.fdopendir(fd)
-      if handle.null?
-        LibC.close(fd)
-        raise error("fdopendir #{name}")
-      end
-      begin
-        while entry = LibC.readdir(handle)
-          child = String.new(entry.value.d_name.to_unsafe)
-          entries << child unless child == "." || child == ".."
+      pending, left = clear_level(current, left)
+      levels << level(current, name, pending)
+      while here = levels.last?
+        if child = here.pending.pop?
+          inner = open_level(current, child, device)
+          LibC.close(current)
+          current = inner
+          pending, left = clear_level(current, left)
+          levels << level(current, child, pending)
+          next
         end
-      ensure
-        LibC.closedir(handle) # closes fd
-      end
-    end
-    inner = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-    raise error("open #{name}") if inner < 0
-    begin
-      entries.each do |entry_name|
-        child_stat = lstat(inner, entry_name)
-        remove_entry(inner, entry_name, child_stat, device) if child_stat
+        levels.pop
+        parent = levels.last?
+        if parent.nil?
+          raise error("rmdir #{here.name}") if LibSafeFS.unlinkat(dir, here.name, AT_REMOVEDIR) != 0
+          break
+        end
+        above = LibSafeFS.openat(current, "..", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        raise error("open the parent of #{here.name}") if above < 0
+        LibC.close(current)
+        current = above
+        found = fstat(current)
+        unless found.st_dev == parent.dev && found.st_ino == parent.ino
+          raise Error.new("#{here.name.inspect} was moved while it was removed")
+        end
+        raise error("rmdir #{here.name}") if LibSafeFS.unlinkat(current, here.name, AT_REMOVEDIR) != 0
       end
     ensure
-      LibC.close(inner)
+      LibC.close(current)
     end
-    raise error("rmdir #{name}") if LibSafeFS.unlinkat(dir, name, AT_REMOVEDIR) != 0
+  end
+
+  private def self.level(fd : Int32, name : String, pending : Array(String)) : Level
+    stat = fstat(fd)
+    Level.new(name, stat.st_dev, stat.st_ino, pending)
+  end
+
+  private def self.open_level(dir : Int32, name : String, device : LibC::DevT) : Int32
+    fd = LibSafeFS.openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    raise error("open #{name}") if fd < 0
+    return fd if fstat(fd).st_dev == device
+    LibC.close(fd)
+    raise Error.new("#{name.inspect} is on another file system")
+  end
+
+  private def self.fstat(fd : Int32) : LibC::Stat
+    raise error("fstat") if LibC.fstat(fd, out stat) != 0
+    stat
+  end
+
+  # Unlinks everything in the directory *fd* that is not a directory; the names
+  # of its subdirectories, and what is left of *left*.
+  private def self.clear_level(fd : Int32, left : Int32?) : {Array(String), Int32?}
+    copy = LibSafeFS.openat(fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    raise error("open .") if copy < 0
+    handle = LibSafeFS.fdopendir(copy)
+    if handle.null?
+      errno = Errno.value
+      LibC.close(copy)
+      raise error("fdopendir", errno)
+    end
+    names = [] of String
+    begin
+      while entry = LibC.readdir(handle)
+        name = String.new(entry.value.d_name.to_unsafe)
+        next if name == "." || name == ".."
+        if left
+          raise TooLargeError.new("the tree has more entries than allowed") if left <= 0
+          left -= 1
+        end
+        names << name
+      end
+    ensure
+      LibC.closedir(handle) # closes copy
+    end
+    directories = names.select do |child|
+      next false unless stat = lstat(fd, child)
+      next true if directory?(stat)
+      raise error("unlink #{child}") if LibSafeFS.unlinkat(fd, child, 0) != 0
+      false
+    end
+    {directories, left}
   end
 
   private def self.error(what : String, errno : Errno = Errno.value) : Error

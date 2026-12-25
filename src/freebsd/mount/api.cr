@@ -161,6 +161,20 @@ module FreeBSD::Mount
     {% end %}
   end
 
+  # Unmounts the file system with the id *fsid* (`MountPoint#fsid`), without
+  # looking up a path (unmount(2), `MNT_BYFSID`).
+  def self.unmount_by_fsid(fsid : {Int32, Int32}, *, force : Bool = false) : Nil
+    {% if flag?(:freebsd) %}
+      target = "FSID:#{fsid[0]}:#{fsid[1]}"
+      return if LibMount.unmount(target, MNT_BYFSID | (force ? MNT_FORCE : 0)) == 0
+      errno = Errno.value
+      raise NotFoundError.new("unmount", "unmount #{target}: no such file system", errno) if errno.enoent? || errno.einval?
+      raise Error.from_errno("unmount", target, errno)
+    {% else %}
+      raise UnsupportedPlatformError.new
+    {% end %}
+  end
+
   ERRMSG_SIZE = 256
 
   # Calls nmount(2) with `pairs` plus an `errmsg` buffer for the kernel's
