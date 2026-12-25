@@ -40,6 +40,13 @@ server = FreeBSD::Services::Jail::Server.new(policy)
 Event `stopped(name, reason)`: the jail is gone (`removed` by the service,
 `vanished` when something else removed it).
 
+Event `limit(name, resource, amount)`: the jail went above its `"memory"` limit, or
+started its last allowed process (`"processes"`); *amount* is the limit. At most one per jail and
+resource every 10 seconds. The kernel kills nothing for these limits (memory above it is
+paged out, a further fork fails), so restarting the jail is the client's decision. It comes from
+rctl's `devctl` action through devd(8): without devd there are no `limit` events, and
+`usage` still tells.
+
 Declared errors: `Invalid(reason)` (readable and specific: the request breaks
 the policy, the jail is not ours, the root is not usable) and `Failed(operation)`;
 both are `benign`, details go to the service's stderr.
@@ -71,10 +78,11 @@ removed) and reported as `vanished`.
 
 ## Requirements
 
-- The jail root must be a directory below root-owned, not group/world-writable
-  parents (the `TrustedRoot` check of Files and Accounts) with a `dev`
-  directory; the service never creates it (use `ZFS` and `Files`).
-- `kern.racct.enable=1` for the rctl limits (as for the bhyve service).
+- The jail root and every directory above it must be root-owned and not
+  group/world-writable (the `TrustedRoot` check of Files and Accounts), with a `dev`
+  directory; the service never creates it (use
+  [ZfsFilesystem](../zfs_filesystem/README.md) and Files).
+- `kern.racct.enable=1` for the rctl limits (as for the bhyve service), devd for the `limit` events.
 - The epair is created and described by `Services::Switch`.
 - Run with `-D without_mt` (`jail_attach` forks).
 

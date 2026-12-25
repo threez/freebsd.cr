@@ -46,6 +46,21 @@ end
   end
 {% end %}
 
+# Test-only access to what the handler keeps private.
+class FreeBSD::Services::Jail::Server
+  def try_know(name : String)
+    @jails << name
+  end
+
+  def try_report(rule : FreeBSD::Rctl::Rule)
+    report_limit(rule)
+  end
+
+  def try_unmount(path : String)
+    unmount_devfs(path)
+  end
+end
+
 describe FreeBSD::Services::Jail do
   describe JlSvc::Policy do
     it "validates the configuration" do
@@ -130,6 +145,27 @@ describe FreeBSD::Services::Jail do
       end
     end
 
+    it_on_capsicum "reports a limit only for its own jails, and not more often than the interval" do
+      with_trap_capture do |_traps|
+        server = JlSvc::Server.new(jail_policy)
+        client = jail_client(server)
+        events = Channel(Tuple(String, String, Int64)).new(8)
+        client.on_limit { |name, resource, amount| events.send({name, resource, amount}) }
+        server.try_know("web")
+        {"jail:other:maxproc:devctl=5", "user:0:maxproc:devctl=5", "jail:web:openfiles:devctl=5",
+         "jail:web:maxproc:devctl=19", "jail:web:maxproc:devctl=19", "jail:web:memoryuse:devctl=1048576"}.each do |rule|
+          server.try_report(FreeBSD::Rctl::Rule.parse(rule))
+        end
+        events.receive.should eq({"web", "processes", 20_i64})
+        events.receive.should eq({"web", "memory", 1048576_i64})
+        select
+        when extra = events.receive
+          fail "unexpected #{extra}"
+        when timeout(100.milliseconds)
+        end
+      end
+    end
+
     it_on_capsicum "does not touch a jail it did not create" do
       with_trap_capture do |_traps|
         client = jail_client(JlSvc::Server.new(jail_policy))
@@ -177,6 +213,74 @@ describe FreeBSD::Services::Jail do
           FreeBSD::Mount.find("#{root}/dev").try(&.type).should_not eq("devfs")
           events.receive.should eq({"web", "removed"})
           client.running.should be_empty
+        end
+      end
+
+      it "reports the jail that reaches its limits, and an adopted one without devctl rules too" do
+        next unless LibC.getuid == 0
+        next unless FreeBSD::Rctl.enabled? && FreeBSD::Devd.running?
+        with_jail_tree do |base, root|
+          FreeBSD::Jail.find("web").should be_nil
+          File.copy("/rescue/dd", "#{root}/bin/dd")
+          File.chmod("#{root}/bin/dd", 0o755)
+          File.copy("/rescue/sleep", "#{root}/bin/sleep")
+          File.chmod("#{root}/bin/sleep", 0o755)
+          File.write("#{root}/etc/rc", <<-SH)
+            /bin/dd if=/dev/zero of=/dev/null bs=64m count=300 &
+            for i in 1 2 3 4 5 6 7 8 9 10; do /bin/sleep 3 & done
+            wait
+            :
+            SH
+          events = Channel(Tuple(String, String, Int64)).new(8)
+          next_event = -> do
+            select
+            when event = events.receive
+              event
+            when timeout(20.seconds)
+              fail "no limit event"
+            end
+          end
+          policy = jail_policy(base)
+          client = jail_client(JlSvc::Server.new(policy))
+          client.on_limit { |name, resource, amount| events.send({name, resource, amount}) }
+          client.create(jail_config(memory: "16M", processes: 6))
+          rules = FreeBSD::Rctl.rules(FreeBSD::Rctl.jail("web")).map(&.to_s).sort!
+          rules.size.should eq(4)
+          client.start("web") rescue nil # the shell gives up when it cannot fork
+          [next_event.call, next_event.call].sort!.should eq([{"web", "memory", 16_i64 << 20}, {"web", "processes", 6_i64}])
+
+          # as an older version left it: the next service adds what is missing
+          FreeBSD::Rctl.rules(FreeBSD::Rctl.jail("web")).each do |rule|
+            FreeBSD::Rctl.remove(rule) if rule.action == FreeBSD::Rctl::Action::DEVCTL
+          end
+          JlSvc::Server.new(policy)
+          FreeBSD::Rctl.rules(FreeBSD::Rctl.jail("web")).map(&.to_s).sort!.should eq(rules)
+          client.remove("web")
+          FreeBSD::Rctl.rules(FreeBSD::Rctl.jail("web")).should be_empty
+        ensure
+          FreeBSD::Jail.find("web").try(&.remove)
+          FreeBSD::Rctl.jail("web").unlimit rescue nil
+        end
+      end
+
+      it "unmounts only a devfs, never what a symlink at dev points to" do
+        next unless LibC.getuid == 0
+        with_jail_tree do |base, root|
+          server = JlSvc::Server.new(jail_policy(base))
+          target = "#{base}/host"
+          Dir.mkdir(target)
+          FreeBSD::Mount.tmpfs(target)
+          begin
+            Dir.delete("#{root}/dev")
+            File.symlink(target, "#{root}/dev")
+            server.try_unmount("#{root}/dev")
+            FreeBSD::Mount.mounted?(target).should be_true
+            server.try_unmount(target) # not a devfs
+            FreeBSD::Mount.mounted?(target).should be_true
+          ensure
+            FreeBSD::Mount.unmount(target, force: true)
+            File.delete?("#{root}/dev")
+          end
         end
       end
 
