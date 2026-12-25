@@ -15,6 +15,29 @@ describe FreeBSD::Capsicum::ProcessDescriptor do
     pd.closed?.should be_true
   end
 
+  # The child re-registers the inherited descriptors with its own kqueue, which
+  # fails (up to Crystal 1.21) for a pipe whose reader is gone. That must neither fail the child nor
+  # let it return from `pdfork` as a second copy of this program.
+  it_on_capsicum "pdfork keeps the child in its block when an inherited pipe is broken" do
+    parent = Process.pid
+    reader, writer = IO.pipe(write_blocking: false)
+    writer.sync = true
+    spawn { loop { writer.write(Bytes.new(65536)) } rescue nil } # registers it by waiting
+    Fiber.yield
+    reader.close
+    begin
+      pd = FreeBSD::Capsicum.pdfork do
+        sleep 1.millisecond
+        7
+      end
+      pd.wait(5.seconds).try(&.exit_code).should eq(7)
+      pd.close
+    ensure
+      LibC._exit(99) if Process.pid != parent
+      writer.close rescue nil
+    end
+  end
+
   it_on_capsicum "pdkill terminates the child" do
     pd = FreeBSD::Capsicum.pdfork do
       sleep 5.seconds
