@@ -262,6 +262,7 @@ module FreeBSD::PF
 
   # The Ethernet rules of `anchor` (`pfctl -a anchor -se`), with counters.
   def self.ether_rules(anchor : String = "", clear_counters : Bool = false) : Array(EtherRule)
+    check_anchor!(anchor, allow_empty: true)
     input = NVList::Builder.new
     count = ticket = 0_u64
     begin
@@ -287,6 +288,38 @@ module FreeBSD::PF
       ensure
         request.close
       end
+    end
+  end
+
+  # The Ethernet anchors directly below *anchor* (names, not paths). They are
+  # a tree of their own next to `PF.anchors`; loading an anchor creates it in
+  # both when it has Ethernet rules. Raises `NotFoundError` if *anchor*
+  # does not exist.
+  def self.ether_anchors(anchor : String = "") : Array(String)
+    check_anchor!(anchor, allow_empty: true)
+    count = 0_u64
+    ether_ruleset("DIOCGETETHRULESETS", IOC::DIOCGETETHRULESETS, anchor) do |reply|
+      count = reply.read_number?("nr") || 0_u64
+    end
+    Array(String).new(count) do |index|
+      name = ""
+      ether_ruleset("DIOCGETETHRULESET", IOC::DIOCGETETHRULESET, anchor, index.to_u64) do |reply|
+        name = reply.read_string?("name") || ""
+      end
+      name
+    end
+  end
+
+  private def self.ether_ruleset(op : String, request : UInt64, anchor : String, index : UInt64? = nil, & : NVList::PullParser ->) : Nil
+    input = NVList::Builder.new
+    begin
+      PF.nv_string(input, "path", anchor)
+      input.number("nr", index) if index
+      nv_ioctl(op, request, input) { |reply| yield reply }
+    rescue ex : NotFoundError
+      raise NotFoundError.new(op, "no Ethernet anchor #{anchor.inspect}", ex.errno)
+    ensure
+      input.close
     end
   end
 
@@ -368,6 +401,30 @@ module FreeBSD::PF
         end
       end
       ether_rules << rule
+    end
+
+    # `ether anchor "name" [in|out] …`: evaluates the Ethernet rules of the
+    # named anchor (load them with `PF.load(anchor: "this/name")`, or inline
+    # with a block) for the frames that match. `"name/*"` evaluates the
+    # anchors below it. The IP rules of the same anchor are called by
+    # `anchor`, not by this.
+    def ether_anchor(name : String, direction : Symbol? = nil, *, on : String? = nil, quick : Bool = false,
+                     proto : Int | Symbol? = nil, from : String? = nil, to : String? = nil,
+                     l3_from = nil, l3_to = nil) : Nil
+      if reason = PF.anchor_problem(name, wildcard: true)
+        problems << "ether anchor: bad name #{name.inspect} (#{reason})"
+        return
+      end
+      ether(:pass, direction, on: on, quick: quick, proto: proto, from: from, to: to, l3_from: l3_from, l3_to: l3_to)
+      ether_rules.last.anchor_call = name
+    end
+
+    # :ditto:
+    def ether_anchor(name : String, direction : Symbol? = nil, *, on : String? = nil, quick : Bool = false,
+                     proto : Int | Symbol? = nil, from : String? = nil, to : String? = nil,
+                     l3_from = nil, l3_to = nil, &) : Nil
+      ether_anchor(name, direction, on: on, quick: quick, proto: proto, from: from, to: to, l3_from: l3_from, l3_to: l3_to)
+      inline(name) { |definition| with definition yield definition }
     end
   end
 

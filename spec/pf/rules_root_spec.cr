@@ -118,6 +118,12 @@ private ORACLE_CASES = [
   oracle("binat on lo0 from 10.0.0.7 to any -> 198.51.100.7") do |d|
     d.binat on: "lo0", from: "10.0.0.7", binat_to: "198.51.100.7"
   end,
+  oracle("pass on lo0 from 10.0.0.8 to any binat-to 198.51.100.8") do |d|
+    d.pass on: "lo0", from: "10.0.0.8", binat_to: "198.51.100.8"
+  end,
+  oracle("match on lo0 inet6 proto tcp from 2001:db8::8 port 1000 to any port 80 binat-to 2001:db8:1::8") do |d|
+    d.match on: "lo0", family: :inet6, proto: :tcp, from: "2001:db8::8", from_port: 1000, port: 80, binat_to: "2001:db8:1::8"
+  end,
   oracle("no nat on lo0 from 10.9.9.9 to any") do |d|
     d.no_nat on: "lo0", from: "10.9.9.9"
   end,
@@ -320,5 +326,45 @@ describe "FreeBSD::PF rules (root)" do
       FreeBSD::PF.flush(by_pfctl) rescue nil
       FreeBSD::PF.flush(by_dsl) rescue nil
     end
+  end
+
+  it "loads Ethernet anchors like pfctl and lists them" do
+    pending!("requires root") unless PF_ROOT
+    by_pfctl = test_anchor("ethanchor_pfctl")
+    by_dsl = test_anchor("ethanchor_dsl")
+    conf = <<-CONF
+      ether anchor "arp" in on lo0 proto 0x0806 {
+        ether block in quick on lo0 proto 0x0806
+      }
+      ether anchor "named" out quick on lo0
+      CONF
+    begin
+      pfcmd("pfctl", "-a", by_pfctl, "-f", "-", input: conf + "\n")
+      FreeBSD::PF.load(anchor: by_dsl) do
+        ether_anchor("arp", :in, on: "lo0", proto: :arp) { ether :block, :in, quick: true, on: "lo0", proto: :arp }
+        ether_anchor "named", :out, quick: true, on: "lo0"
+      end
+      ours = FreeBSD::PF.ether_rules(by_dsl)
+      ours.should eq(FreeBSD::PF.ether_rules(by_pfctl))
+      ours.map(&.anchor_call).should eq(["arp", "named"])
+      FreeBSD::PF.ether_rules("#{by_dsl}/arp").should eq(FreeBSD::PF.ether_rules("#{by_pfctl}/arp"))
+      FreeBSD::PF.ether_anchors(by_dsl).sort.should eq(["arp", "named"])
+      FreeBSD::PF.ether_anchors.should contain(PF_TEST_ANCHOR)
+      expect_raises(FreeBSD::PF::NotFoundError) { FreeBSD::PF.ether_anchors("#{by_dsl}/nope") }
+    ensure
+      {by_pfctl, by_dsl}.each do |anchor|
+        FreeBSD::PF.flush(anchor) rescue nil
+        FreeBSD::PF.flush("#{anchor}/arp") rescue nil
+      end
+    end
+  end
+
+  it "maps a network with binat-to address by address" do
+    pending!("requires root") unless PF_ROOT
+    anchor = test_anchor("binat_net")
+    definition = FreeBSD::PF.load(anchor: anchor) { pass on: "lo0", from: "10.0.8.0/24", binat_to: "198.51.100.0/24" }
+    FreeBSD::PF.rules(anchor).should eq(definition.rules)
+  ensure
+    FreeBSD::PF.flush(anchor) if anchor && PF_ROOT
   end
 end

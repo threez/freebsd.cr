@@ -24,6 +24,8 @@ module FreeBSD::PF
     # nat-to / rdr-to of filter rules (and af-to's from / to)
     @nat_target = [] of PoolAddress
     @rdr_target = [] of PoolAddress
+    # binat-to of filter rules
+    @binat_target = [] of PoolAddress
     @nat_port : Port? = nil
     @rdr_port : Port? = nil
     @af_to : Family = Family::Unspec
@@ -447,9 +449,13 @@ module FreeBSD::PF
       af_to(value[0], value[1], value[2]?)
     end
 
-    # `binat … -> target`.
+    # `binat … -> target`, or `binat-to target` on a pass or match rule: one
+    # to one between the rule's `from` and *value*. Like pfctl it makes two
+    # rules, an outgoing `nat-to` with static ports and an incoming `rdr-to`,
+    # so the rule itself has no direction. *value* is one address, or a network as
+    # large as `from`.
     def binat_to(value) : Nil
-      target(value)
+      @kind.translation? ? target(value) : target(value, @binat_target)
     end
 
     private def target(value, list = @target) : Nil
@@ -529,8 +535,10 @@ module FreeBSD::PF
             tos.each do |dst|
               from_ports.each do |sport|
                 to_ports.each do |dport|
-                  if rule = expand(ifname, negated, proto, src, dst, sport, dport)
-                    rules << rule
+                  if @binat_target.empty?
+                    expand(ifname, negated, proto, src, dst, sport, dport).try { |rule| rules << rule }
+                  else
+                    rules.concat(binat_pair(ifname, negated, proto, src, dst, sport, dport))
                   end
                 end
               end
@@ -540,6 +548,59 @@ module FreeBSD::PF
       end
       problems << "#{@label}: no combination of addresses matches the address family" if rules.empty?
       rules
+    end
+
+    # The two rules of `binat-to` (pfctl: apply_redirspec, expand_rule).
+    private def binat_pair(ifname : String, negated : Bool, proto : UInt8, src : Address, dst : Address,
+                           sport : Port, dport : Port) : Array(Rule)
+      external = @binat_target.first
+      outgoing = expand(ifname, negated, proto, src, dst, sport, dport)
+      incoming = expand(ifname, negated, proto, dst, external.address, dport, sport)
+      return [] of Rule unless outgoing && incoming
+      # A network is mapped address by address: the host part stays.
+      type = src.prefix == HOST_BITS[src.family]? ? PoolType::None : PoolType::Bitmask
+      outgoing.direction = Direction::Out
+      outgoing.nat_pool = Pool.new
+      outgoing.nat_pool.addresses = [external]
+      outgoing.nat_pool.type = type # ports 0:0 are `static-port`
+      incoming.direction = Direction::In
+      incoming.rdr_pool = Pool.new
+      incoming.rdr_pool.addresses = [PoolAddress.new(src)]
+      incoming.rdr_pool.type = type
+      [outgoing, incoming]
+    end
+
+    HOST_BITS = {Family::Inet => 32, Family::Inet6 => 128}
+
+    private def validate_binat_to : Nil
+      return if @binat_target.empty?
+      problem("a block rule does not translate (binat_to)") if @kind.block?
+      problem("binat_to makes an incoming and an outgoing rule: give no direction") if @direction_set
+      validate_binat_options
+      validate_binat_addresses
+    end
+
+    private def validate_binat_options : Nil
+      unless @nat_target.empty? && @rdr_target.empty? && @af_to.unspec?
+        problem("binat_to cannot be used with nat_to, rdr_to or af_to")
+      end
+      if @static_port || @nat_port || @rdr_port || !@rule.pool.type.none? || @rule.pool.sticky_address?
+        problem("binat_to takes no ports and no pool options")
+      end
+      problem("binat_to cannot be used with route_to, reply_to or dup_to") unless @routes.empty?
+    end
+
+    private def validate_binat_addresses : Nil
+      if @binat_target.size > 1 || @from.size != 1
+        problem("binat_to maps one from address to one target")
+        return
+      end
+      external = @binat_target.first.address
+      if {@from.first, external}.any? { |address| !address.kind.network? || address.negated? || address.any_address? }
+        problem("binat_to needs an address or a network on both sides")
+      elsif @from.first.family != external.family || @from.first.prefix != external.prefix
+        problem("binat_to needs two addresses of the same family, or two networks of the same size")
+      end
     end
 
     private def validate : Nil # ameba:disable Metrics/CyclomaticComplexity
@@ -570,7 +631,7 @@ module FreeBSD::PF
           problem("binat takes no ports") unless @to_ports.empty? && @from_ports.empty? && @target_port.nil?
         end
       else
-        problem("binat_to is for binat rules") unless @target.empty?
+        validate_binat_to
         problem("pass is for nat and rdr rules") if @rule.pass_through?
         translates = !@nat_target.empty? || !@rdr_target.empty?
         problem("a block rule does not translate (nat_to, rdr_to, af_to)") if translates && kind.block?

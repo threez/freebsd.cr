@@ -212,6 +212,21 @@ describe "FreeBSD::PF rule DSL" do
     ])
   end
 
+  it "expands binat-to of a filter rule into a nat-to and an rdr-to rule like pfctl" do
+    FreeBSD::PF.ruleset do
+      pass on: "em0", from: "10.0.0.2", binat_to: "192.0.2.5"
+      pass quick: true, on: "em0", proto: :tcp, from: "10.0.0.2", to: "198.51.100.0/24", port: 80, binat_to: "192.0.2.5", tag: "T"
+      match on: "em0", from: "10.0.0.0/24", binat_to: "192.0.2.0/24"
+    end.rules.map(&.to_s).should eq([
+      "pass out on em0 inet from 10.0.0.2 to any flags S/SA keep state nat-to 192.0.2.5 static-port",
+      "pass in on em0 inet from any to 192.0.2.5 flags S/SA keep state rdr-to 10.0.0.2",
+      "pass out quick on em0 inet proto tcp from 10.0.0.2 to 198.51.100.0/24 port = http flags S/SA keep state tag T nat-to 192.0.2.5 static-port",
+      "pass in quick on em0 inet proto tcp from 198.51.100.0/24 port = http to 192.0.2.5 flags S/SA keep state tag T rdr-to 10.0.0.2",
+      "match out on em0 inet from 10.0.0.0/24 to any nat-to 192.0.2.0/24 bitmask static-port",
+      "match in on em0 inet from any to 192.0.2.0/24 rdr-to 10.0.0.0/24 bitmask",
+    ])
+  end
+
   it "rejects translation options where pf does not take them" do
     pf_problems(&.block(:out, nat_to: "198.51.100.1")).should contain("a block rule does not translate")
     pf_problems(&.pass(:in, af_to: {:inet, "198.51.100.1"})).should contain("af_to needs the rule's family")
@@ -219,7 +234,18 @@ describe "FreeBSD::PF rule DSL" do
     pf_problems(&.match(:in, family: :inet6, af_to: {:inet, "198.51.100.1"})).should contain("not supported on match rules")
     pf_problems(&.pass(:in, family: :inet6, af_to: {:inet, "2001:db8::1"})).should contain("target address family")
     pf_problems(&.pass(:out, static_port: true)).should contain("static_port needs nat_to")
-    pf_problems(&.pass(:out, binat_to: "198.51.100.1")).should contain("binat_to is for binat rules")
+    pf_problems(&.pass(:out, from: "10.0.0.1", binat_to: "198.51.100.1")).should contain("give no direction")
+    pf_problems(&.pass(binat_to: "198.51.100.1")).should contain("maps one from address")
+    pf_problems(&.pass(from: ["10.0.0.1", "10.0.0.2"], binat_to: "198.51.100.1")).should contain("maps one from address")
+    pf_problems(&.pass(from: "10.0.0.1", binat_to: ["198.51.100.1", "198.51.100.2"])).should contain("maps one from address")
+    pf_problems(&.pass(from: "10.0.0.0/24", binat_to: "198.51.100.1")).should contain("two networks of the same size")
+    pf_problems(&.pass(from: "10.0.0.1", binat_to: "2001:db8::1")).should contain("the same family")
+    pf_problems(&.pass(from: "!10.0.0.1", binat_to: "198.51.100.1")).should contain("on both sides")
+    pf_problems(&.pass(from: "<jails>", binat_to: "198.51.100.1")).should contain("on both sides")
+    pf_problems(&.pass(from: "10.0.0.1", binat_to: "(em0)")).should contain("on both sides")
+    pf_problems(&.pass(from: "10.0.0.1", binat_to: "198.51.100.1", static_port: true)).should contain("takes no ports")
+    pf_problems(&.pass(from: "10.0.0.1", binat_to: "198.51.100.1", nat_to: "198.51.100.2")).should contain("cannot be used with nat_to")
+    pf_problems(&.block(from: "10.0.0.1", binat_to: "198.51.100.1")).should contain("does not translate")
   end
 
   it "sends packets to dummynet pipes and queues like pfctl" do
