@@ -23,7 +23,7 @@ module FreeBSD::Services::Jail
   # ```
   # policy = FreeBSD::Services::Jail::Policy.new(name: /[a-z][a-z0-9-]{0,30}/,
   #   root: FreeBSD::Services::Jail::Policy.below("/usr/local/jails"),
-  #   hostname: /[a-z0-9.\-]{1,100}/, owner: "fbsd-hv", interface_description_prefix: "fbsd-hv:",
+  #   hostname: /[a-z0-9.\-]{1,100}/, owner: "hosting", interface_description_prefix: "hosting:",
   #   cpus: (0..7).to_a, memory_max: "8G", processes_max: 2000, max_jails: 100)
   # server = FreeBSD::Services::Jail::Server.new(policy)
   # ```

@@ -17,8 +17,8 @@ policy = FreeBSD::Services::Jail::Policy.new(
   name: /[a-z][a-z0-9-]{0,30}/,
   root: FreeBSD::Services::Jail::Policy.below("/usr/local/jails"), # <prefix>/<name>; never the client's
   hostname: /[a-z0-9.\-]{1,100}/,
-  owner: "fbsd-hv",                      # meta.owner on every jail the service creates
-  interface_description_prefix: "fbsd-hv:", # the epair b side's description is "<prefix><name>"
+  owner: "hosting",                      # meta.owner on every jail the service creates
+  interface_description_prefix: "hosting:", # the epair b side's description is "<prefix><name>"
   cpus: (0..7).to_a, memory_max: "8G", processes_max: 2000, max_jails: 100,
   params: {"allow.mlock" => /true|false/, "securelevel" => /[0-3]/})
 server = FreeBSD::Services::Jail::Server.new(policy)

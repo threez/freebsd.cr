@@ -69,7 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [15.2.18] - 2026-12-23
 
-Guests that cannot pose as each other (fbsd-hv issues 26 to 29) and the Mount
+Guests that cannot pose as each other (issues 26 to 29) and the Mount
 service. The spoofing controls are tested through the kernel interfaces and the
 rule text, not yet with real bhyve guests; try them on a hypervisor with two
 throwaway VMs before relying on them.

@@ -10,7 +10,7 @@ transaction. The client never sends rule text. It wraps `FreeBSD::PF` (`load`,
 require "freebsd/services/pf"
 
 policy = FreeBSD::Services::PF::Policy.new(
-  anchor: "fbsd-hv", uplink: "em0", bridge: "vmswitch",
+  anchor: "hosting", uplink: "em0", bridge: "vmswitch",
   network: "10.77.0.0/24", gateway: "10.77.0.1",
   max_forwards: 1024,
   reserved_ports: {22 => "used by SSH", 53 => "used by DNS", 67 => "used by DHCP"},
@@ -57,7 +57,7 @@ sends the complete lists (one anchor, one transaction; a per-owner anchor would
 only add a second place for a lock and a half-applied state).
 
 ```crystal
-policy = FreeBSD::Services::PF::Policy.new(anchor: "fbsd-hv", uplink: "em0", bridge: "vmswitch",
+policy = FreeBSD::Services::PF::Policy.new(anchor: "hosting", uplink: "em0", bridge: "vmswitch",
   network: "10.77.0.0/24", gateway: "10.77.0.1", max_forwards: 64, nat_out: true, protect_network: true,
   ingress_ports: [80..80, 443..443, 8000..8999], max_ingress: 64,
   binat_externals: ["192.0.2.10", "192.0.2.11"], max_binats: 8)

@@ -56,8 +56,6 @@ Notes:
   rollback. Keep `jail.conf` generation for the first stages and decide
   before cutover.
 
-The Jail service's `jail.conf` question above stays open for the cutover.
-
 ## Less central
 
 - DTrace (libdtrace: large, no stable API)
@@ -74,5 +72,4 @@ pf Ethernet anchors, `binat-to` on filter rules and ALTQ; ng_ksocket
 ## Suggested order
 
 Networking and storage: **lagg and carp** (6), **ipfw** (7), then **GEOM**
-(8) for disks, memory disks and GELI. For jail hosting: ZfsFilesystem,
-the Pkg additions, Jail, then PF.
+(8) for disks, memory disks and GELI. For jail hosting: ZfsFilesystem next, then the rctl event stream.

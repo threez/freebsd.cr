@@ -13,7 +13,7 @@ module FreeBSD::Services::PF
   # text, only forwards.
   #
   # ```
-  # policy = FreeBSD::Services::PF::Policy.new(anchor: "fbsd-hv", uplink: "em0", bridge: "vmswitch",
+  # policy = FreeBSD::Services::PF::Policy.new(anchor: "hosting", uplink: "em0", bridge: "vmswitch",
   #   network: "10.77.0.0/24", gateway: "10.77.0.1", max_forwards: 1024,
   #   reserved_ports: {22 => "used by SSH", 53 => "used by DNS"},
   #   guest_ports: {"tcp" => [53], "udp" => [53, 67, 123]}, nat_out: true, icmp_to_host: true, isolate_host: true)

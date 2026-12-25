@@ -13,10 +13,10 @@ require "freebsd/services/bhyve"
 policy = FreeBSD::Services::Bhyve::Policy.new(
   name: /[a-z][a-z0-9-]{0,30}/,
   disk: FreeBSD::Services::Bhyve::Policy.zvol("tank/vm"),   # /dev/zvol/tank/vm/<name>
-  bridge: "vmswitch", tap_description_prefix: "fbsd-hv:",   # same prefix as Services::Switch
+  bridge: "vmswitch", tap_description_prefix: "hosting:",   # same prefix as Services::Switch
   cpus: 1..64, memory_min: "128M", memory_max: "256G",
   max_guests: 1024, max_seed: 16_i64 << 20,
-  seed_dir: "/var/db/fbsd-hv/seed",                         # root-only (0700)
+  seed_dir: "/var/db/hosting/seed",                         # root-only (0700)
   uefi: true, yield_idle: true, rtc_utc: true, rctl: true,
   lifecycle: :adopt)                                         # or :tied
 server = FreeBSD::Services::Bhyve::Server.new(policy)

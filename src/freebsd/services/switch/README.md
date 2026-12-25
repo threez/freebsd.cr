@@ -12,7 +12,7 @@ require "freebsd/services/switch"
 
 policy = FreeBSD::Services::Switch::Policy.new(
   bridge: "vmswitch", address: "10.77.0.1/24",
-  description_prefix: "fbsd-hv:",            # a tap of guest "web" carries "fbsd-hv:web"
+  description_prefix: "hosting:",            # a tap of guest "web" carries "hosting:web"
   owner: /[a-z][a-z0-9-]{0,30}/,             # valid guest names
   tap: /\Atap\d+\z/, max_taps: 64,
   modules: %w[vmm if_bridge if_tap nmdm],
