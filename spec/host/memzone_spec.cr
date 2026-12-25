@@ -38,17 +38,18 @@ describe "FreeBSD::Host memory zones" do
     zones.empty?.should be_false
     zones.map(&.name).uniq!.size.should be > 50
     by_name = zones.to_h { |zone| {zone.name, zone} }
-    # a few names exist more than once; the counters of those are ambiguous
-    repeated = zones.map(&.name).tally.select { |_, n| n > 1 }.keys
+    # Some names exist more than once (pf has its zones per vnet): their counters
+    # and limits are ambiguous. In either list, a vnet may have gone in between.
+    repeated = {zones.map(&.name), expected.map(&.name)}.flat_map(&.tally.select { |_, n| n > 1 }.keys)
     matched = 0
     expected.each do |row|
       zone = by_name[row.name]?
       next unless zone # a zone created or destroyed in between
       matched += 1
       zone.size.should eq(row.size)
+      next if repeated.includes?(row.name)
       zone.limit.should eq(row.limit)
       # counters only grow
-      next if repeated.includes?(row.name)
       zone.requests.should be >= row.requests
       zone.failures.should be >= row.failures
       zone.sleeps.should be >= row.sleeps
