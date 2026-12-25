@@ -81,6 +81,9 @@ describe "FreeBSD::SafeFS descriptor-rooted variants" do
       file.close
       SfsAt.list_at(fd, "a/b").sort!.should eq(["c", "link"])
       SfsAt.list_at(fd).should eq(["a"])
+      SfsAt.list_at(fd, "a/b", max_entries: 2).size.should eq(2)
+      expect_raises(SfsAt::TooLargeError) { SfsAt.list_at(fd, "a/b", max_entries: 1) }
+
       SfsAt.remove_tree_at(fd, "a").should be_true
       SfsAt.remove_tree_at(fd, "a").should be_false
       File.exists?(File.join(root, "a")).should be_false

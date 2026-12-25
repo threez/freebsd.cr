@@ -37,6 +37,8 @@ module FreeBSD::Mount
   MNT_UPDATE = 0x10000
   # :nodoc:
   MNT_FORCE = 0x80000
+  # :nodoc:
+  MNT_BYFSID = 0x8000000
 
   # A mounted filesystem, as statfs(2) / getfsstat(2) describe it. Obtained
   # from `Mount.all`, `Mount.find`, `Mount.of` or by mounting.
@@ -120,6 +122,14 @@ module FreeBSD::Mount
     # Unmounts it (see `Mount.unmount`).
     def unmount(*, force : Bool = false) : Nil
       Mount.unmount(@path, force: force)
+    end
+
+    # Unmounts this file system by its `fsid`, wherever it is mounted now
+    # (`MNT_BYFSID`). The path is not looked up, so a directory above it that
+    # was moved or replaced by a symlink cannot lead to another file system.
+    # Raises `NotFoundError` when it is not mounted any more.
+    def unmount_by_fsid(*, force : Bool = false) : Nil
+      Mount.unmount_by_fsid(@fsid, force: force)
     end
 
     # Remounts it read-only or read-write (`mount -u -o ro|rw`), keeping its

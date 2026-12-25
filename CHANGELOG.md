@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.2.21] - 2026-12-25
+
+### Added
+
+- `Mount.unmount_by_fsid` and `MountPoint#unmount_by_fsid`: unmount a file
+  system by its id instead of its path (`MNT_BYFSID`).
+- `SafeFS.remove_tree` and `remove_tree_at`: `max_entries` limits the work on a
+  tree somebody else filled.
+- `SafeFS.list_at`: `max_entries` limits how much of a directory is read.
+
+### Changed
+
+- `SafeFS.remove_tree` works without recursion and without a descriptor per
+  level: the depth of a tree is no longer limited by the stack or by the
+  descriptor limit.
+
 ## [15.2.20] - 2026-12-25
 
 ### Added

@@ -80,7 +80,9 @@ still busy and then forcing it.
 `MountPoint` describes a mounted filesystem: `type`, `from`, `path`,
 `flags` (`Mount::Flags`, e.g. `read_only?`, `no_suid?`, `local?`), `fsid`,
 `owner`, block and file counts, and `total_bytes` / `free_bytes` /
-`available_bytes`. `#unmount(force:)` unmounts it, and
+`available_bytes`. `#unmount(force:)` unmounts what is on its path,
+`#unmount_by_fsid(force:)` exactly this file system, without looking up the
+path (use it when somebody else can change the directories above), and
 `#remount(read_only:)` switches it between read-only and read-write,
 keeping its other flags, on filesystems that support updates (ufs, tmpfs,
 zfs; nullfs raises `NotSupportedError`).
