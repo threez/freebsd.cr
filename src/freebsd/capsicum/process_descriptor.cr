@@ -227,8 +227,11 @@ module FreeBSD::Capsicum
         #
         # `Crystal::EventLoop.current?` (non-lazy) is nil exactly in the
         # pre-runtime case, which is the correct discriminator.
-        Capsicum.after_fork_child unless Crystal::EventLoop.current?.nil?
+        #
+        # Inside the `begin`: an exception that left this method in the child
+        # would make it go on as a second copy of the program.
         status = begin
+          Capsicum.after_fork_child unless Crystal::EventLoop.current?.nil?
           yield
         rescue ex
           STDERR.puts "freebsd/capsicum pdfork child:"

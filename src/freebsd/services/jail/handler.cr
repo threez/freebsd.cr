@@ -1,5 +1,7 @@
 require "./api"
 require "./policy"
+require "../../devd"
+require "../../devd/rctl"
 require "../../jail/all"
 require "../../mount"
 require "../../net"
@@ -23,7 +25,7 @@ module FreeBSD::Services::Jail
   # ```
   # policy = FreeBSD::Services::Jail::Policy.new(name: /[a-z][a-z0-9-]{0,30}/,
   #   root: FreeBSD::Services::Jail::Policy.below("/usr/local/jails"),
-  #   hostname: /[a-z0-9.\-]{1,100}/, owner: "fbsd-hv", interface_description_prefix: "fbsd-hv:",
+  #   hostname: /[a-z0-9.\-]{1,100}/, owner: "hosting", interface_description_prefix: "hosting:",
   #   cpus: (0..7).to_a, memory_max: "8G", processes_max: 2000, max_jails: 100)
   # server = FreeBSD::Services::Jail::Server.new(policy)
   # ```
@@ -31,12 +33,23 @@ module FreeBSD::Services::Jail
     RC_START    = {"/bin/sh", ["/etc/rc"]}
     RC_SHUTDOWN = {"/bin/sh", ["/etc/rc.shutdown", "jail"]}
 
+    # The limits whose violation is reported (`limit`), and their names there.
+    LIMIT_NAMES = {::FreeBSD::Rctl::Resource::Memoryuse => "memory", ::FreeBSD::Rctl::Resource::Maxproc => "processes"}
+    # At most one `limit` event per jail and resource in this time.
+    LIMIT_INTERVAL = 10.seconds
+    # How long to wait before connecting to devd again.
+    DEVD_RETRY = 5.seconds
+
     getter policy : Policy
 
     def initialize(@policy : Policy = Policy.new)
       @jails = Set(String).new
       @lock = Mutex.new
-      adopt_running if @policy.configured?
+      @limit_reported = {} of {String, String} => Time::Instant
+      if @policy.configured?
+        adopt_running
+        watch_limits
+      end
     end
 
     def create(config : Config) : Nil
@@ -158,8 +171,12 @@ module FreeBSD::Services::Jail
       spec.mount_devfs("/dev", ruleset: @policy.devfs_ruleset)
       checked.params.each { |key, value| spec.param(key, value) }
       checked.cpus.try { |list| spec.cpus(list) }
-      spec.limit(::FreeBSD::Rctl::Resource::Memoryuse, checked.memory)
-      spec.limit(::FreeBSD::Rctl::Resource::Maxproc, checked.processes.to_u64)
+      {::FreeBSD::Rctl::Resource::Memoryuse => checked.memory.to_i64, ::FreeBSD::Rctl::Resource::Maxproc => checked.processes.to_i64}.each do |resource, amount|
+        spec.limit(resource, amount)
+        spec.limit(resource, amount - notice_margin(resource), :devctl) if amount > 1
+      end
+      # Again right before devfs is mounted: the check in `create` was a while ago.
+      spec.before_mount { check_root!(checked.root) }
       if interface = checked.interface
         spec.vnet_interface(interface)
       end
@@ -202,8 +219,76 @@ module FreeBSD::Services::Jail
     end
 
     private def teardown(name : String) : Nil
-      ::FreeBSD::Mount.unmount(File.join(@policy.root_of(name), "dev"), force: true, busy_timeout: 2.seconds) rescue nil
+      unmount_devfs(File.join(@policy.root_of(name), "dev")) rescue nil
       ::FreeBSD::Rctl.jail(name).unlimit rescue nil
+      @lock.synchronize { @limit_reported.reject! { |(jail, _), _| jail == name } }
+    end
+
+    # Unmounts the devfs mounted exactly at *path*, and nothing else: when it is not
+    # mounted (any more), `dev` may be a symlink the jail's root made, and a forced
+    # unmount would follow it to a mount of the host. (`Mount.find` resolves
+    # symlinks, so the list of mounts is searched instead.)
+    private def unmount_devfs(path : String) : Nil
+      mount = ::FreeBSD::Mount.all.reverse_each.find { |entry| entry.path == path } || return
+      ::FreeBSD::Mount.unmount(path, force: true) if mount.type == "devfs"
+    end
+
+    # Forwards devd's rctl matches as `limit` events, reconnecting when devd
+    # is restarted or not running yet.
+    private def watch_limits : Nil
+      spawn(name: "jail limits") do
+        complained = false
+        loop do
+          begin
+            devd = ::FreeBSD::Devd.open
+            complained = false
+            begin
+              devd.each_rctl { |match| report_limit(match.rule) }
+            ensure
+              devd.close
+            end
+          rescue ex : ::FreeBSD::Devd::Error | IO::Error
+            log("limits", "", ex) unless complained
+            complained = true
+          end
+          sleep DEVD_RETRY
+        end
+      end
+    end
+
+    # The rule's own subject counts, not the event's: any root process may write to devd.
+    private def report_limit(rule : ::FreeBSD::Rctl::Rule) : Nil
+      return unless rule.subject.kind.jail?
+      name = rule.subject.id
+      resource = LIMIT_NAMES[rule.resource]? || return
+      now = Time.instant
+      fresh = @lock.synchronize do
+        next false unless @jails.includes?(name)
+        last = @limit_reported[{name, resource}]?
+        next false if last && now - last < LIMIT_INTERVAL
+        @limit_reported[{name, resource}] = now
+        true
+      end
+      emit_limit(name, resource, rule.amount + notice_margin(rule.resource)) if fresh
+    end
+
+    # How far below the limit the `devctl` rule is that reports it. A fork that `deny`
+    # refuses never reports one (the kernel skips a process that is not complete yet), so
+    # the rule matches when the last allowed process starts.
+    private def notice_margin(resource : ::FreeBSD::Rctl::Resource) : Int64
+      resource.maxproc? ? 1_i64 : 0_i64
+    end
+
+    # A jail from a version without `limit` events has only the `deny` rules.
+    private def report_adopted_limits(name : String) : Nil
+      rules = ::FreeBSD::Rctl.rules(::FreeBSD::Rctl.jail(name)).select { |rule| LIMIT_NAMES.has_key?(rule.resource) }
+      told = rules.select(&.action.== ::FreeBSD::Rctl::Action::DEVCTL).map(&.resource)
+      rules.each do |rule|
+        next if rule.action != ::FreeBSD::Rctl::Action::DENY || rule.amount <= 1 || told.includes?(rule.resource)
+        ::FreeBSD::Rctl.add(rule.subject, rule.resource, rule.amount - notice_margin(rule.resource), ::FreeBSD::Rctl::Action::DEVCTL)
+      end
+    rescue ex : ::FreeBSD::Rctl::Error
+      log("adopt", name, ex)
     end
 
     private def announce_gone(name : String, reason : String) : Nil
@@ -231,6 +316,7 @@ module FreeBSD::Services::Jail
         name = handle.name
         next unless @policy.name?(name) && owner_of?(handle)
         @jails << name
+        report_adopted_limits(name)
         watch(name)
       end
     rescue ex

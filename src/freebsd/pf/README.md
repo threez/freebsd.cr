@@ -67,6 +67,7 @@ Each pf.conf statement is a method:
 | `pass out on em0 inet from 10/8 nat-to 192.0.2.1` | `pass :out, on: "em0", family: :inet, from: "10.0.0.0/8", nat_to: "192.0.2.1"` |
 | `pass in on em0 proto tcp to 192.0.2.1 port 80 rdr-to 10.0.0.5 port 8080` | `pass :in, on: "em0", proto: :tcp, to: "192.0.2.1", port: 80, rdr_to: "10.0.0.5", rdr_port: 8080` |
 | `pass in on em0 inet6 to 64:ff9b::/96 af-to inet from 192.0.2.1` | `pass :in, on: "em0", family: :inet6, to: "64:ff9b::/96", af_to: {:inet, "192.0.2.1"}` |
+| `pass on em0 from 10.0.0.7 binat-to 192.0.2.7` | `pass on: "em0", from: "10.0.0.7", binat_to: "192.0.2.7"` |
 | `ether block in on bridge0 proto 0x0806 from 02:00:00:00:00:01` | `ether :block, :in, on: "bridge0", proto: :arp, from: "02:00:00:00:00:01"` |
 | `anchor "web/*" in on em0` | `anchor "web/*", :in, on: "em0"` |
 | `anchor "inline" { … }` | `anchor("inline") { … }` |
@@ -110,6 +111,10 @@ skipped, as pfctl skips them.
   `pass` (`nat pass`). On `pass` and `match` rules, `nat_to` and `rdr_to`
   are FreeBSD 15's `nat-to` / `rdr-to`; `af_to: {:inet, from, to}`
   translates between IPv6 and IPv4 (NAT64 / NAT46, `pass in` only).
+  `binat_to` there is `binat-to`: one `from` address (or network) and one target
+  of the same size, no direction; it makes an outgoing `nat-to` and an incoming
+  `rdr-to` rule, as pfctl does. A network is mapped address by address
+  (`bitmask`).
 
 The defaults are pfctl's:
 
@@ -148,6 +153,29 @@ Options: `on`, `quick`, `proto` (an EtherType, `:ip`, `:ip6`, `:arp`),
 `l3_from`/`l3_to` (hosts, networks or tables), `tag`, `tagged`, `label`,
 `bridge_to`, `ridentifier`, `dnpipe` / `dnqueue` (a dummynet pipe or
 queue number).
+
+Ethernet rules have anchors of their own: `ether_anchor "guests/*", :in, on:
+"bridge0"` evaluates the Ethernet rules of the anchors below `guests`, and
+`ether_anchor("arp", proto: :arp) { ether :block, … }` takes them inline. The
+IP rules of the same anchor are called by `anchor`. `PF.ether_anchors(anchor)`
+lists them.
+
+## Calling an anchor from pf.conf
+
+An anchor's rules only count when the main rule set calls it, and the main rule set is
+usually the operator's `/etc/pf.conf`:
+
+```crystal
+FreeBSD::PF::Conf.ensure_anchor("myapp")   # => true when it added something
+```
+
+adds the missing `nat-anchor`, `rdr-anchor`, `binat-anchor` and `anchor` lines (choose others
+with `calls`), has `pfctl -n` check the result, replaces the file atomically and loads it with
+`pfctl -f`. If loading fails, the old text is put back. Lines are only added, where pf.conf's order allows them:
+translation anchors after the last translation rule, the filter anchor at the end. A call through a wildcard
+(`anchor "*"`) counts; calls in an included file or through a macro are not seen.
+`PF::Conf.new(text).missing("myapp")` and `#with_anchor` do the same on text, without root.
+This is the one part of the module that runs pfctl(8).
 
 ## Reading rules
 
@@ -277,7 +305,7 @@ All errors are `FreeBSD::PF::Error`, with the failing `op` (for example
 
 ## Not covered
 
-ALTQ queues, `scrub` rules, `binat-to` on filter rules, Ethernet anchors,
+ALTQ queues (the GENERIC kernel has no ALTQ; use dummynet), `scrub` rules,
 `divert-to`, OS fingerprints, `user`/`group`, `icmp-type`, and pfsync.
 
 Rules are loaded and read through pf's netlink interface

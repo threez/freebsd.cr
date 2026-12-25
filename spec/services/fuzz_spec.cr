@@ -176,6 +176,12 @@ describe "service interfaces under fuzzing" do
     check("jail", Sv::Jail::Api::API_SIGNATURE, Sv::Jail::Server.new(policy))
   end
 
+  it_on_capsicum "zfs_filesystem" do
+    policy = Sv::ZfsFilesystem::Policy.new(prefix: "fuzzpool/jails", templates: "fuzzpool/templates", trash: "fuzzpool/trash",
+      name: /[a-z][a-z0-9\-]{0,30}/, max_quota: "10G", max_datasets: 3)
+    check("zfs_filesystem", Sv::ZfsFilesystem::Api::API_SIGNATURE, Sv::ZfsFilesystem::Server.new(policy))
+  end
+
   it_on_capsicum "bhyve" do
     next unless Fuzz.allow_root_effects?
     seed = File.tempname("fuzz-seed")

@@ -23,9 +23,9 @@ The client is a less trusted process (a jail manager) that asks a root process t
 | ID | Severity | Status | Finding |
 |---|---|---|---|
 | JL-1 | medium | accepted | The jail's rc scripts run as root in a jail whose content other services install |
-| JL-2 | medium | open | The root and its `dev` directory are checked before the mounts and the jail are made |
-| JL-3 | low | open | An adopted jail is cleaned up from its name only |
-| JL-4 | low | open | No rctl event stream (OOM, limit hits); usage is polled |
+| JL-2 | medium | mitigated | The root and its `dev` directory are checked before the mounts and the jail are made |
+| JL-3 | medium | mitigated | A forced unmount at `<root>/dev` could follow a symlink the jail left |
+| JL-4 | low | mitigated | Limit hits were only visible by polling `usage` |
 
 ### JL-1 The jail's rc scripts run as root in a jail whose content other services install
 - Severity: medium
@@ -36,20 +36,23 @@ The client is a less trusted process (a jail manager) that asks a root process t
 
 ### JL-2 The root and its `dev` directory are checked before the mounts and the jail are made
 - Severity: medium
-- Status: open
+- Status: mitigated
 - Where: src/freebsd/services/jail/handler.cr (`check_root!`, `build`)
-- Impact: `Spec#create` mounts devfs at `<root>/dev` and calls `jail_set` with the path; both resolve the path again. The parents are root-owned and not group/world-writable, so only root could swap a component in between (a root that cooperates with the client does not need this service), but the root directory itself and `dev` may belong to anyone: whoever owns them can replace `dev` with a symlink and make the devfs mount land elsewhere.
-- Residual risk: the directories the service is given should be root-owned (the Files and ZFS services create them); the service does not require the root directory itself to be root-owned.
+- Impact: `Spec#create` mounts devfs at `<root>/dev` and calls `jail_set` with the path; both resolve the path again. Whoever can replace `dev` with a symlink in between makes the devfs mount land elsewhere on the host.
+- Control: the root itself and every directory above it must be root-owned and not writable by group or others (`TrustedRoot`), so only root can replace `dev`; the check runs again right before the mount (`before_mount`).
+- Residual risk: another running jail whose root user can write to the same directory (a nullfs share of it) could still win the short race. Do not share a jail's root directory.
 
-### JL-3 An adopted jail is cleaned up from its name only
-- Severity: low
-- Status: open
-- Where: src/freebsd/services/jail/handler.cr (`teardown`)
-- Impact: cleanup unmounts `<root>/dev` and removes the rctl rules of the jail by name. A jail whose mounts were changed by someone else keeps them; `unmount` is forced.
+### JL-3 A forced unmount at `<root>/dev` could follow a symlink the jail left
+- Severity: medium
+- Status: mitigated
+- Where: src/freebsd/services/jail/handler.cr (`unmount_devfs`)
+- Impact: cleanup force-unmounted `<root>/dev` by path. If the devfs was gone already, the jail's root could have left a symlink there to a mount point of the host, which the unmount would have followed.
+- Control: only a mount whose own path is exactly `<root>/dev` and whose type is devfs is unmounted; symlinks are not resolved. While it is mounted, `dev` cannot be replaced.
+- Test: spec/services/jail_spec.cr "unmounts only a devfs, never what a symlink at dev points to".
 - Residual risk: other mounts (nullfs shares) are the Mount service's to remove.
 
-### JL-4 No rctl event stream (OOM, limit hits); usage is polled
+### JL-4 Limit hits were only visible by polling `usage`
 - Severity: low
-- Status: open
-- Impact: a daemon that wants to restart a jail that hit its memory limit has to poll `usage`; the devd `rctl` event is not forwarded.
-- Residual risk: functional, not a security risk.
+- Status: mitigated
+- Control: a `devctl` rule next to each `deny` rule and the `limit` event. Only rules for jails of the service are reported, the values come from the rule, and events are bounded to one per jail and resource every 10 seconds.
+- Residual risk: the kernel's own limit on these messages (`kern.racct.rctl.devctl_rate_limit`) is shared by all jails, so a busy jail can hide another's event. Treat a missing event as unknown, not as fine.

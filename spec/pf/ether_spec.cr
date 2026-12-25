@@ -49,6 +49,24 @@ describe FreeBSD::PF::EtherRule do
     {% end %}
   end
 
+  it "calls Ethernet anchors, by name or with an inline block" do
+    definition = FreeBSD::PF.ruleset do
+      ether_anchor "guests/*", :in, on: "bridge0", quick: true, proto: :ip
+      ether_anchor("arp", proto: :arp) { ether :block, from: "02:00:00:00:00:01" }
+    end
+    definition.ether_rules.map(&.to_s).should eq([
+      "ether anchor \"guests/*\" in quick on bridge0 proto 0x0800 l3 all",
+      "ether anchor \"arp\" proto 0x0806 l3 all",
+    ])
+    definition.anchors["arp"].ether_rules.map(&.to_s).should eq(["ether block from 02:00:00:00:00:01 l3 all"])
+    problems = FreeBSD::PF::Definition.new.tap do |d|
+      d.ether_anchor "../x"
+      d.ether_anchor("a/b") { }
+    end.all_problems.join("\n")
+    problems.should contain("ether anchor: bad name")
+    problems.should contain("cannot have '/'")
+  end
+
   it "reports bad layer-2 options" do
     problems = FreeBSD::PF::Definition.new.tap do |d|
       d.ether :drop

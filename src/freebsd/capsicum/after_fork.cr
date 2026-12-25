@@ -23,6 +23,21 @@
       system_set_timer(@timers.next_ready?)
     end
   end
+{% elsif flag?(:without_mt) && (flag?(:freebsd) || flag?(:dragonfly)) %}
+  class Crystal::EventLoop::Kqueue
+    # :nodoc:
+    # Crystal's own `after_fork`, which up to 1.21 raises at the first
+    # descriptor kevent(2) refuses: EPIPE for a pipe whose other end is
+    # closed. Such a descriptor has nothing to wait for; the others still
+    # have to be registered.
+    def freebsd_after_fork : Nil
+      after_fork
+    rescue RuntimeError
+      Crystal::EventLoop::Polling.arena.each_index do |fd, index|
+        system_add(fd, index) rescue nil
+      end
+    end
+  end
 {% end %}
 
 module FreeBSD::Capsicum
@@ -30,12 +45,14 @@ module FreeBSD::Capsicum
   # Runs in a `pdfork`'d child that continues executing Crystal code, but only
   # when a live event loop exists (see `Capsicum.pdfork`).
   def self.after_fork_child : Nil
-    {% if compare_versions(Crystal::VERSION, "1.22.0") < 0 %}
-      Process.after_fork_child_callbacks.each(&.call)
-    {% elsif flag?(:without_mt) && (flag?(:freebsd) || flag?(:dragonfly)) %}
+    {% if flag?(:without_mt) && (flag?(:freebsd) || flag?(:dragonfly)) %}
       if loop = Crystal::EventLoop.current?
         loop.as(Crystal::EventLoop::Kqueue).freebsd_after_fork
       end
+      {% if compare_versions(Crystal::VERSION, "1.22.0") < 0 %}
+        # The first callback is the event loop's, done above.
+        Process.after_fork_child_callbacks.each_with_index { |callback, i| callback.call unless i == 0 }
+      {% end %}
     {% end %}
   end
 end

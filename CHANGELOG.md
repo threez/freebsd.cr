@@ -8,12 +8,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Services::PF#apply`: jail rules in the same one transaction as the forwards
+  and guest filters. `Ingress` (inbound pass for a jail address, a port range
+  and optional sources) and `Binat` (one-to-one mapping to an address on the
+  policy's list), typed, bounded by the new policy settings `ingress_ports`,
+  `max_ingress`, `binat_externals` and `max_binats`; both are off until the
+  policy lists ports or addresses. The main rule set the service writes now also
+  has a `binat-anchor` and calls `throttle/*`, so `Jail::Handle#throttle` works
+  next to the service; `prepare` updates a file an older version wrote.
+- `Services::PF::Policy` `edit_main_conf`: `prepare` adds the missing anchor lines
+  to an operator's own `pf.conf` and loads it. Off by default; then the missing
+  lines are logged.
+- `PF::Conf`: makes a `pf.conf` call an anchor (`ensure_anchor`): finds what is
+  missing, adds the lines where pf.conf's order allows them, checks with `pfctl -n`,
+  replaces the file atomically and loads it.
+- PF: `binat_to` on `pass` and `match` rules (`binat-to`), Ethernet anchors
+  (`ether_anchor` in the DSL, `PF.ether_anchors`).
+- `Services::ZfsFilesystem`: jail roots as clones of template snapshots, with a
+  quota, snapshots, promote, a trash and `purge`; only filesystems it created below
+  the policy's prefix are touched.
 - `Services::Jail`: creates, starts, stops and removes jails from a typed record
   and adopts them after a restart. The service builds the jail from its policy
   (root below a prefix, devfs mount, rctl memory and process limits, cpuset, the
   epair as the vnet interface, allow-listed extra parameters); `start` and `stop`
   run the jail's fixed `/etc/rc` and `/etc/rc.shutdown`, never a command of the
-  client; only jails carrying `meta.owner` are touched.
+  client; only jails carrying `meta.owner` are touched. The `limit` event reports a
+  jail that hits its memory or process limit (rctl's `devctl` action through devd).
 - `Services::Pkg`: `explicit` (packages that were asked for, not pulled in),
   `remove`, `autoremove` and `install_url` (one `.pkg` file from an `https://`
   prefix of the policy, with a SHA-256 the caller pins and the package name
@@ -22,8 +42,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Pkg::Repo#signature_type` / `#signed?` and `Pkg::Package.open_file`
   (the manifest of a `.pkg` file).
 
+### Fixed
+
+- `Capsicum.pdfork` (also behind `Jail::Handle#spawn` and `#fork`) with
+  Crystal 1.21 and older: when the program held a pipe whose other end was
+  closed, setting up the event loop in the child raised, and the exception left
+  `pdfork` in the child, which then went on as a second copy of the program with
+  its privileges. Such descriptors are skipped now, and no exception leaves the
+  child.
+
 ### Changed
 
+- `PF.ether_rules` refuses malformed anchor names (`..`, empty components), as
+  `PF.rules` does.
 - `Services::Pkg` refuses `ensure_installed`, `update_catalog` and `install_url`
   while an enabled repository has `signature_type: none`, unless the policy lists
   it in `unsigned_repositories` (secure by default; a pkgbase mirror needs the
@@ -63,7 +94,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [15.2.18] - 2026-12-23
 
-Guests that cannot pose as each other (fbsd-hv issues 26 to 29) and the Mount
+Guests that cannot pose as each other (issues 26 to 29) and the Mount
 service. The spoofing controls are tested through the kernel interfaces and the
 rule text, not yet with real bhyve guests; try them on a hypervisor with two
 throwaway VMs before relying on them.

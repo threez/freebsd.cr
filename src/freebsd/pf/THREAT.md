@@ -55,7 +55,7 @@ Findings recorded under another module that touch this one:
 - Fix: in one helper (for example `PF.valid_anchor!`, used by the DSL and by `load`/`flush`/`rules`/`anchors`) reject empty path components, `.` and `..` components, and NUL.
 - Control: `PF.anchor_problem` / `PF.check_anchor!` (pf/device.cr) refuse empty names (unless allowed), NUL, over-long names, a leading '/', and empty, `.`, `..` components; `*` only as the last component of an anchor call (wildcard). Used by `PF.load`, `flush`, `rules`, `anchors` (ruleset.cr) and by the DSL `anchor`/`nat_anchor`/`rdr_anchor`/`binat_anchor` and inline anchors (dsl.cr). Inline-anchor path components are therefore checked as well.
 - Test: spec/pf/hardening_spec.cr "refuses anchor names that climb or are malformed (PF-2)"
-- Residual risk / behaviour change: kernel resolution of `../` was not verified; the library now never sends it. Names that formerly passed with `//`, trailing '/', `.`/`..` now raise InvalidError/RuleError. `Table.*(anchor:)` and `Ethernet` anchor arguments are not routed through check_anchor! (only NUL/length via copy_name/nv_string).
+- Residual risk / behaviour change: kernel resolution of `../` was not verified; the library now never sends it. Names that formerly passed with `//`, trailing '/', `.`/`..` now raise InvalidError/RuleError. `Table.*(anchor:)` arguments are not routed through check_anchor! (only NUL/length via copy_name). `ether_rules`, `ether_anchors` and the DSL's `ether_anchor` are (since `ether_anchor` exists). `PF::Conf` additionally refuses quotes, backslashes, `$` and control characters, so an anchor name cannot add a statement to pf.conf.
 
 ### PF-5 The /dev/pf descriptor outlives privilege drops and is inherited by fork() children
 - Severity: low

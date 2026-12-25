@@ -15,7 +15,7 @@ module FreeBSD::Services::Switch
   #
   # ```
   # policy = FreeBSD::Services::Switch::Policy.new(bridge: "vmswitch", address: "10.77.0.1/24",
-  #   description_prefix: "fbsd-hv:", owner: /[a-z][a-z0-9-]{0,30}/, max_taps: 64,
+  #   description_prefix: "hosting:", owner: /[a-z][a-z0-9-]{0,30}/, max_taps: 64,
   #   modules: %w[vmm if_bridge if_tap nmdm], sysctls: {"net.link.tap.up_on_open" => 1})
   # server = FreeBSD::Services::Switch::Server.new(policy)
   # ```

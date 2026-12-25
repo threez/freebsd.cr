@@ -13,6 +13,20 @@ module FreeBSD::Services::PF
     include ::FreeBSD::Privsep::Fields
   end
 
+  # One inbound pass for a jail: connections arriving on the uplink for
+  # *address*, TCP or UDP ports *first_port*..*last_port*, optionally only from
+  # *sources* (IPv4 addresses or CIDR networks; empty: from anywhere).
+  record Ingress, proto : String, first_port : Int32, last_port : Int32, address : String, sources : Array(String) do
+    include ::FreeBSD::Privsep::Fields
+  end
+
+  # A one-to-one mapping: the jail at *address* is reached as *external* and
+  # sends from it (`binat on <uplink>`). *external* must be on the policy's
+  # list.
+  record Binat, external : String, address : String do
+    include ::FreeBSD::Privsep::Fields
+  end
+
   # The API of the pf service (`FreeBSD::Services::PF::Api`; its generated
   # `Client` is the typed client). The client sends typed forwards, never rule
   # text; the service checks them against its `Policy` and swaps its anchor in
@@ -31,6 +45,13 @@ module FreeBSD::Services::PF
     # the policy's `guest_taps`). Anything else on that tap is dropped before
     # it can match another guest's state.
     rpc rules(forwards : Array(Forward), guests : Array(Guest)), timeout: 1.minute
+
+    # Everything of `rules` plus the jail rules, in one transaction: inbound
+    # passes for jail addresses (`ingress`, needs the policy's
+    # `ingress_ports`) and one-to-one mappings (`binats`, needs the policy's
+    # `binat_externals`). Replaces the whole anchor, so the caller always sends
+    # the complete lists.
+    rpc apply(forwards : Array(Forward), guests : Array(Guest), ingress : Array(Ingress), binats : Array(Binat)), timeout: 1.minute
 
     # The service is not configured. *reason* is a fixed text.
     error Denied, reason : String, benign: true

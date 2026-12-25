@@ -25,9 +25,10 @@ require "freebsd/services/archive"
 | [`host`](host/README.md) | memory, CPU, load, disk counters, kernel memory zones, per-process usage | `sandbox false`, unprivileged (sysctl, libdevstat and libmemstat do not work in capability mode) | read-only |
 | [`unbound`](unbound/README.md) | controls local-unbound: local zones and records, persisting a zone to `conf.d` | Capsicum, control socket and `conf.d` as descriptors | suffix, type, TTL and count limits |
 | [`zfs`](zfs/README.md) | ZFS volume templates, clones and snapshots below a prefix | `sandbox false` (needs `/dev/zfs`, root) | policy with a prefix and size limits |
+| [`zfs_filesystem`](zfs_filesystem/README.md) | jail roots: clones of template snapshots, quotas, snapshots, trash and purge | `sandbox false` (needs `/dev/zfs`, root) | prefix, template and trash datasets, name pattern, quota and dataset limits; only filesystems it created |
 | [`pkg`](pkg/README.md) | installs packages from an allow-list | `sandbox false` (libpkg and package scripts, root) | names, repositories and limits in a policy |
 | [`switch`](switch/README.md) | a bridge and one tap per guest, owned by interface description | `sandbox false` (root: kldload, sysctl, interfaces) | owner and tap patterns, tap limit |
-| [`pf`](pf/README.md) | port forwards of guests in one pf anchor, typed rules only | `sandbox false` (root, `/dev/pf`) | network, reserved ports, forward limit |
+| [`pf`](pf/README.md) | port forwards of guests, inbound passes and binats of jails in one pf anchor, typed rules only | `sandbox false` (root, `/dev/pf`) | network, reserved ports, forward limit |
 | [`console`](console/README.md) | captures guest serial consoles: ring buffer, log, events, typing, login | Capsicum, descriptors only | history, console and typing limits |
 | [`bhyve`](bhyve/README.md) | runs bhyve guests: builds the spec itself, checks the tap, supervises, rctl | `sandbox false` (root: vmm, nmdm, rctl, zvols) | name, CPU, memory, guest and seed limits |
 | [`mount`](mount/README.md) | nullfs shares into a jail and the linuxulator mounts | `sandbox false` (root: nmount) | source and target prefixes, filesystem types, mount limit; no symlinks, root-owned parents |

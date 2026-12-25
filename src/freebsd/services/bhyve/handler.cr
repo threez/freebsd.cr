@@ -26,8 +26,8 @@ module FreeBSD::Services::Bhyve
   # ```
   # policy = FreeBSD::Services::Bhyve::Policy.new(name: /[a-z][a-z0-9-]{0,30}/,
   #   disk: FreeBSD::Services::Bhyve::Policy.zvol("tank/vm"), bridge: "vmswitch",
-  #   tap_description_prefix: "fbsd-hv:", cpus: 1..64, memory_min: "128M", memory_max: "256G",
-  #   max_guests: 1024, seed_dir: "/var/db/fbsd-hv/seed")
+  #   tap_description_prefix: "hosting:", cpus: 1..64, memory_min: "128M", memory_max: "256G",
+  #   max_guests: 1024, seed_dir: "/var/db/hosting/seed")
   # server = FreeBSD::Services::Bhyve::Server.new(policy)
   # ```
   class Server < Api::Handler

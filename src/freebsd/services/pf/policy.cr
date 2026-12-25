@@ -27,11 +27,18 @@ module FreeBSD::Services::PF
     getter? protect_network : Bool
     getter? isolate_self : Bool
     getter? drop_broadcast : Bool
+    getter ingress_ports : Array(Range(Int32, Int32))
+    getter max_ingress : Int32
+    getter binat_externals : Array(String)
+    getter max_binats : Int32
     getter main_conf : String
+    getter? edit_main_conf : Bool
     getter network_base : UInt32
     getter network_prefix : Int32
 
     PROTOCOLS = {"tcp", "udp"}
+
+    MAX_SOURCES = 16
 
     # *anchor*: the anchor the service owns. *uplink*: the interface to the
     # outside (NAT and `rdr` apply there), *bridge*: the guests' bridge,
@@ -43,6 +50,9 @@ module FreeBSD::Services::PF
     # when *isolate_host* blocks the rest. *nat_out*: NAT for the network
     # (`nat on uplink`), *icmp_to_host*: guests may ping the host.
     # *main_conf*: the main rule set file `prepare` writes when it is missing.
+    # *edit_main_conf*: when that file is the operator's own, `prepare` adds the
+    # missing anchor lines to it and loads it (`FreeBSD::PF::Conf.ensure_anchor`);
+    # off, it only logs what is missing.
     # *guest_taps*: the tap names `rules` accepts (nil: no per-tap filters, and
     # the bridge rules stay as they are), *max_guests*: how many guests may be
     # listed, *block_ipv6*: drop IPv6 on a guest's tap (right for an IPv4-only
@@ -61,6 +71,10 @@ module FreeBSD::Services::PF
     # fragments are collected before NAT looks for ports (without it a large
     # fragmented packet from a guest is lost). It is only applied to a main
     # rule set the service wrote; an operator's own file is left alone.
+    # *ingress_ports*: the port ranges `apply` may open on jail addresses
+    # (empty: no ingress rules), *max_ingress*: how many ingress rules may
+    # exist. *binat_externals*: the addresses a jail may be mapped to one to
+    # one (empty: no binats), *max_binats*: how many.
     # *block_tap_frames*: `ether block in quick on tap` in the main rule set.
     # The bridge hands the host an extra copy of a broadcast frame, which
     # arrives on the tap itself and passes the tap's rules, whatever the
@@ -77,7 +91,10 @@ module FreeBSD::Services::PF
                    @main_conf : String = "/etc/pf.conf", @reassemble : Bool = true,
                    @guest_taps : Regex? = nil, @max_guests : Int32 = 0, @block_ipv6 : Bool = true,
                    @fail_closed : Bool = false, @protect_network : Bool = false, @isolate_self : Bool = false,
-                   @drop_broadcast : Bool = false, @block_tap_frames : Bool = false)
+                   @drop_broadcast : Bool = false, @block_tap_frames : Bool = false,
+                   @ingress_ports : Array(Range(Int32, Int32)) = [] of Range(Int32, Int32), @max_ingress : Int32 = 0,
+                   @binat_externals : Array(String) = [] of String, @max_binats : Int32 = 0,
+                   @edit_main_conf : Bool = false)
       @network_base = 0_u32
       @network_prefix = 0
       if anchor = @anchor
@@ -93,6 +110,15 @@ module FreeBSD::Services::PF
       end
       raise ArgumentError.new("negative max_forwards") if @max_forwards < 0
       raise ArgumentError.new("negative max_guests") if @max_guests < 0
+      raise ArgumentError.new("negative max_ingress") if @max_ingress < 0
+      raise ArgumentError.new("negative max_binats") if @max_binats < 0
+      @ingress_ports.each do |range|
+        valid = 1 <= range.begin <= range.end <= 65535 && !range.excludes_end?
+        raise ArgumentError.new("invalid ingress port range #{range}") if !valid
+      end
+      @binat_externals.each do |text|
+        raise ArgumentError.new("invalid binat external #{text.inspect}") unless Policy.parse_ipv4(text)
+      end
       @guest_ports.each do |proto, ports|
         raise ArgumentError.new("guest_ports protocol #{proto.inspect}") unless PROTOCOLS.includes?(proto)
         ports.each { |port| raise ArgumentError.new("invalid guest port #{port}") unless 1 <= port <= 65535 }
@@ -201,9 +227,64 @@ module FreeBSD::Services::PF
       guests
     end
 
+    # The jail rules, checked: ingress needs `ingress_ports` and fits
+    # `max_ingress`; every rule has a protocol, a port range inside one allowed
+    # range, a jail address that passes the checks of a forward's and sources
+    # that are IPv4 addresses or networks; binats need `binat_externals`, an
+    # external on that list and a jail address as above, each once.
+    def check_jail_rules!(ingress : Array(Ingress), binats : Array(Binat)) : Nil
+      anchor!
+      raise Api::Denied.new(reason: "ingress rules are off") if @ingress_ports.empty? && !ingress.empty?
+      raise Api::Denied.new(reason: "binats are off") if @binat_externals.empty? && !binats.empty?
+      raise Api::LimitExceeded.new(limit: "ingress") if ingress.size > @max_ingress
+      raise Api::LimitExceeded.new(limit: "binats") if binats.size > @max_binats
+      broadcast = @network_base | ~mask
+      gateway = @gateway.try { |text| Policy.parse_ipv4(text) }
+      seen = Set({String, UInt32, Int32, Int32}).new
+      ingress.each do |rule|
+        check_ingress!(rule, broadcast, gateway)
+        key = {rule.proto, Policy.parse_ipv4(rule.address).as(UInt32), rule.first_port, rule.last_port}
+        raise Api::Invalid.new(reason: "ingress for #{rule.address} #{rule.proto}/#{rule.first_port}-#{rule.last_port} is listed twice") unless seen.add?(key)
+      end
+      externals = Set(String).new
+      addresses = Set(UInt32).new
+      binats.each do |binat|
+        raise Api::Invalid.new(reason: "external address is not allowed") unless @binat_externals.includes?(binat.external)
+        address = check_address!(binat.address, broadcast, gateway)
+        raise Api::Invalid.new(reason: "external #{binat.external} is listed twice") unless externals.add?(binat.external)
+        raise Api::Invalid.new(reason: "address #{binat.address} is listed twice") unless addresses.add?(address)
+      end
+    end
+
+    private def check_ingress!(rule : Ingress, broadcast : UInt32, gateway : UInt32?) : Nil
+      raise Api::Invalid.new(reason: "protocol must be tcp or udp") unless PROTOCOLS.includes?(rule.proto)
+      unless 1 <= rule.first_port <= rule.last_port <= 65535
+        raise Api::Invalid.new(reason: "port range #{rule.first_port}-#{rule.last_port} is invalid")
+      end
+      unless @ingress_ports.any? { |range| range.begin <= rule.first_port && rule.last_port <= range.end }
+        raise Api::Invalid.new(reason: "ports #{rule.first_port}-#{rule.last_port} are not allowed")
+      end
+      check_address!(rule.address, broadcast, gateway)
+      raise Api::LimitExceeded.new(limit: "sources") if rule.sources.size > MAX_SOURCES
+      rule.sources.each do |source|
+        raise Api::Invalid.new(reason: "source is not an IPv4 address or network") unless Policy.source?(source)
+      end
+    end
+
+    # `"a.b.c.d"` or `"a.b.c.d/n"` (n in 0..32, no host bits).
+    def self.source?(text : String) : Bool
+      address, separator, prefix = text.partition('/')
+      base = parse_ipv4(address) || return false
+      return true if separator.empty?
+      return false unless prefix.matches?(/\A(0|[1-9][0-9]?)\z/) && (length = prefix.to_i) <= 32
+      mask = length == 0 ? 0_u32 : ~0_u32 << (32 - length)
+      base & ~mask == 0
+    end
+
     # The anchor's rules: NAT out, one `rdr` per (checked) forward, and the
     # fixed filter rules on the bridge.
-    def definition(forwards : Array(Forward), guests : Array(Guest) = [] of Guest) : ::FreeBSD::PF::Definition
+    def definition(forwards : Array(Forward), guests : Array(Guest) = [] of Guest, # ameba:disable Metrics/CyclomaticComplexity
+                   ingress : Array(Ingress) = [] of Ingress, binats : Array(Binat) = [] of Binat) : ::FreeBSD::PF::Definition
       policy = self
       bound = !@guest_taps.nil?
       ::FreeBSD::PF.ruleset do
@@ -211,6 +292,18 @@ module FreeBSD::Services::PF
         forwards.each do |forward|
           rdr on: policy.uplink, proto: forward.proto, to: "(#{policy.uplink})", port: forward.host_port,
             rdr_to: forward.address, rdr_port: forward.port, pass: policy.protect_network?
+        end
+        binats.each do |binat|
+          binat on: policy.uplink, family: :inet, from: binat.address, binat_to: binat.external
+        end
+        ingress.each do |rule|
+          port = rule.first_port == rule.last_port ? rule.first_port.to_s : "#{rule.first_port}:#{rule.last_port}"
+          if rule.sources.empty?
+            pass :in, quick: true, on: policy.uplink, family: :inet, proto: rule.proto, to: rule.address, port: port
+          else
+            pass :in, quick: true, on: policy.uplink, family: :inet, proto: rule.proto, from: rule.sources,
+              to: rule.address, port: port
+          end
         end
         block :in, quick: true, on: policy.uplink, family: :inet, to: policy.network if policy.protect_network?
         guests.each do |guest|
@@ -244,8 +337,13 @@ module FreeBSD::Services::PF
       end
     end
 
-    # The main rule set the service writes when there is none: pass loopback
-    # and call the anchor.
+    # Calls the anchors of `FreeBSD::Jail::Handle#throttle` (dummynet pipes per
+    # jail). Before the service's own anchor, whose `quick` rules would end the
+    # evaluation. Without a throttled jail it does nothing.
+    THROTTLE_ANCHORS = "throttle/*"
+
+    # The main rule set the service writes when there is none: pass loopback,
+    # call the throttle anchors and the service's anchor.
     def main_definition : ::FreeBSD::PF::Definition
       name = anchor!
       block_taps = @block_tap_frames
@@ -253,7 +351,9 @@ module FreeBSD::Services::PF
         ether :block, :in, on: "tap", quick: true if block_taps
         nat_anchor name
         rdr_anchor name
+        binat_anchor name
         pass quick: true, on: "lo0"
+        anchor THROTTLE_ANCHORS
         anchor name
       end
     end
@@ -264,18 +364,22 @@ module FreeBSD::Services::PF
     end
 
     # Every text a main rule set of this service may have: with and without
-    # the reassemble line and the Ethernet rule (older versions wrote fewer
-    # lines), so a file written by an older version, or with another option, is
+    # the reassemble line, the Ethernet rule and the binat and throttle anchors (older
+    # versions wrote fewer lines), so a file written by an older version, or with another option, is
     # still recognised and then rewritten.
     def main_conf_texts : Array(String)
-      [conf_text(true, false), conf_text(false, false), conf_text(true, true), conf_text(false, true)]
+      [true, false].flat_map do |current|
+        [conf_text(true, false, current), conf_text(false, false, current), conf_text(true, true, current), conf_text(false, true, current)]
+      end
     end
 
-    private def conf_text(reassemble : Bool, block_taps : Bool) : String
+    private def conf_text(reassemble : Bool, block_taps : Bool, current : Bool = true) : String
       name = anchor!
       options = reassemble ? "set reassemble yes\n" : ""
       options += "ether block in quick on tap\n" if block_taps
-      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\nanchor \"#{name}\"\n"
+      binat = current ? "binat-anchor \"#{name}\"\n" : ""
+      throttle = current ? "anchor \"#{THROTTLE_ANCHORS}\"\n" : ""
+      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\n#{binat}#{throttle}anchor \"#{name}\"\n"
     end
   end
 end

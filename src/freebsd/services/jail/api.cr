@@ -52,6 +52,13 @@ module FreeBSD::Services::Jail
     # *reason* is `"removed"` or `"vanished"`.
     event stopped(name : String, reason : String)
 
+    # The jail went above its *resource* limit (`"memory"`) or started its last
+    # allowed process (`"processes"`); *amount* is the limit in bytes or processes. At most one per
+    # jail and resource every 10 seconds; needs devd (without it, or for
+    # events lost while it restarts, `usage` still tells). Neither limit
+    # kills anything: memory above it is paged out, a fork fails.
+    event limit(name : String, resource : String, amount : Int64)
+
     # The request breaks the policy or is malformed. *reason* is readable and
     # specific ("memory above 4294967296 bytes", "no such jail").
     error Invalid, reason : String, benign: true
