@@ -449,7 +449,8 @@ module FreeBSD::SafeFS
   # The entry names of the directory *path* below *root_fd* (the root itself
   # for an empty path or `"."`), without `.` and `..`. The directory is
   # reached through the safe walk; a symlink on the way raises `SymlinkError`.
-  def self.list_at(root_fd : Int32, path : String = ".", *, resolve : Resolve = Resolve::NoFollow) : Array(String)
+  # With *max_entries* a directory that holds more raises `TooLargeError`.
+  def self.list_at(root_fd : Int32, path : String = ".", *, resolve : Resolve = Resolve::NoFollow, max_entries : Int32? = nil) : Array(String)
     dir = walk(root_fd, components(path), resolve: resolve)
     handle = LibSafeFS.fdopendir(dir)
     if handle.null?
@@ -461,7 +462,9 @@ module FreeBSD::SafeFS
     begin
       while entry = LibC.readdir(handle)
         name = String.new(entry.value.d_name.to_unsafe)
-        names << name unless name == "." || name == ".."
+        next if name == "." || name == ".."
+        raise TooLargeError.new("#{path.inspect} has more entries than allowed") if max_entries && names.size >= max_entries
+        names << name
       end
     ensure
       LibC.closedir(handle) # closes dir

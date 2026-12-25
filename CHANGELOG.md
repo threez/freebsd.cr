@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   system by its id instead of its path (`MNT_BYFSID`).
 - `SafeFS.remove_tree` and `remove_tree_at`: `max_entries` limits the work on a
   tree somebody else filled.
+- `SafeFS.list_at`: `max_entries` limits how much of a directory is read.
 
 ### Changed
 
