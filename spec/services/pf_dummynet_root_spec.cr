@@ -49,15 +49,7 @@ end
         policy = PfdSvc::Policy.new(anchor: name, uplink: uplink, bridge: bridge, network: "10.66.0.0/24",
           gateway: "10.66.0.1", nat_out: true, protect_network: true, ingress_ports: [8080..8080], max_ingress: 1,
           binat_externals: [PFD_EXTERNAL], max_binats: 1)
-        # The service's main rule set, plus the call `Jail::Handle#throttle` needs.
-        FreeBSD::PF.load(anchor: "") do
-          nat_anchor name
-          rdr_anchor name
-          binat_anchor name
-          pass quick: true, on: "lo0"
-          anchor "throttle/*"
-          anchor name
-        end
+        FreeBSD::PF.load(policy.main_definition, anchor: "") # calls throttle/* too
         FreeBSD::PF.enable
         PfdSvc::Server.new(policy).apply([] of PfdSvc::Forward, [] of PfdSvc::Guest,
           [PfdSvc::Ingress.new("tcp", 8080, 8080, PFD_JAIL, [] of String)], [PfdSvc::Binat.new(PFD_EXTERNAL, PFD_JAIL)])

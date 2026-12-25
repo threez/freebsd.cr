@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   policy's list), typed, bounded by the new policy settings `ingress_ports`,
   `max_ingress`, `binat_externals` and `max_binats`; both are off until the
   policy lists ports or addresses. The main rule set the service writes now also
-  has a `binat-anchor`; `prepare` updates a file an older version wrote.
+  has a `binat-anchor` and calls `throttle/*`, so `Jail::Handle#throttle` works
+  next to the service; `prepare` updates a file an older version wrote.
 - `Services::PF::Policy` `edit_main_conf`: `prepare` adds the missing anchor lines
   to an operator's own `pf.conf` and loads it. Off by default; then the missing
   lines are logged.

@@ -79,6 +79,10 @@ pf.apply(forwards, guests,
 - Both are off (`Denied`) until the policy lists ports or addresses.
 - A `Binat` needs `binat-anchor "<anchor>"` in the main rule set. The service's own file has it (one an
   older version wrote is updated by `prepare`); see `prepare` for an operator's file.
+- `Jail::Handle#throttle` (dummynet pipes for a jail) works next to the service: its main rule set calls
+  `anchor "throttle/*"` before the service's anchor. In an operator's own file add that line by hand, above
+  the service's `anchor` line; neither `edit_main_conf` nor the log messages cover it. Shaping together
+  with a `Binat` is tested on real transfers.
 
 ## Uplink and host protection (options, all off by default)
 

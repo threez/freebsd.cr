@@ -337,8 +337,13 @@ module FreeBSD::Services::PF
       end
     end
 
-    # The main rule set the service writes when there is none: pass loopback
-    # and call the anchor.
+    # Calls the anchors of `FreeBSD::Jail::Handle#throttle` (dummynet pipes per
+    # jail). Before the service's own anchor, whose `quick` rules would end the
+    # evaluation. Without a throttled jail it does nothing.
+    THROTTLE_ANCHORS = "throttle/*"
+
+    # The main rule set the service writes when there is none: pass loopback,
+    # call the throttle anchors and the service's anchor.
     def main_definition : ::FreeBSD::PF::Definition
       name = anchor!
       block_taps = @block_tap_frames
@@ -348,6 +353,7 @@ module FreeBSD::Services::PF
         rdr_anchor name
         binat_anchor name
         pass quick: true, on: "lo0"
+        anchor THROTTLE_ANCHORS
         anchor name
       end
     end
@@ -358,21 +364,22 @@ module FreeBSD::Services::PF
     end
 
     # Every text a main rule set of this service may have: with and without
-    # the reassemble line, the Ethernet rule and the binat anchor (older versions wrote
-    # fewer lines), so a file written by an older version, or with another option, is
+    # the reassemble line, the Ethernet rule and the binat and throttle anchors (older
+    # versions wrote fewer lines), so a file written by an older version, or with another option, is
     # still recognised and then rewritten.
     def main_conf_texts : Array(String)
-      [true, false].flat_map do |binat|
-        [conf_text(true, false, binat), conf_text(false, false, binat), conf_text(true, true, binat), conf_text(false, true, binat)]
+      [true, false].flat_map do |current|
+        [conf_text(true, false, current), conf_text(false, false, current), conf_text(true, true, current), conf_text(false, true, current)]
       end
     end
 
-    private def conf_text(reassemble : Bool, block_taps : Bool, binat : Bool = true) : String
+    private def conf_text(reassemble : Bool, block_taps : Bool, current : Bool = true) : String
       name = anchor!
       options = reassemble ? "set reassemble yes\n" : ""
       options += "ether block in quick on tap\n" if block_taps
-      binat_line = binat ? "binat-anchor \"#{name}\"\n" : ""
-      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\n#{binat_line}anchor \"#{name}\"\n"
+      binat = current ? "binat-anchor \"#{name}\"\n" : ""
+      throttle = current ? "anchor \"#{THROTTLE_ANCHORS}\"\n" : ""
+      "set skip on lo0\n#{options}nat-anchor \"#{name}\"\nrdr-anchor \"#{name}\"\n#{binat}#{throttle}anchor \"#{name}\"\n"
     end
   end
 end

@@ -138,7 +138,7 @@ describe "FreeBSD::Services::PF (paths)" do
 
     it "writes the main rule set text and definition for the anchor" do
       policy = pfp_policy
-      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"throttle/*\"\nanchor \"crpfp\"\n")
       text = policy.main_definition.to_s
       text.should contain("nat-anchor \"crpfp\"")
       text.should contain("rdr-anchor \"crpfp\"")
@@ -151,10 +151,10 @@ describe "FreeBSD::Services::PF (paths)" do
       policy = pfp_policy
       policy.reassemble?.should be_true
       policy.main_conf_text.should contain("set reassemble yes\n")
-      old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n"
+      old = "set skip on lo0\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"throttle/*\"\nanchor \"crpfp\"\n"
       policy.main_conf_texts.first(2).should eq([policy.main_conf_text, old])
       # what versions before the binat anchor wrote
-      policy.main_conf_texts.should contain(old.sub("binat-anchor \"crpfp\"\n", ""))
+      policy.main_conf_texts.should contain(old.sub("binat-anchor \"crpfp\"\n", "").sub("anchor \"throttle/*\"\n", ""))
       plain = pfp_policy(reassemble: false)
       plain.reassemble?.should be_false
       plain.main_conf_text.should eq(old)
@@ -195,7 +195,7 @@ describe "FreeBSD::Services::PF (paths)" do
       off.main_conf_text.should_not contain("ether")
       off.main_definition.to_s.should_not contain("ether")
       on = pfp_policy(block_tap_frames: true)
-      on.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nether block in quick on tap\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"crpfp\"\n")
+      on.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nether block in quick on tap\nnat-anchor \"crpfp\"\nrdr-anchor \"crpfp\"\nbinat-anchor \"crpfp\"\nanchor \"throttle/*\"\nanchor \"crpfp\"\n")
       on.main_definition.to_s.should contain("ether block in quick on tap")
       # a file of any earlier shape is still recognised, so it is rewritten
       [off, on, pfp_policy(reassemble: false), pfp_policy(reassemble: false, block_tap_frames: true)].each do |policy|
@@ -293,6 +293,7 @@ describe "FreeBSD::Services::PF (paths)" do
         ensure
           FreeBSD::PF.flush(anchor, tables: true) rescue nil
           FreeBSD::PF.load(FreeBSD::PF.ruleset { }, anchor: "") rescue nil
+          FreeBSD::PF.skip("lo0", false) rescue nil # the pf.conf had `set skip on lo0`
           FreeBSD::PF.disable unless was_running
           if rc_conf
             File.write("/etc/rc.conf", rc_conf)

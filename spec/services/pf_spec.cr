@@ -91,7 +91,7 @@ describe FreeBSD::Services::PF do
       text.should contain("rdr on em0 inet proto udp from any to (em0) port = 45353 -> 10.77.0.6 port 53")
       text.should contain("block drop in quick on vmswitch from any to (vmswitch)")
       text.should contain("block drop in quick on vmswitch from any to (em0)")
-      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crsvc\"\nrdr-anchor \"crsvc\"\nbinat-anchor \"crsvc\"\nanchor \"crsvc\"\n")
+      policy.main_conf_text.should eq("set skip on lo0\nset reassemble yes\nnat-anchor \"crsvc\"\nrdr-anchor \"crsvc\"\nbinat-anchor \"crsvc\"\nanchor \"throttle/*\"\nanchor \"crsvc\"\n")
     end
   end
 
