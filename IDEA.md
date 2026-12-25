@@ -20,10 +20,9 @@ would pay off. Everything implemented is documented in `README.md` and
 - libprocstat: kernel stacks, advisory locks, kqueue contents.
 
 Smaller things worth a line each: a command runner with typed errors,
-timeout, stdin, an output cap and cancellation; an nmdm(4) console helper
+timeout, stdin, an output cap and cancellation; and an nmdm(4) console helper
 (open the pair, keep a ring buffer, type input, detect a `login:` prompt
-before sending a password); and `pf.conf` anchor management (check or add
-the `nat-anchor` / `rdr-anchor` / `anchor` lines, then `pfctl -f`).
+before sending a password).
 
 ## Services for hosting jails
 
@@ -34,18 +33,9 @@ live specs on FreeBSD). Rendering stays out of the root helpers:
 templates are rendered in an unprivileged process and only the bytes
 cross into `Files`. Nothing here executes a command the client chose in a jail.
 
-New services, roughly smallest first:
-
-| Service | What it does | Policy |
-| --- | --- | --- |
-| ZfsFilesystem | Filesystems, not volumes: clone from a template snapshot, snapshot, set quota, rename into trash, defer-destroy, promote, list, usage | prefix, ownership marker, settable properties (quota and a deleted-at marker only), rename only into the trash prefix |
-
-Done so far: Mount, Switch with epair, Files, Accounts and Jail (see
-`src/freebsd/services/README.md`); the Pkg and PF extensions are done too.
-Still open from the Jail service: an rctl event stream (OOM restarts), now only
-`usage` polling.
-
-Notes:
+All the services planned for this exist (Mount, Switch with epair, Files,
+Accounts, Jail, ZfsFilesystem, and the Pkg and PF extensions; see
+`src/freebsd/services/README.md`). Open:
 
 - The jail daemon's control parts (a proxy config check, pkg bootstrap)
   need either an allow-list of typed commands or a replacement by Pkg,
@@ -66,10 +56,11 @@ Notes:
 
 ## Still open in covered areas
 
-pf Ethernet anchors, `binat-to` on filter rules and ALTQ; ng_ksocket
-`accept` and socket options; watching interface and address changes.
+pf's ALTQ (not in the GENERIC kernel, so it needs a custom kernel to test;
+dummynet covers shaping); ng_ksocket `accept` and socket options; watching interface and address changes.
 
 ## Suggested order
 
 Networking and storage: **lagg and carp** (6), **ipfw** (7), then **GEOM**
-(8) for disks, memory disks and GELI. For jail hosting: ZfsFilesystem next, then the rctl event stream.
+(8) for disks, memory disks and GELI. For jail hosting only the two
+points above are left.
