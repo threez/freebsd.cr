@@ -1,4 +1,5 @@
 require "../spec_helper"
+require "../../src/freebsd/privsep"
 
 private def desc_open?(fd : Int32) : Bool
   LibC.fcntl(fd, LibC::F_GETFD) >= 0
@@ -35,6 +36,18 @@ describe "FreeBSD::Capsicum descriptor audit (SBX-8)" do
       LibC.close(pipe[1])
       File.delete?(path)
     end
+  end
+
+  # A parent can hand over a descriptor and then lower the limit.
+  it_on_capsicum "lists descriptors above a lowered RLIMIT_NOFILE" do
+    pd = FreeBSD::Capsicum.pdfork do
+      LibC.dup2(0, 300)
+      limit = LibC::Rlimit.new(rlim_cur: 100, rlim_max: 100)
+      next 2 if LibPrivsep.setrlimit(8, pointerof(limit)) != 0 # RLIMIT_NOFILE
+      FreeBSD::Capsicum.open_descriptors.any? { |d| d.fd == 300 } ? 0 : 1
+    end
+    pd.wait(5.seconds).try(&.exit_code).should eq(0)
+    pd.close
   end
 
   it_on_capsicum "closes only inheritable, unkept descriptors of the given set" do

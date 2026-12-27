@@ -13,6 +13,8 @@ module FreeBSD::Sysctl
   def self.mib(name : ::String) : Array(Int32)
     {% if flag?(:freebsd) %}
       raise InvalidError.new("name2oid", "empty sysctl name") if name.empty?
+      # The kernel would look up only the part before it.
+      raise InvalidError.new("name2oid", "sysctl name #{name.inspect} contains a NUL byte") if name.byte_index(0_u8)
       buffer = Array(Int32).new(CTL_MAXNAME, 0)
       size = LibC::SizeT.new(CTL_MAXNAME * sizeof(Int32))
       query = StaticArray[0, 3]

@@ -29,6 +29,12 @@ private def with_driver(adhoc : Bool = true, mode : String = "sql", max_rows : I
 end
 
 describe Svc::Driver do
+  it "names the driver (required by crystal-db 0.15)" do
+    with_driver do |db, _env|
+      db.using_connection { |conn| conn.as(Svc::Driver::Connection).driver_name.should eq "freebsd-sqlite" }
+    end
+  end
+
   it "inserts and reads rows with typed columns (sql mode)" do
     with_driver do |db, _env|
       result = db.exec("INSERT INTO notes (body, author) VALUES (?, ?)", "hello", "ann")

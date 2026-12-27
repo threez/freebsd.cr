@@ -1,5 +1,5 @@
 name: freebsd
-version: 15.2.21
+version: 15.2.22
 
 authors:
   - Vincent Landgraf <vincent@landgrafx.de>
@@ -29,4 +29,4 @@ development_dependencies:
   # depend on this API — clients add sqlite3 to their own shard.yml.
   sqlite3:
     github: crystal-lang/crystal-sqlite3
-    version: ~> 0.23.0
+    version: ~> 0.24.0

@@ -25,6 +25,16 @@ FreeBSD::Privsep.service SpecOther do
   rpc ping
 end
 
+FreeBSD::Privsep.service SpecFeed do
+  rpc copy(sink : IO::FileDescriptor, items : Array(Int32))
+  event copied(sink : IO::FileDescriptor, items : Array(Int32))
+end
+
+class SpecFeedHandler < SpecFeed::Handler
+  def copy(sink : IO::FileDescriptor, items : Array(Int32)) : Nil
+  end
+end
+
 class SpecKMSHandler < SpecKMS::Handler
   def sign(key_id : String, data : Bytes) : Bytes
     raise SpecKMS::KeyNotFound.new(key_id: key_id) unless key_id == "k1"
@@ -180,6 +190,20 @@ describe "FreeBSD::Privsep.service" do
       other = SpecOther::Client.new(FreeBSD::Privsep::Edge.new(a, peer: "kms", local: "main").start)
       expect_raises(FreeBSD::Privsep::PeerGoneError) { other.ping }
       traps.next.reason.should contain("serves API")
+    end
+  end
+
+  it_on_capsicum "does not leak the descriptor copy when an argument cannot be encoded" do
+    with_trap_capture do |_traps|
+      client, _server = seqpacket_pair
+      feed = SpecFeed::Client.new(FreeBSD::Privsep::Edge.new(client, peer: "server", local: "client"))
+      sink = File.open("/dev/null", "w")
+      items = Array(Int32).new(FreeBSD::Privsep::Codec::MAX_ITEMS + 1, 0)
+      before = FreeBSD::Capsicum.open_descriptors.size
+      3.times { expect_raises(ArgumentError) { feed.copy(sink, items) } }
+      3.times { expect_raises(ArgumentError) { SpecFeedHandler.new.emit_copied(sink, items) } }
+      FreeBSD::Capsicum.open_descriptors.size.should eq(before)
+      sink.close
     end
   end
 

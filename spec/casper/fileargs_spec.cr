@@ -22,6 +22,16 @@ describe FreeBSD::Casper::Service::FileArgs do
     end
   end
 
+  it_on_capsicum "routes File.exists? for a declared path under sandbox" do
+    in_sandbox_child do
+      FreeBSD::Casper.install_fileargs!(["/etc/hosts"],
+        fa_flags: FreeBSD::Casper::Service::FileArgs::OPEN | FreeBSD::Casper::Service::FileArgs::LSTAT)
+      FreeBSD::Capsicum.sandbox!
+      File.exists?("/etc/hosts").should be_true
+      File.exists?("/etc/passwd").should be_false
+    end
+  end
+
   it_on_capsicum "realpath resolves a declared path under sandbox" do
     in_sandbox_child do
       fa = FreeBSD::Casper::Service::FileArgs.create(["/etc/hosts"],

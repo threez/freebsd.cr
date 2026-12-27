@@ -13,6 +13,10 @@ class FreeBSD::Privsep::Edge
   end
 end
 
+private record BigReply, value : String do
+  include FreeBSD::Privsep::Fields
+end
+
 # Raw dispatcher with knobs for the paths a well-behaved service never takes.
 private class Hooked < Dispatcher
   getter opened = 0
@@ -32,6 +36,7 @@ private class Hooked < Dispatcher
   def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : Outcome
     case op
     when "slow"         then sleep 100.milliseconds
+    when "big"          then return Outcome.new(FrameKind::Reply, Codec.encode(BigReply.new("x" * 8000)))
     when "no_message"   then raise ProtocolError.new
     when "budget"       then raise BudgetError.new
     when "descriptors"  then fds.each { |handle| LibC.close(handle) }
@@ -301,6 +306,19 @@ describe FreeBSD::Privsep::Edge do
     end
   end
 
+  describe "oversized replies" do
+    it_on_capsicum "answers with an error instead of leaving the caller waiting" do
+      with_trap_capture do |traps|
+        client, _server = edge_pair(server_limits: Limits.new(max_frame: 4096))
+        reply = call(client, "big", timeout: 1.second)
+        reply.kind.should eq(FrameKind::Error)
+        Codec.decode(reply.payload, ErrorPayload).code.should eq(0)
+        call(client, "ok").kind.should eq(FrameKind::Reply)
+        traps.none?.should be_true
+      end
+    end
+  end
+
   describe "late replies" do
     it_on_capsicum "drops late replies without trapping" do
       with_trap_capture do |traps|
@@ -310,6 +328,28 @@ describe FreeBSD::Privsep::Edge do
         call(client, "ok").kind.should eq(FrameKind::Reply)
         client.late_ids_size.should be <= 4
         traps.none?.should be_true
+      end
+    end
+
+    it_on_capsicum "does not trip the peer's in-flight guard with calls that timed out" do
+      with_trap_capture do |traps|
+        limits = Limits.new(max_in_flight: 2)
+        client, _server = edge_pair(server_limits: limits, client_limits: limits)
+        # The peer still serves the first two when the others are issued.
+        5.times { expect_raises(TimeoutError) { call(client, "slow", timeout: 5.milliseconds) } }
+        traps.none?.should be_true
+        call(client, "ok").kind.should eq(FrameKind::Reply)
+        client.closed?.should be_false
+      end
+    end
+
+    it_on_capsicum "fails a call that waits for a slot when the edge closes" do
+      with_trap_capture do |_traps|
+        _peer, client = raw_client(limits: Limits.new(max_in_flight: 1))
+        sleep 20.milliseconds
+        expect_raises(TimeoutError) { call(client, "ok", timeout: 5.milliseconds) }
+        spawn { sleep 20.milliseconds; client.close }
+        expect_raises(PeerGoneError) { call(client, "ok", timeout: 2.seconds) }
       end
     end
 

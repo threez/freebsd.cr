@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.2.22] - 2026-12-27
+
+### Fixed
+
+- privsep: a call that timed out gave its slot back while the peer was still
+  serving it, so an honest client could exceed the peer's `max_in_flight` and
+  be trapped. The slot is now held until the late reply arrives; further calls
+  wait for it and raise `TimeoutError` at their own timeout.
+- privsep: a handler result larger than `max_frame` ended the serving fiber with
+  an unhandled exception and left the caller waiting for its timeout. The caller
+  now gets a `RemoteError` at once.
+- privsep: generated client methods and `emit_*` leaked the copies of their
+  descriptor arguments when another argument could not be encoded.
+- `Capsicum.open_descriptors` (and with it `close_inherited` and the snapshot of
+  `Sandbox.define`) missed descriptors above a lowered `RLIMIT_NOFILE`. It also
+  called `fcntl(2)` with a command that is `F_GETLK` on FreeBSD, without its
+  argument.
+- `Users`: an empty change or expire field in master.passwd(5), which means 0,
+  made the whole database unreadable (`InvalidError`).
+- `Sysctl` refuses a name with a NUL byte; the kernel looked up only the part
+  before it, so `"kern.ostype\0x"` answered for `kern.ostype`.
+- `SafeFS`: with `owner:`, a directory whose owner or mode could not be set was
+  left behind with the wrong owner and no error. It now raises, and the new
+  directory is removed.
+- `AtomicFile.write_if_changed` with a `mode` left a file that already held the
+  content with its old mode, for example a key readable by everybody.
+- `casper/fileargs`: `File.exists?` was not routed to the service (Crystal calls
+  the replaced method with `follow_symlinks:`), so in capability mode a declared
+  file did not exist.
+- `services/sqlite/db`: the `freebsd-sqlite` driver did not compile with
+  crystal-db 0.15 (and so with crystal-sqlite3 0.24).
+
 ## [15.2.21] - 2026-12-25
 
 ### Added

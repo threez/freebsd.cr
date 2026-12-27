@@ -9,6 +9,11 @@ module FreeBSD::Privsep
   class ProtocolError < Error
   end
 
+  # :nodoc:
+  # A message larger than the sender's `Limits#max_frame`; nothing was sent.
+  class FrameTooLargeError < Error
+  end
+
   # Raised on the calling side when the remote handler raised.
   #
   # Errors declared in a service with `error Name, fields…` are re-raised as

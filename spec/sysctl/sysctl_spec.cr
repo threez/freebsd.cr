@@ -108,6 +108,7 @@ describe FreeBSD::Sysctl do
     expect_raises(S::InvalidError, /not an integer/) { S.get_i64("kern.ostype") }
     expect_raises(S::InvalidError, /not a string/) { S.get_string("hw.ncpu") }
     expect_raises(S::InvalidError, /empty/) { S.mib("") }
+    expect_raises(S::InvalidError, /NUL/) { S.mib("kern.ostype\0junk") }
     # Checked before anything is written, so no root needed.
     expect_raises(S::InvalidError, /read-only/) { S.set("kern.ostype", "Linux") }
     expect_raises(S::InvalidError, /node/) { S.set("kern.ipc", 1) }

@@ -246,6 +246,7 @@ module FreeBSD::Privsep
         raise gone_error("edge to #{@peer} is closed") if @closed
         wait_ready(deadline)
         acquire_slot(deadline)
+        late = false
         begin
           @bucket.try &.take
           raise gone_error("edge to #{@peer} is closed") if @closed
@@ -264,12 +265,18 @@ module FreeBSD::Privsep
           when frame = reply.receive?
             frame || raise gone_error("edge to #{@peer} closed while waiting for reply")
           when timeout(remaining(deadline))
-            @pending.delete(id)
-            remember_late(id)
+            unless @pending.delete(id)
+              # Answered (or closed) while the timeout fired.
+              return reply.receive? || raise gone_error("edge to #{@peer} closed while waiting for reply")
+            end
+            # The peer still serves the call: keep its slot until the late
+            # reply arrives, or the next calls exceed the peer's in-flight limit.
+            late = true
+            @late_ids << id
             raise TimeoutError.new("call #{op} to #{@peer} timed out after #{timeout}")
           end
         ensure
-          @slots.receive?
+          @slots.receive? unless late
         end
       ensure
         fds.each { |handle| LibC.close(handle) }
@@ -315,7 +322,8 @@ module FreeBSD::Privsep
     end
 
     # Request ids that timed out locally; their late replies are dropped
-    # instead of trapping. Bounded so a flood of timeouts cannot grow it.
+    # instead of trapping. Each holds its call slot, so there are at most
+    # `max_in_flight`.
     @late_ids = Deque(UInt32).new
 
     # `PeerRestartingError` while the peer is a `restart:` process that is
@@ -339,6 +347,10 @@ module FreeBSD::Privsep
       when @slots.send(nil)
       when timeout(remaining(deadline))
         raise TimeoutError.new("no free call slot to #{@peer} (max_in_flight #{@limits.max_in_flight})")
+      end
+      if @closed
+        @slots.receive? # hand it on to the next waiting call
+        raise gone_error("edge to #{@peer} is closed")
       end
     end
 
@@ -429,7 +441,13 @@ module FreeBSD::Privsep
           if @unsent > 2 * @limits.max_in_flight
             raise BudgetError.new("peer does not read replies (#{@unsent} unsent, max_in_flight #{@limits.max_in_flight})")
           end
-          @wire.send(outcome.kind, frame.id, frame.op, outcome.payload, outcome.fds, outcome.fd_names) unless @closed
+          begin
+            @wire.send(outcome.kind, frame.id, frame.op, outcome.payload, outcome.fds, outcome.fd_names) unless @closed
+          rescue ex : FrameTooLargeError
+            # Nothing was written. Answer, or the caller waits for its timeout.
+            error = Codec.encode(ErrorPayload.new(code: 0_u32, remote_class: ex.class.name, message: "reply too large", fields: nil))
+            @wire.send(FrameKind::Error, frame.id, frame.op, error)
+          end
         ensure
           @unsent -= 1
           outcome.fds.each { |handle| LibC.close(handle) }
@@ -454,18 +472,10 @@ module FreeBSD::Privsep
       elsif idx = @late_ids.index(frame.id)
         # The caller gave up on this id (timeout); drop the late answer.
         @late_ids.delete_at(idx)
+        @slots.receive?
         frame.close_fds
       else
         violation!(frame, "#{frame.kind} for unknown request id #{frame.id}")
-      end
-    end
-
-    # Remember a request id that timed out, bounded so a flood of timeouts
-    # cannot grow it (a reply to a forgotten id is a violation).
-    private def remember_late(id : UInt32) : Nil
-      @late_ids << id
-      while @late_ids.size > @limits.max_in_flight * 4
-        @late_ids.shift
       end
     end
 
@@ -532,6 +542,9 @@ module FreeBSD::Privsep
       @wire.close
       @pending.each_value(&.close)
       @pending.clear
+      while @late_ids.shift?
+        @slots.receive?
+      end
       @ready.close
       @dispatcher.try &.detach(self)
       @close_handlers.each do |handler|

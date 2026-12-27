@@ -1,3 +1,7 @@
+{% if flag?(:freebsd) || flag?(:dragonfly) %}
+  require "c/sysctl"
+{% end %}
+
 module FreeBSD::Capsicum
   # One open file descriptor of the current process, as reported by
   # `Capsicum.open_descriptors`.
@@ -36,7 +40,6 @@ module FreeBSD::Capsicum
 
   {% if flag?(:freebsd) || flag?(:dragonfly) %}
     private F_GETFD_CMD  =    1
-    private F_MAXFD_CMD  =   11
     private F_KINFO_CMD  =   22
     private KINFO_SIZE   = 1392
     private KINFO_PATH   =  368
@@ -73,12 +76,14 @@ module FreeBSD::Capsicum
       end
     end
 
-    # Highest descriptor number worth probing: `F_MAXFD` (highest in use),
-    # falling back to the descriptor table size.
-    private def self.max_fd : Int32
-      m = LibC.fcntl(0, F_MAXFD_CMD)
-      return m if m >= 0
-      Math.min(LibC.sysconf(SC_OPEN_MAX_).to_i64, (1 << 20).to_i64).to_i32 - 1
+    # Number of open descriptors (sysctl `kern.proc.nfds`, allowed in
+    # capability mode), or nil. FreeBSD has no `F_MAXFD`, and the descriptor
+    # limit says nothing about those opened before it was lowered.
+    private def self.fd_count : Int32?
+      mib = StaticArray[1, 14, 43, 0] # CTL_KERN, KERN_PROC, KERN_PROC_NFDS, own process
+      count = 0
+      size = LibC::SizeT.new(sizeof(Int32))
+      count if LibC.sysctl(mib.to_unsafe, 4, pointerof(count).as(Void*), pointerof(size), nil, 0) == 0
     end
   {% end %}
 
@@ -90,9 +95,12 @@ module FreeBSD::Capsicum
   def self.open_descriptors : Array(Descriptor)
     result = [] of Descriptor
     {% if flag?(:freebsd) || flag?(:dragonfly) %}
-      top = max_fd
+      count = fd_count
+      top = (1 << 20) - 1
+      top = Math.min(LibC.sysconf(SC_OPEN_MAX_).to_i64 - 1, top.to_i64).to_i32 unless count
       buf = Bytes.new(KINFO_SIZE)
       (0..top).each do |fd|
+        break if count && result.size >= count
         flags = LibC.fcntl(fd, F_GETFD_CMD)
         next if flags < 0
         stat = uninitialized LibC::Stat

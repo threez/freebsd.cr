@@ -51,7 +51,7 @@ require "../fileargs"
       end
     end
 
-    def self.exists?(path)
+    def self.exists?(path, *, follow_symlinks = true)
       if (fa = FreeBSD::Casper.fileargs?) && fa.declared?(path)
         !fa.lstat(path).nil?
       else

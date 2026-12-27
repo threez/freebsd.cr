@@ -54,7 +54,9 @@ module FreeBSD::Users
       value
     end
 
+    # An empty field means 0, as for passwd(5).
     private def self.time(text : String, file : String, number : Int32, line : String) : Int64
+      return 0_i64 if text.empty?
       text.to_i64? || raise bad(file, number, line, "bad time #{text.inspect}")
     end
 

@@ -123,6 +123,11 @@ module FreeBSD::Services::Sqlite
         @mode.named?
       end
 
+      # The registered name (abstract in crystal-db since 0.15).
+      def driver_name : String
+        "freebsd-sqlite"
+      end
+
       def build_prepared_statement(query) : ::DB::Statement
         Statement.new(self, query)
       end
