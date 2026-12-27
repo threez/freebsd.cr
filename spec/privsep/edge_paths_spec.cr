@@ -313,6 +313,28 @@ describe FreeBSD::Privsep::Edge do
       end
     end
 
+    it_on_capsicum "does not trip the peer's in-flight guard with calls that timed out" do
+      with_trap_capture do |traps|
+        limits = Limits.new(max_in_flight: 2)
+        client, _server = edge_pair(server_limits: limits, client_limits: limits)
+        # The peer still serves the first two when the others are issued.
+        5.times { expect_raises(TimeoutError) { call(client, "slow", timeout: 5.milliseconds) } }
+        traps.none?.should be_true
+        call(client, "ok").kind.should eq(FrameKind::Reply)
+        client.closed?.should be_false
+      end
+    end
+
+    it_on_capsicum "fails a call that waits for a slot when the edge closes" do
+      with_trap_capture do |_traps|
+        _peer, client = raw_client(limits: Limits.new(max_in_flight: 1))
+        sleep 20.milliseconds
+        expect_raises(TimeoutError) { call(client, "ok", timeout: 5.milliseconds) }
+        spawn { sleep 20.milliseconds; client.close }
+        expect_raises(PeerGoneError) { call(client, "ok", timeout: 2.seconds) }
+      end
+    end
+
     it_on_capsicum "bounds the remembered ids even when the peer never replies" do
       with_trap_capture do |_traps|
         _peer, client = raw_client(limits: Limits.new(max_in_flight: 1))
