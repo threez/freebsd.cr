@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - privsep: a handler result larger than `max_frame` ended the serving fiber with
   an unhandled exception and left the caller waiting for its timeout. The caller
   now gets a `RemoteError` at once.
+- privsep: generated client methods and `emit_*` leaked the copies of their
+  descriptor arguments when another argument could not be encoded.
 
 ## [15.2.21] - 2026-12-25
 

@@ -280,12 +280,12 @@ module FreeBSD::Privsep
           {% data_params = params.reject { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
           {% fd_params = params.select { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
           def {{ mname }}({% for p in params %}{{ p.var }} : {{ p.type }}, {% end %}) : {{ returns || Nil }}
+            __req = Rpc{{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
+            __payload = ::FreeBSD::Privsep::Codec.encode(__req) # may raise: before the dups
             __fds = [] of Int32
             {% for p in fd_params %}
               __fds << ::FreeBSD::Privsep.dup_fd({{ p.var }}.fd)
             {% end %}
-            __req = Rpc{{ mname.camelcase }}Request.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})
-            __payload = ::FreeBSD::Privsep::Codec.encode(__req)
             __frame = begin
               @edge.call({{ mname.stringify }}, __payload, __fds,
                 {% if rpc[4] %}{{ rpc[4] }}{% else %}nil{% end %},
@@ -410,8 +410,8 @@ module FreeBSD::Privsep
           {% fd_params = ev[1].select { |param| param.type.stringify.ends_with?("IO::FileDescriptor") } %}
           # Send the `{{ ev[0] }}` event to every connected client.
           def emit_{{ ev[0] }}({% for p in ev[1] %}{{ p.var }} : {{ p.type }}, {% end %}) : Nil
+            __payload = ::FreeBSD::Privsep::Codec.encode(Rpc{{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %})) # may raise: before the dups
             __fds = [{% for p in fd_params %}::FreeBSD::Privsep.dup_fd({{ p.var }}.fd), {% end %}] of Int32
-            __payload = ::FreeBSD::Privsep::Codec.encode(Rpc{{ ev[0].camelcase }}Event.new({% for p in data_params %}{{ p.var }}: {{ p.var }}, {% end %}))
             begin
               broadcast({{ ev[0].stringify }}, __payload, __fds,
                 [{% for p in fd_params %}{{ p.var.stringify }}, {% end %}] of String)
