@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [15.2.22] - 2026-12-27
+
 ### Fixed
 
 - privsep: a call that timed out gave its slot back while the peer was still
