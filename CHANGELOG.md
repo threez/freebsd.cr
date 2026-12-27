@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   argument.
 - `Users`: an empty change or expire field in master.passwd(5), which means 0,
   made the whole database unreadable (`InvalidError`).
+- `Sysctl` refuses a name with a NUL byte; the kernel looked up only the part
+  before it, so `"kern.ostype\0x"` answered for `kern.ostype`.
 
 ## [15.2.21] - 2026-12-25
 
