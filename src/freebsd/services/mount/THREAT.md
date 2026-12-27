@@ -14,6 +14,7 @@ The client is a less trusted process (a jail manager) that asks a root process t
 - The source and the target are walked from `/` with `SafeFS` (no symlink in any component), and every directory above them must be owned by root and not writable by group or others. That narrows the window between the check and nmount(2) to changes only root can make.
 - Mounts are made `nosuid` (optionally `noexec`) and `nocover`: never on top of another mount, so a mount cannot hide or replace an existing one, and a repeated identical request is recognised instead of stacked.
 - Ownership is derived from the live mount table (type, target prefix, nullfs source prefix), so `unmount` and `unmount_all` cannot touch a host mount, and a service restart loses nothing.
+- The linuxulator's devfs is mounted with ruleset 4 (`devfsrules_jail`), plus `shm`. The kernel applies the ruleset of a jail only to a devfs mounted from inside it, so without this root in the jail could read and write the host's disks and memory. When ruleset 4 has no rules, `linux` fails instead of mounting an unfiltered devfs.
 - `unmount` never forces; a busy mount is reported as `Busy`.
 - `max_mounts` bounds the owned mounts, counted from the live table under the service's lock.
 - Failures log their details; the client only sees `Failed(operation)`. Every request is serialised by one lock.

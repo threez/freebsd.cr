@@ -31,7 +31,7 @@ end
     begin
       yield base
     ensure
-      FreeBSD::Services::Mount::Server.new(MtSvc::Policy.new(target_prefixes: ["#{base}/jails"], types: ALL_TYPES)).unmount_all("#{base}/jails") rescue nil
+      FreeBSD::Services::Mount::Server.new(MtSvc::Policy.new(source_prefixes: ["#{base}/src"], target_prefixes: ["#{base}/jails"], types: ALL_TYPES)).unmount_all("#{base}/jails") rescue nil
       FileUtils.rm_rf(base)
     end
   end
@@ -182,6 +182,26 @@ describe FreeBSD::Services::Mount do
           client.mounts(root).map(&.type).sort!.should eq(%w[devfs fdescfs linprocfs linsysfs tmpfs])
           client.unmount_all(root).should eq(5)
           client.mounts(root).should be_empty
+        end
+      end
+    end
+
+    it "hides the host's devices in the linuxulator's /dev" do
+      next unless LibC.getuid == 0
+      with_mount_tree do |base|
+        with_trap_capture do |_traps|
+          client = mount_client(tree_policy(base))
+          root = "#{base}/jails/web"
+          begin
+            client.linux(root)
+          rescue MtApi::Failed
+            next # the linuxulator filesystems are not available on this host
+          end
+          nodes = Dir.children("#{root}/compat/linux/dev")
+          (nodes & %w[mem kmem io pci pf bpf geom.ctl mdctl]).should be_empty
+          (%w[null zero random fd shm] - nodes).should be_empty
+          FreeBSD::Mount.find("#{root}/compat/linux/dev/shm").not_nil!.type.should eq("tmpfs")
+          client.unmount_all(root).should eq(5)
         end
       end
     end
