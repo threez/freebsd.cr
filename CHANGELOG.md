@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `casper/fileargs`: `File.exists?` was not routed to the service (Crystal calls
   the replaced method with `follow_symlinks:`), so in capability mode a declared
   file did not exist.
+- `services/sqlite/db`: the `freebsd-sqlite` driver did not compile with
+  crystal-db 0.15 (and so with crystal-sqlite3 0.24).
 
 ## [15.2.21] - 2026-12-25
 
