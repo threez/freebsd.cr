@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   serving it, so an honest client could exceed the peer's `max_in_flight` and
   be trapped. The slot is now held until the late reply arrives; further calls
   wait for it and raise `TimeoutError` at their own timeout.
+- privsep: a handler result larger than `max_frame` ended the serving fiber with
+  an unhandled exception and left the caller waiting for its timeout. The caller
+  now gets a `RemoteError` at once.
 
 ## [15.2.21] - 2026-12-25
 

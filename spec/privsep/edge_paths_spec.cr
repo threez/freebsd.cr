@@ -13,6 +13,10 @@ class FreeBSD::Privsep::Edge
   end
 end
 
+private record BigReply, value : String do
+  include FreeBSD::Privsep::Fields
+end
+
 # Raw dispatcher with knobs for the paths a well-behaved service never takes.
 private class Hooked < Dispatcher
   getter opened = 0
@@ -32,6 +36,7 @@ private class Hooked < Dispatcher
   def dispatch(op : String, payload : Bytes, fds : Array(Int32)) : Outcome
     case op
     when "slow"         then sleep 100.milliseconds
+    when "big"          then return Outcome.new(FrameKind::Reply, Codec.encode(BigReply.new("x" * 8000)))
     when "no_message"   then raise ProtocolError.new
     when "budget"       then raise BudgetError.new
     when "descriptors"  then fds.each { |handle| LibC.close(handle) }
@@ -296,6 +301,19 @@ describe FreeBSD::Privsep::Edge do
         expect_raises(PeerGoneError, /trapped: bad reply/) { edge.protocol_violation!("bad reply") }
         traps.next.reason.should eq("bad reply")
         expect_raises(PeerGoneError) { edge.protocol_violation!("again") } # edge already closed: no second trap
+        traps.none?.should be_true
+      end
+    end
+  end
+
+  describe "oversized replies" do
+    it_on_capsicum "answers with an error instead of leaving the caller waiting" do
+      with_trap_capture do |traps|
+        client, _server = edge_pair(server_limits: Limits.new(max_frame: 4096))
+        reply = call(client, "big", timeout: 1.second)
+        reply.kind.should eq(FrameKind::Error)
+        Codec.decode(reply.payload, ErrorPayload).code.should eq(0)
+        call(client, "ok").kind.should eq(FrameKind::Reply)
         traps.none?.should be_true
       end
     end

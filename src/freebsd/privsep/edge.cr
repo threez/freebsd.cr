@@ -441,7 +441,13 @@ module FreeBSD::Privsep
           if @unsent > 2 * @limits.max_in_flight
             raise BudgetError.new("peer does not read replies (#{@unsent} unsent, max_in_flight #{@limits.max_in_flight})")
           end
-          @wire.send(outcome.kind, frame.id, frame.op, outcome.payload, outcome.fds, outcome.fd_names) unless @closed
+          begin
+            @wire.send(outcome.kind, frame.id, frame.op, outcome.payload, outcome.fds, outcome.fd_names) unless @closed
+          rescue ex : FrameTooLargeError
+            # Nothing was written. Answer, or the caller waits for its timeout.
+            error = Codec.encode(ErrorPayload.new(code: 0_u32, remote_class: ex.class.name, message: "reply too large", fields: nil))
+            @wire.send(FrameKind::Error, frame.id, frame.op, error)
+          end
         ensure
           @unsent -= 1
           outcome.fds.each { |handle| LibC.close(handle) }

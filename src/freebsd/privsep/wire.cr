@@ -209,7 +209,7 @@ module FreeBSD::Privsep
 
     private def transmit(msg : Bytes, fds : Array(Int32)) : Nil
       if msg.size > @max_frame
-        raise Error.new("message of #{msg.size} bytes exceeds max_frame #{@max_frame}")
+        raise FrameTooLargeError.new("message of #{msg.size} bytes exceeds max_frame #{@max_frame}")
       end
       @wmutex.synchronize do
         send_bytes(msg, Bytes.empty)
