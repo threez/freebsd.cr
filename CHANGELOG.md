@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Sandbox.define`) missed descriptors above a lowered `RLIMIT_NOFILE`. It also
   called `fcntl(2)` with a command that is `F_GETLK` on FreeBSD, without its
   argument.
+- `Users`: an empty change or expire field in master.passwd(5), which means 0,
+  made the whole database unreadable (`InvalidError`).
 
 ## [15.2.21] - 2026-12-25
 

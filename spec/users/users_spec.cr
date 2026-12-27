@@ -16,6 +16,12 @@ describe "FreeBSD::Users::Parser" do
     root.full_name.should eq("Charlie &")
   end
 
+  it "reads empty change and expire fields as 0, like passwd(5)" do
+    user = U::Parser.master("a:*:1:1:::::/:/bin/sh\n").first
+    user.change.should eq(0)
+    user.expire.should eq(0)
+  end
+
   it "parses passwd(5) and group(5)" do
     U::Parser.passwd("a:*:10:20:Al,x:/home/a:/bin/sh\n").first.should eq(
       U::User.new("a", "*", 10, 20, "", 0, 0, "Al,x", "/home/a", "/bin/sh"))
