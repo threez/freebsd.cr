@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   now gets a `RemoteError` at once.
 - privsep: generated client methods and `emit_*` leaked the copies of their
   descriptor arguments when another argument could not be encoded.
+- `Capsicum.open_descriptors` (and with it `close_inherited` and the snapshot of
+  `Sandbox.define`) missed descriptors above a lowered `RLIMIT_NOFILE`. It also
+  called `fcntl(2)` with a command that is `F_GETLK` on FreeBSD, without its
+  argument.
 
 ## [15.2.21] - 2026-12-25
 
