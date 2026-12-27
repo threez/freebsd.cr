@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   directory is removed.
 - `AtomicFile.write_if_changed` with a `mode` left a file that already held the
   content with its old mode, for example a key readable by everybody.
+- `casper/fileargs`: `File.exists?` was not routed to the service (Crystal calls
+  the replaced method with `follow_symlinks:`), so in capability mode a declared
+  file did not exist.
 
 ## [15.2.21] - 2026-12-25
 
