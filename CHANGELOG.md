@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- services/mount: `linux` mounted an unfiltered devfs in the jail, so root in the
+  jail could read and write the disks and the memory of the host. It is now
+  mounted with devfs ruleset 4 (`devfsrules_jail`) plus `shm`; when the host has
+  not loaded that ruleset, `linux` fails. **Unmount and mount again what an earlier
+  version mounted** (`unmount_all`, then `linux`); it stays unfiltered otherwise.
+
 ## [15.2.22] - 2026-12-27
 
 ### Fixed

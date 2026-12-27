@@ -1,5 +1,6 @@
 require "./api"
 require "./policy"
+require "../../devfs"
 require "../../mount"
 require "../../safe_fs"
 
@@ -60,7 +61,7 @@ module FreeBSD::Services::Mount
               next
             end
             check_limit
-            harden(linux_spec(type, target)).mount
+            type == "devfs" ? mount_devfs(target) : harden(linux_spec(type, target)).mount
             mounted += 1
           end
         end
@@ -103,10 +104,28 @@ module FreeBSD::Services::Mount
 
     private def linux_spec(type : String, target : String) : ::FreeBSD::Mount::Spec
       case type
-      when "devfs"   then ::FreeBSD::Mount::Spec.devfs(target)
       when "fdescfs" then ::FreeBSD::Mount::Spec.fdescfs(target).option("linrdlnk")
       when "tmpfs"   then ::FreeBSD::Mount::Spec.tmpfs(target, size: @policy.shm_size, mode: 0o1777)
       else                ::FreeBSD::Mount::Spec.new(type, target, type)
+      end
+    end
+
+    # The kernel does not filter a devfs that the host mounts below a jail:
+    # without a ruleset, root in the jail can use every device of the host.
+    # `Policy::DEVFS_RULESET` hides all but the harmless ones, and also `shm`,
+    # which the tmpfs is mounted on.
+    private def mount_devfs(target : String) : Nil
+      # A ruleset without rules hides nothing.
+      if ::FreeBSD::Devfs.ruleset(Policy::DEVFS_RULESET).rules.empty?
+        STDERR.puts "mount service: devfs ruleset #{Policy::DEVFS_RULESET} is not loaded (service devfs start)"
+        raise Api::Failed.new(operation: "devfs ruleset")
+      end
+      harden(::FreeBSD::Mount::Spec.devfs(target, ruleset: Policy::DEVFS_RULESET)).mount
+      begin
+        ::FreeBSD::Devfs.apply(::FreeBSD::Devfs::Rule.new("shm", unhide: true), to: target)
+      rescue ex
+        ::FreeBSD::Mount.unmount(target)
+        raise ex
       end
     end
 

@@ -19,6 +19,10 @@ module FreeBSD::Services::Mount
     # Filesystem types the service can mount at all.
     KNOWN_TYPES = ["nullfs"] + LINUX_TYPES
 
+    # The devfs ruleset of the linuxulator's `/dev`: `devfsrules_jail` of
+    # /etc/defaults/devfs.rules, which jail(8) uses as well.
+    DEVFS_RULESET = 4
+
     PATH_CHARS  = /\A[A-Za-z0-9._+@=,:-]+\z/
     MAX_PATH    = 1024
     LINUX_ROOT  = "compat/linux"
