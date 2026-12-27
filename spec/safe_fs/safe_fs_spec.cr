@@ -173,6 +173,16 @@ describe FreeBSD::SafeFS do
   end
 end
 
+describe "FreeBSD::SafeFS.mkdir_p owner" do
+  it "raises when the owner cannot be set instead of leaving the wrong one" do
+    pending!("needs an unprivileged user") if LibC.getuid == 0
+    with_dirs do |root, _|
+      expect_raises(S::Error, /fchown/) { S.mkdir_p(root, "a", owner: {0, 0}) }
+      Dir.exists?(File.join(root, "a")).should be_false
+    end
+  end
+end
+
 describe FreeBSD::AtomicFile do
   it "refuses a symlink at the target and leaves the target alone" do
     with_dirs do |_, outside|

@@ -164,17 +164,26 @@ module FreeBSD::SafeFS
   # mkdirat(2), then the mode and owner through a descriptor (mkdir applies
   # the umask). Closes *dir* and raises when the directory cannot be made.
   private def self.make_dir(dir : Int32, part : String, flags : Int32, mode : Int32, owner : {Int, Int}?) : Nil
-    if LibSafeFS.mkdirat(dir, part, mode.to_u16) != 0 && !Errno.value.eexist?
+    made = LibSafeFS.mkdirat(dir, part, mode.to_u16) == 0
+    if !made && !Errno.value.eexist?
       failure = error("mkdir #{part}")
       LibC.close(dir)
       raise failure
     end
     return unless owner
     fresh = LibSafeFS.openat(dir, part, flags)
-    return if fresh < 0
-    LibC.fchown(fresh, owner[0].to_u32, owner[1].to_u32)
-    LibC.fchmod(fresh, LibC::ModeT.new(mode))
-    LibC.close(fresh)
+    failure = if fresh < 0
+                error("open directory #{part}")
+              elsif LibC.fchown(fresh, owner[0].to_u32, owner[1].to_u32) != 0
+                error("fchown #{part}")
+              elsif LibC.fchmod(fresh, LibC::ModeT.new(mode)) != 0
+                error("fchmod #{part}")
+              end
+    LibC.close(fresh) if fresh >= 0
+    return unless failure
+    LibSafeFS.unlinkat(dir, part, AT_REMOVEDIR) if made
+    LibC.close(dir)
+    raise failure
   end
 
   # Yields a descriptor for the directory that contains *path* and the name
