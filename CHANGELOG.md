@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `SafeFS`: with `owner:`, a directory whose owner or mode could not be set was
   left behind with the wrong owner and no error. It now raises, and the new
   directory is removed.
+- `AtomicFile.write_if_changed` with a `mode` left a file that already held the
+  content with its old mode, for example a key readable by everybody.
 
 ## [15.2.21] - 2026-12-25
 

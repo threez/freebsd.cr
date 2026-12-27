@@ -38,10 +38,12 @@ require "./safe_fs"
 # change and write: the last one wins. Serialize them yourself (a lock on a
 # file you own), as sysrc(8) does not either.
 module FreeBSD::AtomicFile
-  # Writes *content* to *path* unless it already holds exactly that. Returns
+  # Writes *content* to *path* unless it already holds exactly that (and has
+  # *mode*, when given). Returns
   # true when the file was (re)written. A new file gets *mode* (default 0644;
   # an existing file keeps its own unless *mode* is given). *owner* is
   # `{uid, gid}` for a new file; an existing one keeps its owner.
+  # ameba:disable Metrics/CyclomaticComplexity
   def self.write_if_changed(path : String, content : String, mode : (Int32 | File::Permissions)? = nil, *,
                             root : String? = nil, owner : {Int, Int}? = nil,
                             follow_symlinks : Bool = false, create_parents : Bool = false, sync : Bool = true) : Bool
@@ -62,7 +64,7 @@ module FreeBSD::AtomicFile
         raise SafeFS::NotRegularError.new("#{path.inspect} is not a regular file") unless SafeFS.regular?(existing)
         if existing.st_size == content.bytesize
           current = SafeFS.read_file(root, path, max: content.bytesize + 1)
-          next false if current == content
+          next false if current == content && (requested.nil? || (existing.st_mode & 0o7777) == requested)
         end
       end
       perm = requested || (existing ? (existing.st_mode & 0o7777).to_i32 : 0o644)

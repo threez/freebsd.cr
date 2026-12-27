@@ -262,4 +262,15 @@ describe FreeBSD::AtomicFile do
       File.info(other).permissions.value.should eq(0o644)
     end
   end
+
+  it "applies a requested mode to a file that already holds the content" do
+    with_dirs do |root, _|
+      path = File.join(root, "secret.key")
+      File.write(path, "k", perm: 0o644)
+      A.write_if_changed(path, "k").should be_false
+      A.write_if_changed(path, "k", 0o600).should be_true
+      File.info(path).permissions.value.should eq(0o600)
+      A.write_if_changed(path, "k", 0o600).should be_false
+    end
+  end
 end
