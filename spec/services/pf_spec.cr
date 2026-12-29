@@ -130,6 +130,28 @@ describe FreeBSD::Services::PF do
       lines.index!("pass in quick on tap3 all no state").should be < first_bridge
     end
 
+    it "isolates a guest from the network and the host, except DNS on the gateway" do
+      plain = guest_policy.definition([] of PfSvc::Forward, [guest("tap3", "10.77.0.12"), guest("tap4", "10.77.0.13")]).to_s
+      mixed = guest_policy.definition([] of PfSvc::Forward, [guest("tap3", "10.77.0.12"), PfSvc::Guest.new("tap4", "10.77.0.13", true)]).to_s
+      lines = mixed.lines
+      dns = lines.index!("pass in quick on tap4 inet proto udp from any to 10.77.0.1 port = domain no state")
+      lines.should contain("pass in quick on tap4 inet proto tcp from any to 10.77.0.1 port = domain no state")
+      network = lines.index!("block drop in quick on tap4 inet from any to 10.77.0.0/24")
+      own = lines.index!("block drop in quick on tap4 inet from any to (self)")
+      final = lines.index!("pass in quick on tap4 all no state")
+      lines.should contain("block drop in quick on tap4 inet6 all")
+      dns.should be < network
+      network.should be < final
+      own.should be < final
+      lines.select(&.includes?("on tap3")).should eq(plain.lines.select(&.includes?("on tap3")))
+      lines.reject(&.includes?("tap4")).should eq(plain.lines.reject(&.includes?("tap4")))
+    end
+
+    it "carries the isolated flag" do
+      PfSvc::Guest.new("tap1", "10.77.0.5").isolated.should be_false
+      PfSvc::Guest.new("tap1", "10.77.0.5", true).isolated.should be_true
+    end
+
     it "can leave IPv6 alone and fail closed on other taps" do
       text = guest_policy(block_ipv6: false, fail_closed: true).definition([] of PfSvc::Forward, [guest("tap3", "10.77.0.12")]).to_s
       text.should_not contain("inet6")

@@ -311,6 +311,17 @@ module FreeBSD::Services::PF
             to: "255.255.255.255", port: 67, state: false
           block :in, quick: true, on: guest.tap, family: :inet, from: "!#{guest.address}"
           block :in, quick: true, on: guest.tap, family: :inet6 if policy.block_ipv6?
+          if guest.isolated
+            # DNS on the gateway, then nothing towards the guest network, the
+            # host's own addresses or IPv6; the way out through the uplink stays.
+            if gateway = policy.gateway
+              pass :in, quick: true, on: guest.tap, family: :inet, proto: :udp, to: gateway, port: 53, state: false
+              pass :in, quick: true, on: guest.tap, family: :inet, proto: :tcp, to: gateway, port: 53, state: false
+            end
+            block :in, quick: true, on: guest.tap, family: :inet, to: policy.network
+            block :in, quick: true, on: guest.tap, family: :inet, to: "(self)"
+            block :in, quick: true, on: guest.tap, family: :inet6
+          end
           pass :in, quick: true, on: guest.tap, state: false
         end
         block :in, quick: true, on: "tap" if policy.fail_closed? && bound

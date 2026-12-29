@@ -8,8 +8,11 @@ module FreeBSD::Services::PF
     include ::FreeBSD::Privsep::Fields
   end
 
-  # One guest: the only IPv4 source address its *tap* may send from.
-  record Guest, tap : String, address : String do
+  # One guest: the only IPv4 source address its *tap* may send from. An
+  # *isolated* guest (untrusted workload, for instance a CI job) may in
+  # addition not reach the guest network or the host except for DNS on the
+  # gateway; it keeps its way out through the uplink.
+  record Guest, tap : String, address : String, isolated : Bool = false do
     include ::FreeBSD::Privsep::Fields
   end
 
