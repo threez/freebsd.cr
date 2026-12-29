@@ -314,7 +314,7 @@ module FreeBSD::Services::PF
           if guest.isolated
             # DNS on the gateway, then nothing towards the guest network, the
             # host's own addresses or IPv6; the way out through the uplink stays.
-            if (gateway = policy.gateway)
+            if gateway = policy.gateway
               pass :in, quick: true, on: guest.tap, family: :inet, proto: :udp, to: gateway, port: 53, state: false
               pass :in, quick: true, on: guest.tap, family: :inet, proto: :tcp, to: gateway, port: 53, state: false
             end
